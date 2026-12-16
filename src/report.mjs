@@ -64,7 +64,8 @@ export function buildReport(input) {
     u?.prompt_tokens === undefined
       ? "not reported by the API"
       : `${nf.format(u.prompt_tokens)} prompt + ${nf.format(u.completion_tokens ?? 0)} completion`;
-  lines.push(`| Tokens (full call) | ${nf.format(input.pack.estimate)} estimated; ${usageText(usage)} |`);
+  const runsLabel = (input.runs ?? 1) > 1 ? `full arm, ${input.runs} runs` : "full call";
+  lines.push(`| Tokens (${runsLabel}) | ${nf.format(input.pack.estimate)} estimated; ${usageText(usage)} |`);
   if (input.totalUsage) {
     lines.push(`| Tokens (all calls) | ${usageText(input.totalUsage)} |`);
   }
@@ -139,14 +140,17 @@ export function buildReport(input) {
     );
     lines.push("| Budget (tokens) | Estimated | Events kept | Findings kept | Lost | Extra |", "| ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const cut of input.comparison) {
+      const state = cut.error ? "error" : cut.skipped ? "skipped" : null;
       lines.push(
-        `| ${nf.format(cut.budget)} | ${cut.error ? "error" : nf.format(cut.estimate ?? 0)} | ${cut.error ? "–" : nf.format(cut.includedEvents ?? 0)} | ${nf.format(cut.kept?.length ?? 0)} | ${nf.format(cut.lost?.length ?? 0)} | ${nf.format(cut.extra?.length ?? 0)} |`,
+        `| ${nf.format(cut.budget)} | ${state ? state : nf.format(cut.estimate ?? 0)} | ${state ? "–" : nf.format(cut.includedEvents ?? 0)} | ${nf.format(cut.kept?.length ?? 0)} | ${nf.format(cut.lost?.length ?? 0)} | ${nf.format(cut.extra?.length ?? 0)} |`,
       );
     }
     lines.push("");
     for (const cut of input.comparison) {
       if (cut.error) {
         lines.push(`- ${nf.format(cut.budget)}: the cut run failed: ${cut.error}`);
+      } else if (cut.skipped) {
+        lines.push(`- ${nf.format(cut.budget)}: skipped, the whole transcript is ${nf.format(cut.estimate ?? 0)} estimated tokens`);
       } else if (cut.lost?.length) {
         lines.push(`- ${nf.format(cut.budget)} lost: ${cut.lost.map((f) => `\`${f.type}\` ${escapeCell(f.rule).slice(0, 80)}`).join("; ")}`);
       } else {

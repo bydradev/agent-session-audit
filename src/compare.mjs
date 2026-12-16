@@ -23,6 +23,11 @@ export function compareRuns(fullFindings, cuts) {
     if (cut.error) {
       return { ...cut, kept: [], lost: fullFindings, extra: [] };
     }
+    // The cut was skipped because the whole transcript fits its budget, so its
+    // result is the full run's; nothing can be lost.
+    if (cut.skipped) {
+      return { ...cut, kept: fullFindings, lost: [], extra: [] };
+    }
     const cutKeys = new Set((cut.findings ?? []).map(findingKey));
     return {
       ...cut,

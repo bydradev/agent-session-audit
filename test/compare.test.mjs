@@ -24,3 +24,10 @@ test("a failed cut loses every finding", () => {
   assert.deepEqual(cut.lost, [a]);
   assert.deepEqual(cut.kept, []);
 });
+
+test("a skipped cut keeps everything, since it is the full transcript", () => {
+  const [cut] = compareRuns([a, b], [{ budget: 1_000_000, skipped: "fits" }]);
+  assert.deepEqual(cut.lost, []);
+  assert.deepEqual(cut.extra, []);
+  assert.deepEqual(cut.kept.map(findingKey), [findingKey(a), findingKey(b)]);
+});
