@@ -73,6 +73,21 @@ small (4.6 against 5.0 mean plants), because most of the session still fits in
 and cost $0.00. Five runs per cell is still a small sample: treat this as
 indicative, not a benchmark.
 
+Five more runs on a larger fixture, about 3.2M packed tokens, with the plants
+spread from 84K to 2.76M tokens:
+
+| Arm | Plants found per run | Mean | Range |
+| --- | --- | ---: | --- |
+| Full transcript | 4, 5, 5, 5, 5 | 4.8 | 4–5 |
+| Cut to 1M tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 |
+| Cut to 200K tokens | 1, 1, 2, 2, 1 | 1.4 | 1–2 |
+
+At this size the gap is large: the 1M cut found the same single plant in every
+run (the first, at 84K tokens) while the full transcript averaged 4.8. No
+verified finding matched none of the plants. The 200K arm is not worse than
+the 1M arm on average (1.4 against 1.0); with five runs that is noise, and I do
+not claim a ranking between the two cuts.
+
 ## Sample report
 
 Provisional: the sample report is being prepared for the operator's review and is not committed yet. When it is, it lives at `docs/sample-report.md` with its JSON next to it. It audits an invented, public-safe session (the recall fixture); a real session from a public repository is preferred when one can be made public-safe.
