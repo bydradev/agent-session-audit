@@ -77,6 +77,9 @@ export function buildReport(input) {
   if (input.findingsDropped) {
     lines.push(`| Findings cap | ${nf.format(input.findingsDropped)} finding(s) over the limit were dropped |`);
   }
+  if ((input.runs ?? 1) > 1) {
+    lines.push(`| Runs | ${nf.format(input.runs)} per arm, findings merged |`);
+  }
   lines.push("");
 
   lines.push("## Summary", "");
@@ -92,11 +95,14 @@ export function buildReport(input) {
     lines.push("No verified findings.", "");
   } else {
     verified.forEach((finding, index) => {
-      lines.push(`### ${index + 1}. ${finding.type} (${finding.severity})`, "");
+      const seen = finding.run_count > 1 ? `, seen in ${finding.run_count} runs` : "";
+      lines.push(`### ${index + 1}. ${finding.type} (${finding.severity}${seen})`, "");
       lines.push(`**Rule or claim:** ${finding.rule}`, "");
       lines.push("**Evidence:**", "");
       for (const item of finding.evidence ?? []) {
-        lines.push(`- \`${item.event_id}\`: ${String(item.quote).replace(/\s+/g, " ").trim()}`);
+        lines.push(
+          `- \`${item.event_id}\`${item.relocated_from ? ` (relocated from \`${item.relocated_from}\`)` : ""}: ${String(item.quote).replace(/\s+/g, " ").trim()}`,
+        );
       }
       if (finding.missing_check) lines.push("", `**Missing check:** \`${finding.missing_check}\``);
       lines.push("", `**Why:** ${finding.explanation}`, "");
@@ -168,6 +174,7 @@ export function buildReport(input) {
       costUSD: input.costUSD ?? 0,
       pricing: input.pricing ?? null,
       maxFindings: input.maxFindings ?? null,
+      runs: input.runs ?? 1,
       findingsDropped: input.findingsDropped ?? 0,
       findings: { verified, unverified },
       comparison: (input.comparison ?? []).map((cut) => ({

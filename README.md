@@ -28,7 +28,7 @@ node bin/agent-session-audit.mjs \
   --out audit-report
 ```
 
-That writes `audit-report/audit.md` and `audit-report/audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error). Add `--compare` for the 200K/1M comparison, `--dry-run` to parse and pack without calling Savant, and `--help` for every flag.
+That writes `audit-report/audit.md` and `audit-report/audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error). Add `--compare` for the 200K/1M comparison, `--runs N` to repeat every arm and merge the findings, `--dry-run` to parse and pack without calling Savant, and `--help` for every flag.
 
 ## Recall fixture
 
@@ -42,17 +42,34 @@ node fixtures/recall/generate.mjs --out /tmp/recall --tokens 3600000 --seed 7
 
 ### Recall results (provisional)
 
+The first three runs, one comparison each, before quotes were required to be exact:
+
 | Run | Full transcript | Cut to 1M | Cut to 200K |
 | --- | --- | --- | --- |
 | 1 (before the 25% margin) | 4 verified, 1 unverified | 3 kept, 1 lost, 1 extra | 2 kept, 2 lost |
 | 2 | 1 verified, 4 unverified | 0 kept, 1 lost, 2 extra | 1 kept, 0 lost |
 | 3 | 5 verified, 0 unverified | 3 kept, 2 lost | 0 kept, 5 lost, 2 extra |
 
-Recall varies run to run: one run verified all five plants, another only one,
-because Savant sometimes quotes text that the evidence check cannot find in
-the cited event. The comparison cuts consistently keep fewer verified findings
-than the full transcript (0–3 of the full run's findings). One run per cell, so
-treat these as indicative, not a benchmark. A fourth run, used for the cost and time figure, also verified all five.
+Every unverified finding there was later traced to a quote that exists word
+for word in a different event than the one cited: the evidence was right, the
+event id was wrong. The audit now relocates such a quote to the event that
+contains it and marks it "relocated", and the prompt asks for short, exact,
+copy-pasted quotes.
+
+Five runs after that change, one comparison each:
+
+| Arm | Plants found per run | Mean | Range |
+| --- | --- | ---: | --- |
+| Full transcript | 5, 5, 5, 5, 5 | 5.0 | 5–5 |
+| Cut to 1M tokens | 4, 5, 5, 4, 5 | 4.6 | 4–5 |
+| Cut to 200K tokens | 1, 1, 1, 2, 1 | 1.2 | 1–2 |
+
+No verified finding in any arm or run matched none of the five plants. Only
+the full-transcript arm is consistent across all five runs (all five plants
+every time); the 1M and 200K cuts range from 4–5 and 1–2, so their results are
+not consistent. Each comparison run sent about 3.18M tokens over three calls
+and cost $0.00. Five runs per cell is still a small sample: treat this as
+indicative, not a benchmark.
 
 ## Sample report
 
@@ -66,6 +83,7 @@ Provisional: the sample report is being prepared for the operator's review and i
 | Pricing | Free for input, cached input and output (docs.subq.ai, checked 2026-12-16), so the measured cost is **$0.00** |
 | Latest recall run | 214 s for three calls (full + 1M + 200K) |
 | Tokens | 3,178,298 across all calls: 1,693,075 prompt + 5,179 completion for the full call, the rest in the 1M and 200K calls |
+| Five-run experiment | 5 × 3 calls, about 3.18M tokens per run (15.9M in total), 110–330 s per run, $0.00 |
 
 Token usage comes from the API's `usage` field, not from the estimate.
 

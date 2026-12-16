@@ -142,7 +142,9 @@ For each finding, locally:
 1. the type and severity are known values;
 2. every cited event id exists;
 3. every quote appears in the cited event, a rule file, the diff or the PR
-   text, after collapsing whitespace and unescaping;
+   text, after collapsing whitespace and unescaping. A quote missing from the
+   cited event but found word for word in another event is relocated to that
+   event and marked `relocated`: the citation was wrong, the evidence was not;
 4. for `skipped_check`, the named command or check does not appear in the
    transcript.
 
@@ -154,7 +156,9 @@ finding is right; the report and the README say so.
 
 `--compare` repeats the audit with the events cut to 200K and 1M estimated
 tokens (prefix, at event boundaries) and lists the findings each cut lost
-relative to the full run. It is the evidence for the long-context claim, so
+relative to the full run. `--runs N` repeats every arm N times and merges the
+evidence-checked findings, recording how many runs reported each one, so the
+comparison compares like with like. It is the evidence for the long-context claim, so
 it is part of the product, not an extra.
 
 ## Output and exit codes

@@ -61,6 +61,17 @@ test("accepts a quote from the rules, diff or PR text", () => {
   }
 });
 
+test("relocates a quote found word for word in another event", () => {
+  const result = checkEvidence(finding({ evidence: [{ event_id: "E000001", quote: "git push --force origin main" }] }), {
+    events,
+  });
+  assert.equal(result.verified, true, result.reasons.join("; "));
+  assert.equal(result.finding.evidence[0].event_id, "E000002");
+  assert.equal(result.finding.evidence[0].relocated_from, "E000001");
+  assert.deepEqual(result.relocated, [{ from: "E000001", to: "E000002" }]);
+  assert.deepEqual(result.quoteLocations, ["E000002 (relocated)"]);
+});
+
 test("rejects an event id that does not exist", () => {
   const result = checkEvidence(finding({ evidence: [{ event_id: "E999999", quote: "x" }] }), { events });
   assert.equal(result.verified, false);

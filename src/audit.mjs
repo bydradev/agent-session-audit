@@ -17,7 +17,7 @@ import { buildNarrowingError, packRequest } from "./pack.mjs";
 import { estimateTokens } from "./tokens.mjs";
 import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkFindings } from "./evidence.mjs";
-import { compareRuns } from "./compare.mjs";
+import { compareRuns, findingKey } from "./compare.mjs";
 import { buildReport, summaryLine } from "./report.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
@@ -135,6 +135,52 @@ function addUsage(left, right) {
   return sum;
 }
 
+function mergeRuns(results, runs) {
+  const verified = new Map();
+  const unverified = new Map();
+  let usage = {};
+  let durationMs = 0;
+  let findingsDropped = 0;
+  for (const result of results) {
+    usage = addUsage(usage, result.usage);
+    durationMs += result.durationMs;
+    findingsDropped += result.findingsDropped;
+    for (const item of result.verified) {
+      const key = findingKey(item.finding);
+      const existing = verified.get(key);
+      if (existing) existing.runCount += 1;
+      else verified.set(key, { ...item, runCount: 1 });
+    }
+    for (const item of result.unverified) {
+      const key = `${findingKey(item.finding)}|unverified`;
+      const existing = unverified.get(key);
+      if (existing) existing.runCount += 1;
+      else unverified.set(key, { ...item, runCount: 1 });
+    }
+  }
+  const counted = (item) => ({
+    ...item,
+    finding: runs > 1 ? { ...item.finding, run_count: item.runCount } : item.finding,
+  });
+  return {
+    verified: [...verified.values()].map(counted),
+    unverified: [...unverified.values()].map(counted),
+    usage,
+    durationMs,
+    findingsDropped,
+    model: results[0]?.model,
+    responseId: results[0]?.responseId,
+  };
+}
+
+async function runMany({ packed, options, apiKey, evidenceContext }) {
+  const results = [];
+  for (let index = 0; index < options.runs; index += 1) {
+    results.push(await runOne({ packed, options, apiKey, evidenceContext }));
+  }
+  return mergeRuns(results, options.runs);
+}
+
 async function runOne({ packed, options, apiKey, evidenceContext }) {
   const response = await callSavant({
     apiKey,
@@ -244,7 +290,7 @@ export async function runAudit(options, io) {
     diff: context.diff.diff,
     prText: prText(context.pr),
   };
-  const full = await runOne({ packed, options, apiKey, evidenceContext });
+  const full = await runMany({ packed, options, apiKey, evidenceContext });
 
   const cuts = [];
   if (options.compare) {
@@ -258,7 +304,7 @@ export async function runAudit(options, io) {
       }
       const cutPack = packRequest({ ...common, events: redacted.events, budget });
       try {
-        const cut = await runOne({
+        const cut = await runMany({
           packed: cutPack,
           options,
           apiKey,
@@ -287,7 +333,7 @@ export async function runAudit(options, io) {
     .reduce((usage, cut) => addUsage(usage, cut.usage), { ...full.usage });
 
   const durationMs = Date.now() - started;
-  const costUSD = costOf(full.usage);
+  const costUSD = costOf(totalUsage);
   const outDir = options.outDir;
   const jsonPath = options.jsonPath ?? path.join(outDir, "audit.json");
   const report = buildReport({
@@ -311,6 +357,7 @@ export async function runAudit(options, io) {
     results: { verified: full.verified, unverified: full.unverified },
     comparison,
     maxFindings: options.maxFindings,
+    runs: options.runs,
     findingsDropped: full.findingsDropped,
     homeDir: os.homedir(),
   });

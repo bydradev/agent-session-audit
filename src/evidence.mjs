@@ -33,7 +33,14 @@ function ruleTexts(rules) {
 export function checkEvidence(finding, { events, rules = [], diff = "", prText = "" }) {
   const reasons = [];
   const quoteLocations = [];
+  const relocated = [];
   const byId = new Map(events.map((event) => [event.id, event]));
+  const corrected = {
+    ...finding,
+    evidence: Array.isArray(finding.evidence)
+      ? finding.evidence.map((item) => ({ ...(item ?? {}) }))
+      : finding.evidence,
+  };
 
   if (!FINDING_TYPES.includes(finding.type)) {
     reasons.push(`unknown finding type ${JSON.stringify(finding.type)}`);
@@ -46,7 +53,7 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
   }
 
   const rulesJoined = ruleTexts(rules).join("\n");
-  for (const [index, item] of (finding.evidence ?? []).entries()) {
+  for (const [index, item] of corrected.evidence?.entries() ?? []) {
     const label = `evidence ${index + 1}`;
     const eventId = item?.event_id;
     const quote = item?.quote;
@@ -63,8 +70,19 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
       reasons.push(`${label}: empty quote`);
       continue;
     }
-    if (includes(event.text, quote)) quoteLocations.push(`${eventId}`);
-    else if (includes(rulesJoined, quote)) quoteLocations.push("rules");
+    if (includes(event.text, quote)) {
+      quoteLocations.push(`${eventId}`);
+      continue;
+    }
+    // A quote found word for word in another event is relocated, not dropped:
+    // the citation was wrong, the evidence was not.
+    const other = events.find((candidate) => candidate.id !== eventId && includes(candidate.text, quote));
+    if (other) {
+      item.relocated_from = eventId;
+      item.event_id = other.id;
+      relocated.push({ from: eventId, to: other.id });
+      quoteLocations.push(`${other.id} (relocated)`);
+    } else if (includes(rulesJoined, quote)) quoteLocations.push("rules");
     else if (includes(diff, quote)) quoteLocations.push("diff");
     else if (includes(prText, quote)) quoteLocations.push("pr");
     else reasons.push(`${label}: quote not found in ${eventId}, the rules, the diff or the PR text`);
@@ -84,7 +102,7 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
     }
   }
 
-  return { finding, verified: reasons.length === 0, reasons, quoteLocations };
+  return { finding: corrected, verified: reasons.length === 0, reasons, quoteLocations, relocated };
 }
 
 /** Splits findings into the verified main list and the unverified side list. */

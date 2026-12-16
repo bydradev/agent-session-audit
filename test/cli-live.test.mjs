@@ -110,6 +110,28 @@ test("a finding with invented evidence is unverified and exits 0", async () => {
   }
 });
 
+test("--runs repeats each arm and merges the findings", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const subq = await fakeSubq(() => [finding()]);
+  try {
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 1);
+    assert.equal(subq.requests.length, 2);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    assert.equal(json.runs, 2);
+    assert.equal(json.findings.verified.length, 1);
+    assert.equal(json.findings.verified[0].run_count, 2);
+    assert.equal(json.totalUsage.prompt_tokens, 200);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 test("comparison mode calls once per budget and reports the lost findings", async () => {
   const out = mkdtempSync(join(tmpdir(), "audit-out-"));
   const subq = await fakeSubq(() => [finding()]);
