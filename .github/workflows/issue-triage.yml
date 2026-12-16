@@ -876,6 +876,15 @@ jobs:
           echo "DISPATCH_LOG=$RUNNER_TEMP/dispatched" >> "$GITHUB_ENV"
           echo "DISPATCH_QUEUE=$RUNNER_TEMP/dispatch-queue" >> "$GITHUB_ENV"
           echo "ELIGIBLE_ISSUES=$RUNNER_TEMP/eligible-issues" >> "$GITHUB_ENV"
+          # Root copies the server out of the checkout, before "Remove the
+          # checkout's symlinks" runs, so a link there would copy whatever
+          # it leads to, as pr-review.yml's restore step says.
+          for p in .github .github/scripts .github/scripts/mcp-server.mjs; do
+            if [ -L "$p" ]; then
+              echo "::error::$p is a symlink; the triage server is not installed through one"
+              exit 1
+            fi
+          done
           sudo install -d -o root -g root -m 0755 /opt/agent-kit
           sudo install -o root -g root -m 0755 .github/scripts/mcp-server.mjs /opt/agent-kit/mcp-server.mjs
           # The model gets no Bash, no file-writing tool, no network tool,
@@ -1413,6 +1422,24 @@ jobs:
           sudo install -o root -g root -m 0755 "$RUNNER_TEMP/opencode-release/opencode" /opt/agent-kit/opencode
           rm -rf -- "$RUNNER_TEMP/opencode.tar.gz" "$RUNNER_TEMP/opencode-release"
           HOME="$RUNNER_TEMP" OPENCODE_DISABLE_AUTOUPDATE=1 /opt/agent-kit/opencode --version
+      # Either runner's read tool follows a symlink, so a link in the
+      # checkout could lead the model's reads to a runner file outside it
+      # (the token file, a process's environment). A link that resolves
+      # inside the checkout is no guard: a directory link a few levels up,
+      # followed by "..", leaves it on disk while the path still reads as
+      # inside. So every symlink is removed, as the review and the scan do,
+      # and a file committed as a symlink (a linked AGENTS.md, say) is not
+      # read. The checkout is the branch the run started on, which takes
+      # write access to change, and a dispatch on another branch runs that
+      # branch's own workflow, so this is defence in depth rather than a
+      # boundary. .git stays (OpenCode's step below moves it out).
+      - name: Remove the checkout's symlinks
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          find . -path ./.git -prune -o -type l -print0 | while IFS= read -r -d '' link; do
+            rm -f -- "$link"
+            echo "removed a symlink: ${link//[$'\r\n']/ }"
+          done
       # The model runs no shell command and no gh command of its own:
       # every read and every write are MCP tools of the server above.
       # --restricted drops the code-running tools and ignores the user,
@@ -1537,22 +1564,16 @@ jobs:
           fi
       # OpenCode's grep and glob tools take a path inside the checkout and
       # are checked only against their pattern, so the read rules for .git
-      # do not cover them, and its read tool follows a symlink that leads
-      # out of the checkout. So on the opencode runner, .git moves out of
-      # the checkout (the server's triage and sweep tools use gh, not git)
-      # and every symlink is removed, as the security scan does. Paths
-      # outside the checkout stay denied, and without .git OpenCode still
-      # scopes them to it (tried with 1.19.3, 2026-10-26). A later step puts
-      # .git back for the checkout action's cleanup, as the review and the
-      # scan do.
-      - name: Hide .git and the checkout's symlinks from OpenCode
+      # do not cover them. So on the opencode runner, .git moves out of
+      # the checkout (the server's triage and sweep tools use gh, not git),
+      # as the security scan does; the checkout's symlinks are already gone
+      # (see "Remove the checkout's symlinks"). Paths outside the checkout
+      # stay denied, and without .git OpenCode still scopes them to it
+      # (tried with 1.19.3, 2026-10-26). A later step puts .git back for
+      # the checkout action's cleanup, as the review and the scan do.
+      - name: Hide .git from OpenCode
         if: env.KIT_TRIAGE_RUNNER == 'opencode' && steps.gate.outputs.skip != 'true'
-        run: |
-          mv -- .git "$RUNNER_TEMP/checkout-git"
-          find . -type l -print0 | while IFS= read -r -d '' link; do
-            rm -f -- "$link"
-            echo "removed a symlink: ${link//[$'\r\n']/ }"
-          done
+        run: mv -- .git "$RUNNER_TEMP/checkout-git"
       # The same run on OpenCode's CLI (the opencode runner), held
       # to what the Claude Code run allows (opencode.ai/docs: config,
       # permissions, mcp-servers and cli, read 2026-10-26):
