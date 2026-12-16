@@ -1,0 +1,30 @@
+{
+  "source": "github.com/bydradev/gh-agent-kit",
+  "ref": "1b4ab7833f454601c359172c8a10bc7c0e5341bb",
+  "dirty": false,
+  "installed": "2026-12-16T05:40:58Z",
+  "issue_forms": "kit",
+  "seeds": [".github/security-review-instructions.md"],
+  "paths": [
+    ".github/workflows/pr-review.yml",
+    ".github/workflows/security-scan.yml",
+    ".github/workflows/issue-triage.yml",
+    ".github/workflows/kit-update-check.yml",
+    ".github/workflows/pr-issue-link.yml",
+    ".github/workflows/rerun-on-runner-shutdown.yml",
+    ".github/scripts/mcp-server.mjs",
+    ".github/scripts/security-scan-local.mjs",
+    ".github/scripts/sync-labels.sh",
+    ".github/security-review-instructions.md",
+    ".github/ISSUE_TEMPLATE/bug.yml",
+    ".github/ISSUE_TEMPLATE/task.yml",
+    ".github/ISSUE_TEMPLATE/config.yml",
+    ".agents/skills/github-pr-review/SKILL.md",
+    ".agents/skills/github-security-scan/SKILL.md",
+    ".agents/skills/github-issue-triage/SKILL.md",
+    ".agents/skills/github-issue-e2e/SKILL.md",
+    ".agents/skills/github-issue-file/SKILL.md",
+    ".github/gh-agent-kit/scan-stand-in.md",
+    ".github/gh-agent-kit/LICENSE"
+  ]
+}
