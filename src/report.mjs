@@ -192,6 +192,7 @@ export function buildReport(input) {
       findings: { verified, unverified },
       comparison: (input.comparison ?? []).map((cut) => ({
         budget: cut.budget,
+        skipped: cut.skipped ?? null,
         error: cut.error ?? null,
         estimate: cut.estimate ?? null,
         includedEvents: cut.includedEvents ?? null,
