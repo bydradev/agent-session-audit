@@ -127,6 +127,14 @@ function prText(pr) {
   return [pr?.title, pr?.body].filter(Boolean).join("\n\n");
 }
 
+function addUsage(left, right) {
+  const sum = { ...left };
+  for (const field of ["prompt_tokens", "completion_tokens", "total_tokens"]) {
+    if (typeof right?.[field] === "number") sum[field] = (sum[field] ?? 0) + right[field];
+  }
+  return sum;
+}
+
 async function runOne({ packed, options, apiKey, evidenceContext }) {
   const response = await callSavant({
     apiKey,
@@ -262,6 +270,7 @@ export async function runAudit(options, io) {
           includedEvents: cutPack.includedEvents,
           droppedEvents: cutPack.droppedEvents,
           findings: cut.verified.map((item) => item.finding),
+          usage: cut.usage,
         });
       } catch (error) {
         if (error instanceof AuditError && error.exitCode === 2) {
@@ -273,6 +282,9 @@ export async function runAudit(options, io) {
     }
   }
   const comparison = compareRuns(full.verified.map((item) => item.finding), cuts);
+  const totalUsage = cuts
+    .filter((cut) => cut.usage)
+    .reduce((usage, cut) => addUsage(usage, cut.usage), { ...full.usage });
 
   const durationMs = Date.now() - started;
   const costUSD = costOf(full.usage);
@@ -292,6 +304,7 @@ export async function runAudit(options, io) {
     },
     narrowing,
     usage: full.usage,
+    totalUsage,
     durationMs,
     costUSD,
     pricing: PRICING,
@@ -320,7 +333,7 @@ export async function runAudit(options, io) {
     });
   }
   io.stdout.write(
-    `${summaryLine({ results: full, pack: packed, usage: full.usage, costUSD, durationMs })}\n`,
+    `${summaryLine({ results: full, pack: packed, usage: totalUsage, costUSD, durationMs })}\n`,
   );
   io.stdout.write(`Report: ${path.join(outDir, "audit.md")} and ${jsonPath}\n`);
   return { exitCode: full.verified.length > 0 ? 1 : 0, report: report.json };

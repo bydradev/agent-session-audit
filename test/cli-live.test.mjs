@@ -124,6 +124,12 @@ test("comparison mode calls once per budget and reports the lost findings", asyn
     assert.equal(json.comparison.length, 2);
     assert.equal(json.comparison[0].budget, 1);
     assert.ok(json.comparison[0].lost.length >= 1);
+    // Three calls at 100 prompt + 10 completion each.
+    assert.deepEqual(
+      { prompt: json.totalUsage.prompt_tokens, completion: json.totalUsage.completion_tokens },
+      { prompt: 300, completion: 30 },
+    );
+    assert.equal(json.usage.prompt_tokens, 100);
   } finally {
     subq.close();
     rmSync(out, { recursive: true, force: true });

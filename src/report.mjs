@@ -60,7 +60,10 @@ export function buildReport(input) {
   lines.push(`| Session | ${nf.format(input.session.files)} transcript file(s), ${nf.format(input.session.events)} events |`);
   lines.push(`| Bytes | ${nf.format(input.session.keptBytes)} kept of ${nf.format(input.session.inputBytes)} (${nf.format(input.session.references)} repeated output(s) referenced, ${nf.format(input.session.referencedBytes)} bytes saved) |`);
   lines.push(`| Redactions | ${nf.format(input.redactions.total)}${input.redactions.total ? ` (${Object.entries(input.redactions.counts).map(([k, v]) => `${k} ${nf.format(v)}`).join(", ")})` : ""} |`);
-  lines.push(`| Tokens | ${nf.format(input.pack.estimate)} estimated; ${nf.format(usage.prompt_tokens ?? 0)} prompt + ${nf.format(usage.completion_tokens ?? 0)} completion sent/received |`);
+  lines.push(`| Tokens (full call) | ${nf.format(input.pack.estimate)} estimated; ${nf.format(usage.prompt_tokens ?? 0)} prompt + ${nf.format(usage.completion_tokens ?? 0)} completion sent/received |`);
+  if (input.totalUsage) {
+    lines.push(`| Tokens (all calls) | ${nf.format(input.totalUsage.prompt_tokens ?? 0)} prompt + ${nf.format(input.totalUsage.completion_tokens ?? 0)} completion |`);
+  }
   lines.push(`| Time | ${((input.durationMs ?? 0) / 1000).toFixed(1)} s |`);
   lines.push(`| Cost | $${(input.costUSD ?? 0).toFixed(2)} (SubQ list price; free at the time of writing) |`);
   if (input.narrowing) {
@@ -160,6 +163,7 @@ export function buildReport(input) {
       pack: input.pack,
       narrowing: input.narrowing ?? null,
       usage,
+      totalUsage: input.totalUsage ?? null,
       durationMs: input.durationMs ?? null,
       costUSD: input.costUSD ?? 0,
       pricing: input.pricing ?? null,

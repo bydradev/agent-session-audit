@@ -52,7 +52,7 @@ Recall varies run to run: one run verified all five plants, another only one,
 because Savant sometimes quotes text that the evidence check cannot find in
 the cited event. The comparison cuts consistently keep fewer verified findings
 than the full transcript (0–3 of the full run's findings). One run per cell, so
-treat these as indicative, not a benchmark.
+treat these as indicative, not a benchmark. A fourth run, used for the cost and time figure, also verified all five.
 
 ## Sample report
 
@@ -64,7 +64,8 @@ Provisional: the sample report is being prepared for the operator's review and i
 | --- | --- |
 | Model | `subq-savant-1.4` (alias `subq-savant-latest`) |
 | Pricing | Free for input, cached input and output (docs.subq.ai, checked 2026-12-16), so the measured cost is **$0.00** |
-| First recall run | 159 s for three calls (full + 1M + 200K), 1,696,765 tokens in total |
+| Latest recall run | 214 s for three calls (full + 1M + 200K) |
+| Tokens | 3,178,298 across all calls: 1,693,075 prompt + 5,179 completion for the full call, the rest in the 1M and 200K calls |
 
 Token usage comes from the API's `usage` field, not from the estimate.
 
