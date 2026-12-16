@@ -979,7 +979,10 @@ jobs:
                 [ -L "$dir" ] && rm -f -- "$dir"
               done
               rm -rf -- "$f"
-              git checkout "origin/$BASE" -- "$f"
+              # The base's .gitattributes, not the head's, so a head cannot
+              # re-encode or convert the restored bytes on checkout
+              # (--attr-source needs git 2.41, as the scan's diff steps do).
+              git --attr-source="origin/$BASE" checkout "origin/$BASE" -- "$f"
             fi
           done
           git ls-files -z -- 'AGENTS.md' '*/AGENTS.md' | while IFS= read -r -d '' f; do
@@ -1172,8 +1175,11 @@ jobs:
           # The diff the scanner reads is the checkout's, against the base
           # as fetched: a base that moved since the event can make it larger
           # than the pull request's counts, so the limits apply to it too.
-          local_count=$(git diff -M -z --name-only "origin/$BASE...HEAD" | tr -cd '\0' | wc -c)
-          local_lines=$(git diff -M -z --numstat "origin/$BASE...HEAD" | tr '\0' '\n' \
+          # With the base's .gitattributes, as the scanner's diff is written:
+          # a head that marks its files -diff would otherwise get no line
+          # counts for them here (--attr-source needs git 2.41).
+          local_count=$(git --attr-source="origin/$BASE" diff -M -z --name-only "origin/$BASE...HEAD" | tr -cd '\0' | wc -c)
+          local_lines=$(git --attr-source="origin/$BASE" diff -M -z --numstat "origin/$BASE...HEAD" | tr '\0' '\n' \
             | awk -F'\t' 'NF >= 2 && $1 ~ /^[0-9]+$/ { n += $1 + $2 } END { print n + 0 }')
           if [ "$local_count" -gt "$KIT_SECURITY_MAX_FILES" ] || [ "$local_lines" -gt "$KIT_SECURITY_MAX_LINES" ]; then
             echo "::error::the checkout's diff against $BASE has $local_count files and $local_lines changed lines, beyond what this repository scans ($KIT_SECURITY_MAX_FILES files, $KIT_SECURITY_MAX_LINES lines); split the pull request"

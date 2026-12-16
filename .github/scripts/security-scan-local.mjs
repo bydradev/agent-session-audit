@@ -1164,9 +1164,14 @@ export function checkLimits({ run, base, head, maxFiles, maxLines, pr }) {
         `${pr.changedFiles} files and ${lines} changed lines exceed what this repository scans (${maxFiles} files, ${maxLines} lines; GitHub's diff stops at 300 and 20,000); split the pull request`,
       );
   }
-  const names = run(["diff", "-M", "-z", "--name-only", `${base}...${head}`], { raw: true });
+  // With the base's .gitattributes, as the workflow counts and as
+  // writeInputs writes the scanner's diff: a file the base marks -diff
+  // counts no lines, as it passes unread.
+  const diff = (extra, options) =>
+    run([`--attr-source=${base}`, "diff", "-M", "-z", ...extra, `${base}...${head}`], options);
+  const names = diff(["--name-only"], { raw: true });
   const count = [...names].filter((b) => b === 0).length;
-  const numstat = run(["diff", "-M", "-z", "--numstat", `${base}...${head}`])
+  const numstat = diff(["--numstat"])
     .split("\0")
     .map((l) => l.split("\t"));
   let lines = 0;
