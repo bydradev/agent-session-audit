@@ -1,0 +1,148 @@
+// SubQ Savant client: one JSON-schema request per audit, with a request
+// timeout, one retry on a retryable failure, and exit code 2 on malformed
+// output. Facts below were verified against docs.subq.ai on 2026-12-16:
+// base URL https://api.subq.ai/v1, model subq-savant-1.4 (alias
+// subq-savant-latest), 4M-token context, `response_format` json_schema
+// structured output, reasoning effort low/high/max, and free list pricing.
+
+import { AuditError } from "./errors.mjs";
+import { FINDINGS_SCHEMA, malformedReason } from "./schema.mjs";
+
+export const DEFAULT_BASE_URL = "https://api.subq.ai/v1";
+export const DEFAULT_MODEL = "subq-savant-1.4";
+export const MAX_CONTEXT = 4_000_000;
+export const OUTPUT_RESERVE = 65_536;
+
+// docs.subq.ai/using-the-api/models, read 2026-12-16: Savant 1.4 lists every
+// rate as Free, and rates are the same at any prompt length.
+export const PRICING = Object.freeze({
+  source: "https://docs.subq.ai/using-the-api/models",
+  checked: "2026-12-16",
+  inputPerMTok: 0,
+  cachedInputPerMTok: 0,
+  outputPerMTok: 0,
+});
+
+export function costOf(usage, pricing = PRICING) {
+  const cached = usage?.prompt_tokens_details?.cached_tokens ?? 0;
+  const input = Math.max(0, (usage?.prompt_tokens ?? 0) - cached);
+  const output = usage?.completion_tokens ?? 0;
+  return (
+    (input / 1e6) * pricing.inputPerMTok +
+    (cached / 1e6) * pricing.cachedInputPerMTok +
+    (output / 1e6) * pricing.outputPerMTok
+  );
+}
+
+function retryable(error) {
+  return Boolean(error?.retryable);
+}
+
+async function sleep(ms) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Calls Savant once (with at most one retry) and returns validated findings.
+ *
+ * @returns {Promise<{findings: object[], usage: object, model: string,
+ *   durationMs: number, responseId: string|undefined}>}
+ */
+export async function callSavant({
+  apiKey,
+  baseUrl = DEFAULT_BASE_URL,
+  model = DEFAULT_MODEL,
+  messages,
+  schema = FINDINGS_SCHEMA,
+  timeoutMs = 1_800_000,
+  maxTokens = OUTPUT_RESERVE,
+  effort = "high",
+  fetchImpl = globalThis.fetch,
+  retryDelayMs = 2_000,
+  signal,
+}) {
+  if (!apiKey) {
+    throw new AuditError("SUBQ_API_KEY is not set; export it or point the CLI at your key file");
+  }
+  if (typeof fetchImpl !== "function") {
+    throw new AuditError("this Node.js has no fetch; use Node.js 20 or newer");
+  }
+  if (!Array.isArray(messages) || messages.length === 0) {
+    throw new AuditError("callSavant needs a non-empty messages array");
+  }
+
+  const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const body = JSON.stringify({
+    model,
+    messages,
+    max_tokens: maxTokens,
+    reasoning_effort: effort,
+    response_format: {
+      type: "json_schema",
+      json_schema: { name: "session_audit", strict: true, schema },
+    },
+  });
+
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) {
+      await sleep(retryDelayMs);
+    }
+    const started = Date.now();
+    let response;
+    try {
+      const timeout = AbortSignal.timeout(timeoutMs);
+      response = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+        },
+        body,
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+    } catch (error) {
+      const reason = error?.name === "TimeoutError" ? `timed out after ${timeoutMs} ms` : error?.message;
+      lastError = new AuditError(`SubQ request failed: ${reason}`, { cause: error });
+      lastError.retryable = true;
+      continue;
+    }
+
+    const text = await response.text();
+    if (!response.ok) {
+      lastError = new AuditError(`SubQ returned HTTP ${response.status}: ${text.slice(0, 500)}`);
+      lastError.retryable = response.status === 429 || response.status >= 500;
+      if (!lastError.retryable) throw lastError;
+      continue;
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new AuditError(`SubQ returned a non-JSON body: ${text.slice(0, 200)}`);
+    }
+    const content = payload?.choices?.[0]?.message?.content;
+    if (typeof content !== "string") {
+      throw new AuditError("SubQ returned no message content");
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      throw new AuditError(`Savant returned malformed JSON: ${content.slice(0, 200)}`);
+    }
+    const reason = malformedReason(parsed);
+    if (reason) {
+      throw new AuditError(`Savant returned malformed findings: ${reason}`);
+    }
+    return {
+      findings: parsed.findings,
+      usage: payload.usage ?? {},
+      model: payload.model ?? model,
+      durationMs: Date.now() - started,
+      responseId: payload.id,
+    };
+  }
+  throw lastError ?? new AuditError("SubQ request failed");
+}

@@ -1,0 +1,327 @@
+import os from "node:os";
+import path from "node:path";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { AuditError } from "./errors.mjs";
+import { discoverSessionFiles, parseTranscriptFile } from "./transcripts/index.mjs";
+import { buildEvents } from "./events.mjs";
+import {
+  collectDiff,
+  collectRules,
+  commitTimes,
+  filterEventsByWindow,
+  readPrText,
+  resolveWindow,
+} from "./repo.mjs";
+import { redactEvents } from "./redact.mjs";
+import { buildNarrowingError, packRequest } from "./pack.mjs";
+import { estimateTokens } from "./tokens.mjs";
+import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
+import { capFindings, checkFindings } from "./evidence.mjs";
+import { compareRuns } from "./compare.mjs";
+import { buildReport, summaryLine } from "./report.mjs";
+
+const nf = new Intl.NumberFormat("en-US");
+
+function sourceLabel(file, index, isLead) {
+  if (isLead) return index === 0 ? "lead" : `lead:${path.basename(file)}`;
+  return `subagent:${path.basename(file, path.extname(file))}`;
+}
+
+export function collectInputFiles(sessions, { leadOnly = false } = {}) {
+  const seen = new Set();
+  const files = [];
+  sessions.forEach((input, index) => {
+    const { lead, children } = discoverSessionFiles(input);
+    const add = (file, isLead) => {
+      const key = path.resolve(file);
+      if (seen.has(key)) return;
+      seen.add(key);
+      files.push({ path: file, source: sourceLabel(file, index, isLead) });
+    };
+    add(lead, true);
+    if (!leadOnly) for (const child of children) add(child.path, false);
+  });
+  return files;
+}
+
+export async function loadEvents(sessions, options) {
+  const inputs = collectInputFiles(sessions, { leadOnly: options.leadOnly });
+  const parsed = inputs.map(({ path: file, source }) => ({
+    path: file,
+    source,
+    records: parseTranscriptFile(file, { source }).records,
+  }));
+  const { events, stats } = buildEvents(parsed);
+  // With --lead-only the subagent files are never parsed, but the report still
+  // says how much was left out.
+  const excluded = [];
+  if (options.leadOnly) {
+    for (const input of sessions) {
+      for (const child of discoverSessionFiles(input).children) {
+        excluded.push({ path: child.path, bytes: statSync(child.path).size });
+      }
+    }
+  }
+  return { events, stats, files: inputs, excluded };
+}
+
+export async function loadRepositoryContext(options) {
+  const rules = options.repo ? collectRules(options.repo) : { files: [], bytes: 0 };
+  const diff = options.repo
+    ? await collectDiff({ repoPath: options.repo, base: options.base, head: options.head })
+    : { diff: "", files: [], commits: [] };
+  const pr = readPrText({ title: options.prTitle, body: options.prBody, file: options.prFile });
+  return { rules, diff, pr };
+}
+
+// Only --window narrows the transcript. --base/--head describe the diff range
+// and must not silently cut the events, so they are deliberately not used here.
+export async function applyWindow(events, options) {
+  const base = options.window?.base;
+  const head = options.window?.head;
+  if (!base || !head || !options.repo) return { events, dropped: 0, droppedBytes: 0, undated: 0 };
+  const { baseTime, headTime } = await commitTimes({ repoPath: options.repo, base, head });
+  return filterEventsByWindow(events, { baseTime, headTime });
+}
+
+/** A diff cut at the 8 MiB cap is incomplete, and incomplete input is an error. */
+export function assertDiffComplete(diff) {
+  if (diff?.truncated) {
+    throw new AuditError(
+      "the diff is larger than the 8 MiB cap and was cut, so the audit would miss changes. Narrow the range (a smaller --base..--head) and retry.",
+    );
+  }
+  return diff;
+}
+
+function printStats(io, { stats, redactions, packed, context }) {
+  const out = io.stdout;
+  const dropped = stats.dropped;
+  out.write(
+    `Session: ${nf.format(stats.files)} file(s), ${nf.format(stats.events)} events, ` +
+      `${nf.format(stats.keptBytes)} of ${nf.format(stats.inputBytes)} bytes kept ` +
+      `(dropped ${nf.format(dropped.metadata)} metadata, ${nf.format(dropped.reasoning)} reasoning, ` +
+      `${nf.format(dropped.binary)} binary/base64 bytes; ${nf.format(stats.references)} repeated output(s) referenced, ` +
+      `${nf.format(stats.referencedBytes)} bytes saved)\n`,
+  );
+  out.write(
+    `Redactions: ${nf.format(redactions.total)}` +
+      (redactions.total
+        ? ` (${Object.entries(redactions.counts)
+            .map(([k, v]) => `${k} ${nf.format(v)}`)
+            .join(", ")})`
+        : "") +
+      "\n",
+  );
+  out.write(
+    `Pack: ${nf.format(packed.estimate)} estimated tokens ` +
+      `(${nf.format(packed.includedEvents)} events` +
+      (packed.droppedEvents ? `, ${nf.format(packed.droppedEvents)} left out by narrowing` : "") +
+      `), limit ${nf.format(context.maxContext)}\n`,
+  );
+  if (context.rulesBytes) out.write(`Rules: ${nf.format(context.rulesBytes)} bytes from ${context.ruleFiles} file(s)\n`);
+  if (context.diffBytes) out.write(`Diff: ${nf.format(context.diffBytes)} bytes over ${context.diffFiles} file(s)\n`);
+}
+
+function prText(pr) {
+  return [pr?.title, pr?.body].filter(Boolean).join("\n\n");
+}
+
+async function runOne({ packed, options, apiKey, evidenceContext }) {
+  const response = await callSavant({
+    apiKey,
+    baseUrl: options.baseUrl,
+    model: options.model,
+    messages: packed.messages,
+    timeoutMs: options.timeoutSeconds * 1000,
+    maxTokens: OUTPUT_RESERVE,
+    effort: options.effort,
+  });
+  const capped = capFindings(response.findings, options.maxFindings);
+  const checked = checkFindings(capped.kept, evidenceContext);
+  return { ...response, ...checked, findingsDropped: capped.dropped };
+}
+
+export async function runAudit(options, io) {
+  const { events, stats, files, excluded } = await loadEvents(options.sessions, options);
+
+  let base = options.base;
+  let head = options.head;
+  let prFromGh = null;
+  if (options.pr && !options.repo) {
+    throw new AuditError("--pr needs --repo so the pull request can be found");
+  }
+  if (options.pr) {
+    const resolved = await resolveWindow({ repoPath: options.repo, pr: options.pr });
+    base = resolved.base;
+    head = resolved.head;
+    prFromGh = resolved.pr;
+  }
+  const context = await loadRepositoryContext({ ...options, base, head });
+  if (prFromGh && !context.pr.title && !context.pr.body) {
+    context.pr = { title: prFromGh.title ?? "", body: prFromGh.body ?? "" };
+  }
+  assertDiffComplete(context.diff);
+  const windowed = await applyWindow(events, { ...options, base, head });
+  if (windowed.events.length === 0) {
+    throw new AuditError(
+      "the selected window left no events. Check that --window (or --base/--head) covers the session's timestamps, or drop it.",
+    );
+  }
+  const redacted = redactEvents(windowed.events, { homeDir: os.homedir() });
+  const narrowing =
+    options.window || options.leadOnly
+      ? options.window
+        ? {
+            kind: "window",
+            droppedEvents: windowed.dropped ?? 0,
+            droppedBytes: windowed.droppedBytes ?? 0,
+          }
+        : {
+            kind: "lead-only",
+            droppedFiles: excluded.length,
+            droppedBytes: excluded.reduce((sum, file) => sum + file.bytes, 0),
+          }
+      : null;
+
+  const common = {
+    rules: context.rules.files,
+    diff: context.diff.diff,
+    pr: context.pr,
+    maxContext: options.maxContext,
+    outputReserve: OUTPUT_RESERVE,
+    maxFindings: options.maxFindings,
+  };
+
+  const packed = packRequest({ ...common, events: redacted.events });
+  if (packed.overLimit) {
+    throw buildNarrowingError({
+      estimate: packed.estimate,
+      maxContext: options.maxContext,
+      outputReserve: OUTPUT_RESERVE,
+      events: redacted.events,
+    });
+  }
+
+  if (options.dryRun) {
+    printStats(io, {
+      stats,
+      redactions: redacted,
+      packed,
+      context: {
+        maxContext: options.maxContext,
+        rulesBytes: context.rules.bytes,
+        ruleFiles: context.rules.files.length,
+        diffBytes: context.diff.diff.length,
+        diffFiles: context.diff.files.length,
+      },
+    });
+    if (windowed.dropped) {
+      io.stdout.write(`Window: ${nf.format(windowed.dropped)} event(s) outside the commit window left out\n`);
+    }
+    return { exitCode: 0, estimate: packed.estimate };
+  }
+
+  const apiKey = io.env.SUBQ_API_KEY;
+  if (!apiKey) {
+    throw new AuditError(
+      "SUBQ_API_KEY is not set. Export it, or run the CLI with the key in its environment; it is never read from a file in the repository.",
+    );
+  }
+
+  const started = Date.now();
+  const evidenceContext = {
+    events: redacted.events,
+    rules: context.rules.files,
+    diff: context.diff.diff,
+    prText: prText(context.pr),
+  };
+  const full = await runOne({ packed, options, apiKey, evidenceContext });
+
+  const cuts = [];
+  if (options.compare) {
+    const transcriptTokens = estimateTokens(
+      redacted.events.reduce((bytes, event) => bytes + Buffer.byteLength(event.text ?? "", "utf8"), 0),
+    );
+    for (const budget of options.compareBudgets) {
+      if (budget >= transcriptTokens) {
+        cuts.push({ budget, skipped: `the whole transcript is ${nf.format(transcriptTokens)} estimated tokens` });
+        continue;
+      }
+      const cutPack = packRequest({ ...common, events: redacted.events, budget });
+      try {
+        const cut = await runOne({
+          packed: cutPack,
+          options,
+          apiKey,
+          evidenceContext: { ...evidenceContext, events: redacted.events.slice(0, cutPack.includedEvents) },
+        });
+        cuts.push({
+          budget,
+          estimate: cutPack.estimate,
+          includedEvents: cutPack.includedEvents,
+          droppedEvents: cutPack.droppedEvents,
+          findings: cut.verified.map((item) => item.finding),
+        });
+      } catch (error) {
+        if (error instanceof AuditError && error.exitCode === 2) {
+          cuts.push({ budget, error: error.message });
+        } else {
+          throw error;
+        }
+      }
+    }
+  }
+  const comparison = compareRuns(full.verified.map((item) => item.finding), cuts);
+
+  const durationMs = Date.now() - started;
+  const costUSD = costOf(full.usage);
+  const outDir = options.outDir;
+  const jsonPath = options.jsonPath ?? path.join(outDir, "audit.json");
+  const report = buildReport({
+    model: full.model,
+    baseUrl: options.baseUrl,
+    session: stats,
+    sessionFiles: files.map((file) => file.path),
+    redactions: { counts: redacted.counts, total: redacted.total },
+    pack: {
+      estimate: packed.estimate,
+      includedEvents: packed.includedEvents,
+      droppedEvents: packed.droppedEvents,
+      totalEvents: packed.totalEvents,
+    },
+    narrowing,
+    usage: full.usage,
+    durationMs,
+    costUSD,
+    pricing: PRICING,
+    results: { verified: full.verified, unverified: full.unverified },
+    comparison,
+    maxFindings: options.maxFindings,
+    findingsDropped: full.findingsDropped,
+    homeDir: os.homedir(),
+  });
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(path.join(outDir, "audit.md"), report.markdown);
+  writeFileSync(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`);
+
+  if (!options.quiet) {
+    printStats(io, {
+      stats,
+      redactions: redacted,
+      packed,
+      context: {
+        maxContext: options.maxContext,
+        rulesBytes: context.rules.bytes,
+        ruleFiles: context.rules.files.length,
+        diffBytes: context.diff.diff.length,
+        diffFiles: context.diff.files.length,
+      },
+    });
+  }
+  io.stdout.write(
+    `${summaryLine({ results: full, pack: packed, usage: full.usage, costUSD, durationMs })}\n`,
+  );
+  io.stdout.write(`Report: ${path.join(outDir, "audit.md")} and ${jsonPath}\n`);
+  return { exitCode: full.verified.length > 0 ? 1 : 0, report: report.json };
+}

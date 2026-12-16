@@ -1,0 +1,25 @@
+{
+  "name": "agent-session-audit",
+  "version": "0.1.0",
+  "description": "Audit a coding agent's work session against repository rules and its own transcript with SubQ Savant.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "bin": {
+    "agent-session-audit": "bin/agent-session-audit.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "audit": "node bin/agent-session-audit.mjs",
+    "generate:recall": "node fixtures/recall/generate.mjs"
+  }
+}

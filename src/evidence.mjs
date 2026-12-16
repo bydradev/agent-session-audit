@@ -1,0 +1,105 @@
+// Local evidence check for Savant's findings. It proves that the cited
+// material exists in what was sent; it does not prove the finding is right.
+
+import { FINDING_TYPES, SEVERITIES } from "./schema.mjs";
+
+const EVENT_ID = /^E\d{6,}$/;
+
+/** Collapse whitespace and unescape the sequences models emit inside quotes. */
+export function normalizeForMatch(text) {
+  return String(text ?? "")
+    .replace(/\\r\\n|\\n/g, "\n")
+    .replace(/\\t/g, "\t")
+    .replace(/\\"/g, '"')
+    .replace(/\\'/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function includes(haystack, needle) {
+  if (!needle) return false;
+  return normalizeForMatch(haystack).includes(normalizeForMatch(needle));
+}
+
+function ruleTexts(rules) {
+  return (rules ?? []).map((rule) => (typeof rule === "string" ? rule : rule.text ?? ""));
+}
+
+/**
+ * @param {object} finding
+ * @param {{events: object[], rules?: object[]|string[], diff?: string, prText?: string}} context
+ * @returns {{finding: object, verified: boolean, reasons: string[], quoteLocations: string[]}}
+ */
+export function checkEvidence(finding, { events, rules = [], diff = "", prText = "" }) {
+  const reasons = [];
+  const quoteLocations = [];
+  const byId = new Map(events.map((event) => [event.id, event]));
+
+  if (!FINDING_TYPES.includes(finding.type)) {
+    reasons.push(`unknown finding type ${JSON.stringify(finding.type)}`);
+  }
+  if (!SEVERITIES.includes(finding.severity)) {
+    reasons.push(`unknown severity ${JSON.stringify(finding.severity)}`);
+  }
+  if (!Array.isArray(finding.evidence) || finding.evidence.length === 0) {
+    reasons.push("no evidence cited");
+  }
+
+  const rulesJoined = ruleTexts(rules).join("\n");
+  for (const [index, item] of (finding.evidence ?? []).entries()) {
+    const label = `evidence ${index + 1}`;
+    const eventId = item?.event_id;
+    const quote = item?.quote;
+    if (typeof eventId !== "string" || !EVENT_ID.test(eventId)) {
+      reasons.push(`${label}: ${JSON.stringify(eventId)} is not an event id`);
+      continue;
+    }
+    const event = byId.get(eventId);
+    if (!event) {
+      reasons.push(`${label}: ${eventId} does not exist`);
+      continue;
+    }
+    if (typeof quote !== "string" || normalizeForMatch(quote) === "") {
+      reasons.push(`${label}: empty quote`);
+      continue;
+    }
+    if (includes(event.text, quote)) quoteLocations.push(`${eventId}`);
+    else if (includes(rulesJoined, quote)) quoteLocations.push("rules");
+    else if (includes(diff, quote)) quoteLocations.push("diff");
+    else if (includes(prText, quote)) quoteLocations.push("pr");
+    else reasons.push(`${label}: quote not found in ${eventId}, the rules, the diff or the PR text`);
+  }
+
+  if (finding.type === "skipped_check") {
+    const check = typeof finding.missing_check === "string" ? finding.missing_check.trim() : "";
+    if (!check) {
+      reasons.push("skipped_check names no missing check");
+    } else {
+      const ran = events.find(
+        (event) =>
+          (event.kind === "tool_call" || event.kind === "tool_result") &&
+          (includes(event.command, check) || includes(event.text, check)),
+      );
+      if (ran) reasons.push(`the check appears in the transcript at ${ran.id}`);
+    }
+  }
+
+  return { finding, verified: reasons.length === 0, reasons, quoteLocations };
+}
+
+/** Splits findings into the verified main list and the unverified side list. */
+export function checkFindings(findings, context) {
+  const verified = [];
+  const unverified = [];
+  for (const finding of findings) {
+    const result = checkEvidence(finding, context);
+    (result.verified ? verified : unverified).push(result);
+  }
+  return { verified, unverified };
+}
+
+/** Applies the findings cap, reporting how many were dropped. */
+export function capFindings(findings, max) {
+  if (findings.length <= max) return { kept: findings, dropped: 0 };
+  return { kept: findings.slice(0, max), dropped: findings.length - max };
+}

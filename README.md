@@ -1,19 +1,78 @@
 # agent-session-audit
 
-> Replace this sentence with the project’s purpose, intended users, and main outcome.
+`agent-session-audit` audits a coding agent's work session with SubQ Savant: it puts the whole session transcript, the repository's agent rules and the final diff in one request and asks where the agent broke a rule or claimed something the transcript does not support. Every finding comes back with event ids and quotes, and a local evidence check marks a finding unverified when its evidence is not in the material that was sent. It is a Node.js CLI with no runtime dependencies, built for sessions far past a small context window.
 
-| Detail | Value |
-|---|---|
-| Status | Initial setup |
-| Repository type | Simple |
+> Status: v0.1, in development. The sample report and the recall table are provisional.
 
-## Start here
+## How this uses Savant
 
-This repository is bootstrapped with GitHub release automation and Dependabot.
-Add the project-specific source, setup instructions, and verification commands
-as the project takes shape.
+The audit is one long-context request, not a map-reduce over chunks:
 
-## Project guide
+- **What is sent:** the repository's `AGENTS.md`/`CLAUDE.md`/skills, the PR title and body (optional), the final diff, and every conversation event of the session numbered `E000001`, `E000002`, … Tool calls, commands and full tool outputs are kept. Only storage metadata, private reasoning and binary/base64 payloads are dropped, and a byte-identical repeated output becomes a reference to the earlier event instead of a copy.
+- **No truncation:** if the estimated tokens plus the response reserve exceed the 4M context, the run stops with exit code 2 and offers two narrowings (`--window <base>..<head>` or `--lead-only`). It never trims silently, and the report says which narrowing was used and how much was left out.
+- **Structured output:** Savant returns JSON matching a strict schema (`rule_break`, `overstated_claim`, `skipped_check`, each with severity, the quoted rule, event-id evidence, a missing check and an explanation) through `response_format: json_schema` on `/v1/chat/completions`.
+- **Measured size (provisional):** the 3.6M-token recall run packs to ~1.56M estimated tokens in one request; the API counted 1,693,075 prompt tokens for the full call. The estimate is bytes / 4 × 1.25.
 
-- `AGENTS.md`: branch, commit, pull-request, and validation workflow.
-- `docs/branch-protection-runbook.md`: how to unblock required GitHub checks.
+### What a small-context run loses
+
+`--compare` repeats the same audit with the transcript cut to 200K and 1M tokens, at event boundaries, and lists which findings each cut lost. On the invented recall fixture (five planted violations), the full transcript verified up to all five plants while the 1M and 200K cuts kept at most 3 and 2 (see the table below). That difference is the point of the project: the audit is only as good as the context it can see.
+
+## Quick start
+
+Requires Node.js 20+ and a SubQ API key in `SUBQ_API_KEY`.
+
+```sh
+node bin/agent-session-audit.mjs \
+  "$HOME/.omp/agent/sessions/<project>/<session>.jsonl" \
+  --repo . --base main --head HEAD \
+  --out audit-report
+```
+
+That writes `audit-report/audit.md` and `audit-report/audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error). Add `--compare` for the 200K/1M comparison, `--dry-run` to parse and pack without calling Savant, and `--help` for every flag.
+
+## Recall fixture
+
+`fixtures/recall/generate.mjs` writes an invented OMP session with five planted violations, a matching repository and a two-commit history, deterministically:
+
+```sh
+node fixtures/recall/generate.mjs --out /tmp/recall --tokens 3600000 --seed 7
+```
+
+`--tokens` counts raw transcript bytes / 4; the packed transcript is smaller because metadata and reasoning are dropped, so the 3.6M raw run packs to about 1.32M tokens. The README in `fixtures/recall/` documents the five plants.
+
+### Recall results (provisional)
+
+| Run | Full transcript | Cut to 1M | Cut to 200K |
+| --- | --- | --- | --- |
+| 1 (before the 25% margin) | 4 verified, 1 unverified | 3 kept, 1 lost, 1 extra | 2 kept, 2 lost |
+| 2 | 1 verified, 4 unverified | 0 kept, 1 lost, 2 extra | 1 kept, 0 lost |
+| 3 | 5 verified, 0 unverified | 3 kept, 2 lost | 0 kept, 5 lost, 2 extra |
+
+Recall varies run to run: one run verified all five plants, another only one,
+because Savant sometimes quotes text that the evidence check cannot find in
+the cited event. The comparison cuts consistently keep fewer verified findings
+than the full transcript (0–3 of the full run's findings). One run per cell, so
+treat these as indicative, not a benchmark.
+
+## Sample report
+
+Provisional: the sample report is being prepared for the operator's review and is not committed yet. When it is, it lives at `docs/sample-report.md` with its JSON next to it. It audits an invented, public-safe session (the recall fixture); a real session from a public repository is preferred when one can be made public-safe.
+
+## Measured cost and time
+
+| | |
+| --- | --- |
+| Model | `subq-savant-1.4` (alias `subq-savant-latest`) |
+| Pricing | Free for input, cached input and output (docs.subq.ai, checked 2026-12-16), so the measured cost is **$0.00** |
+| First recall run | 159 s for three calls (full + 1M + 200K), 1,696,765 tokens in total |
+
+Token usage comes from the API's `usage` field, not from the estimate.
+
+## Limits and what it does not check
+
+- The evidence check proves that a cited event exists and that the quote appears in the event, a rule file, the diff or the PR text. It does not prove the finding is right.
+- Recall is not precision: findings the model missed are invisible in the report.
+- One transcript format so far: OMP JSONL. Claude Code, Codex, OpenCode and Antigravity parsers are the planned next formats.
+- Token estimates are approximate; the API's usage is the measured figure.
+- Redaction is pattern-based (API keys, bearer tokens, JWTs, private keys, the home directory). Review any report before publishing it; the tool reports how many redactions it made, never their content.
+- The audit reads one request at a time; it does not run your tests or verify the diff against the code beyond the evidence check.
