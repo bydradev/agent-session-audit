@@ -80,6 +80,10 @@ export function buildReport(input) {
   if ((input.runs ?? 1) > 1) {
     lines.push(`| Runs | ${nf.format(input.runs)} per arm, findings merged |`);
   }
+  if (input.skipped?.length) {
+    const bytes = input.skipped.reduce((sum, file) => sum + (file.bytes ?? 0), 0);
+    lines.push(`| Skipped | ${nf.format(input.skipped.length)} non-transcript file(s), ${nf.format(bytes)} bytes |`);
+  }
   lines.push("");
 
   lines.push("## Summary", "");
@@ -164,6 +168,7 @@ export function buildReport(input) {
       model: input.model,
       baseUrl: input.baseUrl,
       sessionFiles: (input.sessionFiles ?? []).map(sessionName),
+      skipped: (input.skipped ?? []).map((file) => ({ name: sessionName(file.path), bytes: file.bytes })),
       session: input.session,
       redactions: input.redactions,
       pack: input.pack,

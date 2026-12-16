@@ -54,7 +54,7 @@ export async function loadEvents(sessions, options) {
     } catch (error) {
       // A child session folder can hold storage files such as changes.jsonl.
       // They are not conversation, so skip them; a bad lead file is fatal.
-      if (!isLead && error.code === "UNRECOGNIZED_TRANSCRIPT") skipped.push(file);
+      if (!isLead && error.code === "UNRECOGNIZED_TRANSCRIPT") skipped.push({ path: file, bytes: statSync(file).size });
       else throw error;
     }
   }
@@ -128,7 +128,7 @@ function printStats(io, { stats, redactions, packed, context, skipped = [] }) {
   );
   if (context.rulesBytes) out.write(`Rules: ${nf.format(context.rulesBytes)} bytes from ${context.ruleFiles} file(s)\n`);
   if (context.diffBytes) out.write(`Diff: ${nf.format(context.diffBytes)} bytes over ${context.diffFiles} file(s)\n`);
-  if (skipped.length) out.write(`Skipped: ${nf.format(skipped.length)} non-transcript file(s) in child session folders\n`);
+  if (skipped.length) out.write(`Skipped: ${nf.format(skipped.length)} non-transcript file(s), ${nf.format(skipped.reduce((sum, file) => sum + file.bytes, 0))} bytes, in child session folders\n`);
 }
 
 function prText(pr) {
@@ -350,6 +350,7 @@ export async function runAudit(options, io) {
     baseUrl: options.baseUrl,
     session: stats,
     sessionFiles: files.map((file) => file.path),
+    skipped,
     redactions: { counts: redacted.counts, total: redacted.total },
     pack: {
       estimate: packed.estimate,

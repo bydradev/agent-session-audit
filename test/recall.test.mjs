@@ -112,7 +112,8 @@ test("a non-transcript file in a child session folder is skipped, not fatal", as
     const { loadEvents } = await import("../src/audit.mjs");
     const { skipped } = await loadEvents([dir], { leadOnly: false });
     assert.equal(skipped.length, 1);
-    assert.match(skipped[0], /changes\.jsonl$/);
+    assert.match(skipped[0].path, /changes\.jsonl$/);
+    assert.ok(skipped[0].bytes > 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
