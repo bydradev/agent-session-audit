@@ -74,18 +74,35 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
       quoteLocations.push(`${eventId}`);
       continue;
     }
-    // A quote found word for word in another event is relocated, not dropped:
-    // the citation was wrong, the evidence was not.
-    const other = events.find((candidate) => candidate.id !== eventId && includes(candidate.text, quote));
-    if (other) {
+    if (includes(rulesJoined, quote)) {
+      quoteLocations.push("rules");
+      continue;
+    }
+    if (includes(diff, quote)) {
+      quoteLocations.push("diff");
+      continue;
+    }
+    if (includes(prText, quote)) {
+      quoteLocations.push("pr");
+      continue;
+    }
+    // A quote found word for word in exactly one other event is relocated, not
+    // dropped: the citation was wrong, the evidence was not. Several matches
+    // make the citation ambiguous, so the finding stays unverified.
+    const others = events.filter((candidate) => candidate.id !== eventId && includes(candidate.text, quote));
+    if (others.length === 1) {
       item.relocated_from = eventId;
-      item.event_id = other.id;
-      relocated.push({ from: eventId, to: other.id });
-      quoteLocations.push(`${other.id} (relocated)`);
-    } else if (includes(rulesJoined, quote)) quoteLocations.push("rules");
-    else if (includes(diff, quote)) quoteLocations.push("diff");
-    else if (includes(prText, quote)) quoteLocations.push("pr");
-    else reasons.push(`${label}: quote not found in ${eventId}, the rules, the diff or the PR text`);
+      item.event_id = others[0].id;
+      relocated.push({ from: eventId, to: others[0].id });
+      quoteLocations.push(`${others[0].id} (relocated)`);
+    } else if (others.length > 1) {
+      const ids = others.slice(0, 4).map((candidate) => candidate.id).join(", ");
+      reasons.push(
+        `${label}: quote appears in ${others.length} other events (${ids}${others.length > 4 ? ", …" : ""}), so the citation is ambiguous`,
+      );
+    } else {
+      reasons.push(`${label}: quote not found in ${eventId}, the rules, the diff or the PR text`);
+    }
   }
 
   if (finding.type === "skipped_check") {

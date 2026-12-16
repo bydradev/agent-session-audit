@@ -36,7 +36,7 @@ export function collectInputFiles(sessions, { leadOnly = false } = {}) {
       const key = path.resolve(file);
       if (seen.has(key)) return;
       seen.add(key);
-      files.push({ path: file, source: sourceLabel(file, index, isLead) });
+      files.push({ path: file, source: sourceLabel(file, index, isLead), isLead });
     };
     add(lead, true);
     if (!leadOnly) for (const child of children) add(child.path, false);
@@ -46,11 +46,18 @@ export function collectInputFiles(sessions, { leadOnly = false } = {}) {
 
 export async function loadEvents(sessions, options) {
   const inputs = collectInputFiles(sessions, { leadOnly: options.leadOnly });
-  const parsed = inputs.map(({ path: file, source }) => ({
-    path: file,
-    source,
-    records: parseTranscriptFile(file, { source }).records,
-  }));
+  const parsed = [];
+  const skipped = [];
+  for (const { path: file, source, isLead } of inputs) {
+    try {
+      parsed.push({ path: file, source, records: parseTranscriptFile(file, { source }).records });
+    } catch (error) {
+      // A child session folder can hold storage files such as changes.jsonl.
+      // They are not conversation, so skip them; a bad lead file is fatal.
+      if (!isLead && error.code === "UNRECOGNIZED_TRANSCRIPT") skipped.push(file);
+      else throw error;
+    }
+  }
   const { events, stats } = buildEvents(parsed);
   // With --lead-only the subagent files are never parsed, but the report still
   // says how much was left out.
@@ -62,7 +69,7 @@ export async function loadEvents(sessions, options) {
       }
     }
   }
-  return { events, stats, files: inputs, excluded };
+  return { events, stats, files: inputs, excluded, skipped };
 }
 
 export async function loadRepositoryContext(options) {
@@ -94,7 +101,7 @@ export function assertDiffComplete(diff) {
   return diff;
 }
 
-function printStats(io, { stats, redactions, packed, context }) {
+function printStats(io, { stats, redactions, packed, context, skipped = [] }) {
   const out = io.stdout;
   const dropped = stats.dropped;
   out.write(
@@ -121,6 +128,7 @@ function printStats(io, { stats, redactions, packed, context }) {
   );
   if (context.rulesBytes) out.write(`Rules: ${nf.format(context.rulesBytes)} bytes from ${context.ruleFiles} file(s)\n`);
   if (context.diffBytes) out.write(`Diff: ${nf.format(context.diffBytes)} bytes over ${context.diffFiles} file(s)\n`);
+  if (skipped.length) out.write(`Skipped: ${nf.format(skipped.length)} non-transcript file(s) in child session folders\n`);
 }
 
 function prText(pr) {
@@ -197,7 +205,7 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
 }
 
 export async function runAudit(options, io) {
-  const { events, stats, files, excluded } = await loadEvents(options.sessions, options);
+  const { events, stats, files, excluded, skipped } = await loadEvents(options.sessions, options);
 
   let base = options.base;
   let head = options.head;
@@ -262,6 +270,7 @@ export async function runAudit(options, io) {
       stats,
       redactions: redacted,
       packed,
+      skipped,
       context: {
         maxContext: options.maxContext,
         rulesBytes: context.rules.bytes,
@@ -370,6 +379,7 @@ export async function runAudit(options, io) {
       stats,
       redactions: redacted,
       packed,
+      skipped,
       context: {
         maxContext: options.maxContext,
         rulesBytes: context.rules.bytes,

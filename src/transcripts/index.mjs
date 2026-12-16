@@ -34,7 +34,9 @@ export function parseTranscriptFile(filePath, { source = "lead" } = {}) {
   const records = parseJsonl(text, filePath);
   const format = detectFormat(filePath, records);
   if (!format) {
-    throw new Error(`Unrecognized transcript format: ${filePath}`);
+    const error = new Error(`Unrecognized transcript format: ${filePath}`);
+    error.code = "UNRECOGNIZED_TRANSCRIPT";
+    throw error;
   }
   const events = [];
   records.forEach((record, recordIndex) => {

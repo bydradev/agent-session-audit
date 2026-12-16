@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -99,6 +99,20 @@ test("a dry-run audit of the recall fixture packs without an API call", async ()
     assert.match(stdout.text, /Pack: [\d,]+ estimated tokens/);
     assert.match(stdout.text, /Redactions:/);
     assert.match(stdout.text, /Diff: [\d,]+ bytes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a non-transcript file in a child session folder is skipped, not fatal", async () => {
+  const dir = generate();
+  try {
+    const sessionId = JSON.parse(readFileSync(join(dir, "session.jsonl"), "utf8").split("\n")[0]).id;
+    writeFileSync(join(dir, sessionId, "changes.jsonl"), '{"type":"change","path":"x"}\n');
+    const { loadEvents } = await import("../src/audit.mjs");
+    const { skipped } = await loadEvents([dir], { leadOnly: false });
+    assert.equal(skipped.length, 1);
+    assert.match(skipped[0], /changes\.jsonl$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

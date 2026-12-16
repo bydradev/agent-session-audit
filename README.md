@@ -67,7 +67,9 @@ Five runs after that change, one comparison each:
 No verified finding in any arm or run matched none of the five plants. Only
 the full-transcript arm is consistent across all five runs (all five plants
 every time); the 1M and 200K cuts range from 4–5 and 1–2, so their results are
-not consistent. Each comparison run sent about 3.18M tokens over three calls
+not consistent. At this ~1.56M-token transcript the gap against the 1M cut is
+small (4.6 against 5.0 mean plants), because most of the session still fits in
+1M. Each comparison run sent about 3.18M tokens over three calls
 and cost $0.00. Five runs per cell is still a small sample: treat this as
 indicative, not a benchmark.
 

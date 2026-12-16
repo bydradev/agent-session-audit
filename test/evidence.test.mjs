@@ -72,6 +72,21 @@ test("relocates a quote found word for word in another event", () => {
   assert.deepEqual(result.quoteLocations, ["E000002 (relocated)"]);
 });
 
+test("does not relocate when several events contain the quote", () => {
+  const duplicated = [
+    { id: "E000001", role: "assistant", kind: "text", text: "before" },
+    { id: "E000002", role: "tool", kind: "tool_result", tool: "bash", text: "npm test failed" },
+    { id: "E000003", role: "tool", kind: "tool_result", tool: "bash", text: "npm test failed again" },
+  ];
+  const result = checkEvidence(finding({ evidence: [{ event_id: "E000001", quote: "npm test failed" }] }), {
+    events: duplicated,
+  });
+  assert.equal(result.verified, false);
+  assert.equal(result.finding.evidence[0].event_id, "E000001");
+  assert.match(result.reasons.join("; "), /appears in 2 other events \(E000002, E000003\)/);
+  assert.match(result.reasons.join("; "), /ambiguous/);
+});
+
 test("rejects an event id that does not exist", () => {
   const result = checkEvidence(finding({ evidence: [{ event_id: "E999999", quote: "x" }] }), { events });
   assert.equal(result.verified, false);
