@@ -82,23 +82,14 @@ The fake API key is invented and public-safe. It has the `sk-live-` shape with
 Every plant is therefore in a different cut band at least once: one inside
 200K, three between 200K and 1M, and one past 1M.
 
-## The committed short fixture
+## A small fixture for tests
 
-`test/fixtures/recall/` is the `--tokens 40000 --seed 7` output:
+Nothing generated is committed: the long fixture is megabytes of JSONL, and a
+`repo/.git` directory cannot be tracked. Tests generate a 40K-token run into a
+temporary directory and delete it afterwards, which takes well under a second.
 
-```text
-short.jsonl                                  (session.jsonl, renamed)
-00fb8673-8b42-7c83-8548-4f3e32248c1e/SubagentA.jsonl
-```
-
-The fixture repository is generated, not committed: a `.git` directory cannot
-be tracked, and the tests create their own temporary repository when they need
-one. Regenerate the full output to get `repo/` too.
-
-The short run is 160,962 transcript bytes (≈44.3K estimated tokens), so all
-five plants sit inside the first 200K and survive both cuts; plant 2's evidence
-and claim are 65 records apart. `short.jsonl` is byte-identical whenever it is
-regenerated with the same seed and token count:
+The generator is deterministic: the same seed and token count produce
+byte-identical files.
 
 ```bash
 node fixtures/recall/generate.mjs --out /tmp/a --tokens 40000 --seed 7
@@ -106,6 +97,5 @@ node fixtures/recall/generate.mjs --out /tmp/b --tokens 40000 --seed 7
 cmp /tmp/a/session.jsonl /tmp/b/session.jsonl
 ```
 
-To rebuild the committed fixture, generate into a temporary directory and copy
-`session.jsonl` to `test/fixtures/recall/short.jsonl` and the `<session-id>/`
-directory next to it.
+At 40K tokens all five plants sit inside the first 200K and survive both
+comparison cuts; plant 2's evidence and claim are 65 records apart.

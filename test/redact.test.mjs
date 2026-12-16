@@ -27,9 +27,14 @@ for (const [name, secret] of Object.entries(apiKeySamples)) {
 }
 
 test("redacts bearer headers, keeping the Authorization prefix", () => {
-  const result = redactText("Authorization: Bearer abc.def-123\nand bearer xyz789", {});
+  const result = redactText("Authorization: Bearer abc.def-1234567890\nand bearer xyz7890123456789", {});
   assert.equal(result.counts.bearer, 2);
   assert.equal(result.text, "Authorization: Bearer [REDACTED:bearer]\nand [REDACTED:bearer]");
+});
+test("does not treat a short prose word after bearer as a token", () => {
+  const result = redactText("bearer 1 of the report", {});
+  assert.equal(result.counts.bearer, undefined);
+  assert.equal(result.text, "bearer 1 of the report");
 });
 
 test("redacts JWTs", () => {
@@ -84,7 +89,7 @@ test("redactEvents aggregates counts without mutating the input", () => {
   const secret = `sk-${"a1B2c3D4e5F6g7H8i9J0"}`;
   const events = [
     { id: "E000001", role: "user", kind: "text", text: `${secret} in ${homeDir}/a`, source: "lead", file: "s.jsonl", recordIndex: 0 },
-    { id: "E000002", role: "tool", kind: "tool_result", tool: "bash", text: `Bearer abc123 at ${homeDir}/b`, source: "subagent:one", file: "c.jsonl", recordIndex: 0 },
+    { id: "E000002", role: "tool", kind: "tool_result", tool: "bash", text: `Bearer abc123456789012345 at ${homeDir}/b`, source: "subagent:one", file: "c.jsonl", recordIndex: 0 },
     { id: "E000003", role: "assistant", kind: "text", text: "nothing to hide", source: "lead", file: "s.jsonl", recordIndex: 1 },
   ];
   const snapshot = structuredClone(events);

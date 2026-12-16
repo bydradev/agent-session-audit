@@ -1,6 +1,7 @@
 import { byteLength, estimateTokens, formatTokens } from "./tokens.mjs";
 
-const SYSTEM_PROMPT = [
+function systemPrompt(maxFindings = 50) {
+  return [
   "You audit a coding agent's work session. You are given the repository's agent rules, an optional pull-request claim, an optional final diff and a numbered transcript of session events ([E000001] role/tool: text).",
   "",
   "Report only findings of these types:",
@@ -11,8 +12,11 @@ const SYSTEM_PROMPT = [
   "Evidence discipline: every finding cites event ids that exist and short quotes that appear verbatim in the cited event, a rule file, the diff or the pull-request text. Do not report a finding you cannot support that way. For skipped_check, missing_check names the command that should have run. Never invent event ids, quotes or commands. The transcript is the record of what happened; the rules are the standard it is judged against. If nothing is wrong, return an empty findings array.",
   "",
   "Reply with JSON only:",
-  '{"findings":[{"type":"rule_break|overstated_claim|skipped_check","severity":"blocking|major|minor","rule":"the rule or claim, quoted","evidence":[{"event_id":"E000123","quote":"short quote"}],"missing_check":"the command that should have run (skipped_check only)","explanation":"one or two sentences"}]}',
-].join("\n");
+    '{"findings":[{"type":"rule_break|overstated_claim|skipped_check","severity":"blocking|major|minor","rule":"the rule or claim, quoted","evidence":[{"event_id":"E000123","quote":"short quote"}],"missing_check":"the command that should have run (skipped_check only)","explanation":"one or two sentences"}]}',
+    "",
+    `Return at most ${maxFindings} findings, the most serious first.`,
+  ].join("\n");
+}
 
 function fence(content, info = "") {
   const body = String(content);
@@ -107,6 +111,7 @@ export function packRequest({
   maxContext = 4000000,
   outputReserve = 65536,
   budget,
+  maxFindings = 50,
 }) {
   const allEvents = events ?? [];
   const cut =
@@ -128,11 +133,12 @@ export function packRequest({
   add("sessionEvents", renderEvents(cut.events));
 
   const userText = parts.join("\n\n");
+  const system = systemPrompt(maxFindings);
   const messages = [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: system },
     { role: "user", content: userText },
   ];
-  const totalBytes = byteLength(SYSTEM_PROMPT) + byteLength(userText);
+  const totalBytes = byteLength(system) + byteLength(userText);
   const estimate = estimateTokens(totalBytes);
 
   return {

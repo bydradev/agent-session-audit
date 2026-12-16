@@ -10,7 +10,9 @@ const API_KEY_RULES = [
 ];
 
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
-const BEARER = /(authorization:\s*bearer\s+)\S+|\bbearer\s+\S+/gi;
+// A bare "bearer 1" is prose, not a token: the standalone form needs a
+// token-shaped value. After an Authorization header, any value is a secret.
+const BEARER = /(authorization:\s*bearer\s+)\S+|\bbearer\s+([A-Za-z0-9._~+/=-]{16,})/gi;
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
 function bump(counts, category) {

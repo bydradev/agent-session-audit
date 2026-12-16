@@ -1,12 +1,24 @@
 import os from "node:os";
 import path from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { AuditError } from "./errors.mjs";
 import { discoverSessionFiles, parseTranscriptFile } from "./transcripts/index.mjs";
 import { buildEvents } from "./events.mjs";
-import { collectDiff, collectRules, commitTimes, filterEventsByWindow, readPrText } from "./repo.mjs";
+import {
+  collectDiff,
+  collectRules,
+  commitTimes,
+  filterEventsByWindow,
+  readPrText,
+  resolveWindow,
+} from "./repo.mjs";
 import { redactEvents } from "./redact.mjs";
 import { buildNarrowingError, packRequest } from "./pack.mjs";
 import { estimateTokens } from "./tokens.mjs";
+import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
+import { capFindings, checkFindings } from "./evidence.mjs";
+import { compareRuns } from "./compare.mjs";
+import { buildReport, summaryLine } from "./report.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 
@@ -39,7 +51,8 @@ export async function loadEvents(sessions, options) {
     source,
     records: parseTranscriptFile(file, { source }).records,
   }));
-  return buildEvents(parsed);
+  const { events, stats } = buildEvents(parsed);
+  return { events, stats, files: inputs };
 }
 
 export async function loadRepositoryContext(options) {
@@ -59,7 +72,7 @@ export async function applyWindow(events, options) {
   return filterEventsByWindow(events, { baseTime, headTime });
 }
 
-function printStats(io, { events, stats, redactions, packed, context }) {
+function printStats(io, { stats, redactions, packed, context }) {
   const out = io.stdout;
   const dropped = stats.dropped;
   out.write(
@@ -88,47 +101,188 @@ function printStats(io, { events, stats, redactions, packed, context }) {
   if (context.diffBytes) out.write(`Diff: ${nf.format(context.diffBytes)} bytes over ${context.diffFiles} file(s)\n`);
 }
 
+function prText(pr) {
+  return [pr?.title, pr?.body].filter(Boolean).join("\n\n");
+}
+
+async function runOne({ packed, options, apiKey, evidenceContext }) {
+  const response = await callSavant({
+    apiKey,
+    baseUrl: options.baseUrl,
+    model: options.model,
+    messages: packed.messages,
+    timeoutMs: options.timeoutSeconds * 1000,
+    maxTokens: OUTPUT_RESERVE,
+    effort: options.effort,
+  });
+  const capped = capFindings(response.findings, options.maxFindings);
+  const checked = checkFindings(capped.kept, evidenceContext);
+  return { ...response, ...checked, findingsDropped: capped.dropped };
+}
+
 export async function runAudit(options, io) {
-  const { events, stats } = await loadEvents(options.sessions, options);
-  const context = await loadRepositoryContext(options);
-  const windowed = await applyWindow(events, options);
-  const redacted = redactEvents(windowed.events, { homeDir: os.homedir() });
+  const { events, stats, files } = await loadEvents(options.sessions, options);
 
-  if (!options.dryRun) {
-    throw new AuditError("live audit is not implemented yet in this build; use --dry-run");
+  let base = options.base;
+  let head = options.head;
+  let prFromGh = null;
+  if (options.pr && !options.repo) {
+    throw new AuditError("--pr needs --repo so the pull request can be found");
   }
+  if (options.pr) {
+    const resolved = await resolveWindow({ repoPath: options.repo, pr: options.pr });
+    base = resolved.base;
+    head = resolved.head;
+    prFromGh = resolved.pr;
+  }
+  const context = await loadRepositoryContext({ ...options, base, head });
+  if (prFromGh && !context.pr.title && !context.pr.body) {
+    context.pr = { title: prFromGh.title ?? "", body: prFromGh.body ?? "" };
+  }
+  const windowed = await applyWindow(events, { ...options, base, head });
+  const redacted = redactEvents(windowed.events, { homeDir: os.homedir() });
+  const narrowing =
+    options.window || options.leadOnly
+      ? {
+          kind: options.window ? "window" : "lead-only",
+          droppedEvents: windowed.dropped ?? 0,
+          droppedBytes: windowed.droppedBytes ?? 0,
+        }
+      : null;
 
-  const packed = packRequest({
+  const common = {
     rules: context.rules.files,
-    events: redacted.events,
     diff: context.diff.diff,
     pr: context.pr,
     maxContext: options.maxContext,
-  });
+    outputReserve: OUTPUT_RESERVE,
+    maxFindings: options.maxFindings,
+  };
+
+  const packed = packRequest({ ...common, events: redacted.events });
   if (packed.overLimit) {
     throw buildNarrowingError({
       estimate: packed.estimate,
       maxContext: options.maxContext,
-      outputReserve: 65536,
+      outputReserve: OUTPUT_RESERVE,
       events: redacted.events,
     });
   }
 
-  printStats(io, {
-    events: redacted.events,
-    stats,
-    redactions: redacted,
-    packed,
-    context: {
-      maxContext: options.maxContext,
-      rulesBytes: context.rules.bytes,
-      ruleFiles: context.rules.files.length,
-      diffBytes: context.diff.diff.length,
-      diffFiles: context.diff.files.length,
-    },
-  });
-  if (windowed.dropped) {
-    io.stdout.write(`Window: ${nf.format(windowed.dropped)} event(s) outside the commit window left out\n`);
+  if (options.dryRun) {
+    printStats(io, {
+      stats,
+      redactions: redacted,
+      packed,
+      context: {
+        maxContext: options.maxContext,
+        rulesBytes: context.rules.bytes,
+        ruleFiles: context.rules.files.length,
+        diffBytes: context.diff.diff.length,
+        diffFiles: context.diff.files.length,
+      },
+    });
+    if (windowed.dropped) {
+      io.stdout.write(`Window: ${nf.format(windowed.dropped)} event(s) outside the commit window left out\n`);
+    }
+    return { exitCode: 0, estimate: packed.estimate };
   }
-  return { exitCode: 0, estimate: packed.estimate };
+
+  const apiKey = io.env.SUBQ_API_KEY;
+  if (!apiKey) {
+    throw new AuditError(
+      "SUBQ_API_KEY is not set. Export it, or run the CLI with the key in its environment; it is never read from a file in the repository.",
+    );
+  }
+
+  const started = Date.now();
+  const evidenceContext = {
+    events: redacted.events,
+    rules: context.rules.files,
+    diff: context.diff.diff,
+    prText: prText(context.pr),
+  };
+  const full = await runOne({ packed, options, apiKey, evidenceContext });
+
+  const cuts = [];
+  if (options.compare) {
+    const transcriptTokens = estimateTokens(
+      redacted.events.reduce((bytes, event) => bytes + Buffer.byteLength(event.text ?? "", "utf8"), 0),
+    );
+    for (const budget of options.compareBudgets) {
+      if (budget >= transcriptTokens) {
+        cuts.push({ budget, skipped: `the whole transcript is ${nf.format(transcriptTokens)} estimated tokens` });
+        continue;
+      }
+      const cutPack = packRequest({ ...common, events: redacted.events, budget });
+      try {
+        const cut = await runOne({
+          packed: cutPack,
+          options,
+          apiKey,
+          evidenceContext: { ...evidenceContext, events: redacted.events.slice(0, cutPack.includedEvents) },
+        });
+        cuts.push({
+          budget,
+          estimate: cutPack.estimate,
+          includedEvents: cutPack.includedEvents,
+          droppedEvents: cutPack.droppedEvents,
+          findings: cut.verified.map((item) => item.finding),
+        });
+      } catch (error) {
+        if (error instanceof AuditError && error.exitCode === 2) {
+          cuts.push({ budget, error: error.message });
+        } else {
+          throw error;
+        }
+      }
+    }
+  }
+  const comparison = compareRuns(full.verified.map((item) => item.finding), cuts);
+
+  const durationMs = Date.now() - started;
+  const costUSD = costOf(full.usage);
+  const outDir = options.outDir;
+  const jsonPath = options.jsonPath ?? path.join(outDir, "audit.json");
+  const report = buildReport({
+    model: full.model,
+    baseUrl: options.baseUrl,
+    session: stats,
+    sessionFiles: files.map((file) => file.path),
+    redactions: redacted,
+    pack: packed,
+    narrowing,
+    usage: full.usage,
+    durationMs,
+    costUSD,
+    pricing: PRICING,
+    results: { verified: full.verified, unverified: full.unverified },
+    comparison,
+    maxFindings: options.maxFindings,
+    findingsDropped: full.findingsDropped,
+    homeDir: os.homedir(),
+  });
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(path.join(outDir, "audit.md"), report.markdown);
+  writeFileSync(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`);
+
+  if (!options.quiet) {
+    printStats(io, {
+      stats,
+      redactions: redacted,
+      packed,
+      context: {
+        maxContext: options.maxContext,
+        rulesBytes: context.rules.bytes,
+        ruleFiles: context.rules.files.length,
+        diffBytes: context.diff.diff.length,
+        diffFiles: context.diff.files.length,
+      },
+    });
+  }
+  io.stdout.write(
+    `${summaryLine({ results: full, pack: packed, usage: full.usage, costUSD, durationMs })}\n`,
+  );
+  io.stdout.write(`Report: ${path.join(outDir, "audit.md")} and ${jsonPath}\n`);
+  return { exitCode: full.verified.length > 0 ? 1 : 0, report: report.json };
 }
