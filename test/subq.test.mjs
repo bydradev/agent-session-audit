@@ -158,3 +158,14 @@ test("non-streaming mode still reads a single JSON body", async () => {
   assert.equal(requests[0].body.stream, undefined);
   assert.equal(result.findings.length, 1);
 });
+
+test("a stream without a usage chunk reports no usage instead of inventing it", async () => {
+  const { baseUrl } = await fakeSubq((body, request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(FINDINGS) } }] })}\n\n`);
+    response.end("data: [DONE]\n\n");
+  });
+  const result = await callSavant({ apiKey: "k", baseUrl, messages });
+  assert.deepEqual(result.usage, {});
+  assert.equal(result.findings.length, 1);
+});
