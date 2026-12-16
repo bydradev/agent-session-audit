@@ -1,0 +1,12 @@
+# The kit's settings; a repository variable of the same name wins.
+KIT_REVIEW_MODE: push
+KIT_SECURITY_SCAN: open
+KIT_ISSUE_TRIAGE: on
+KIT_UPDATE_CHECK: on
+KIT_ISSUE_LINK_CHECK: off
+# This repository has no issue for the current build, so its PRs carry a
+# `No issue:` line instead of a closing reference.
+KIT_REVIEW_PROVIDER: opencode-go
+KIT_REVIEW_MAX_TURNS: 120
+KIT_SECURITY_PROVIDER: opencode-go
+KIT_TRIAGE_PROVIDER: opencode-go

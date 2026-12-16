@@ -1,0 +1,151 @@
+name: rerun-on-runner-shutdown
+
+# Re-runs, once, the failed jobs of a pr-review, security-scan or
+# issue-triage run whose GitHub-hosted runner shut down mid-run. Such a job
+# fails with exit code 143 and nothing to carry on from: the runner is
+# going away. The job's log then has the runner's own line, "The runner has
+# received a shutdown signal", which its check-run annotations leave out,
+# or a model step annotated "cause: runner shutdown or cancel" (the kit's
+# setup guide, When a model run fails). Only a run's first attempt is
+# re-run, so a second shutdown is left failed, and a cancelled job (a newer
+# push, a time limit, a cancel by hand) is never re-run; nor is a pull
+# request's run whose head has moved on, a fork's run, or a run re-run by
+# hand meanwhile. No model, no
+# checkout and no setting: turn it off by disabling the workflow in the
+# repository's Actions tab.
+#
+# workflow_run starts only from the workflow file on the default branch
+# (GitHub's "Events that trigger workflows", workflow_run, read
+# 2026-12-11), so a pull request cannot change what it does for its own
+# runs. A re-run uses the privileges of the run's original actor, not the
+# one that re-ran it (GitHub's contexts reference, github.actor, read
+# 2026-12-11), so the review's and the scan's write-access checks see the
+# same actor as before.
+
+on:
+  workflow_run:
+    workflows: [pr-review, security-scan, issue-triage]
+    types: [completed]
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: rerun-on-runner-shutdown
+    # A run that did not fail, one already re-run, or a fork's run (whose
+    # workflow file the fork wrote) takes no runner.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    # One CPU is enough for a few API calls, at a third of the standard
+    # runner's per-minute price (GitHub's Actions runner pricing and
+    # GitHub-hosted runners reference, read 2026-11-16: ubuntu-slim is a
+    # 1-core container with gh, jq and bash, and stops a job at 15 minutes).
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      # Reading the run's jobs, their logs and annotations, and re-running
+      # its failed jobs.
+      actions: write
+      # The annotations, read through the check-runs API.
+      checks: read
+      # Whether a pull request's run is still for its open head; a scope
+      # left out is none, and a private repository refuses the read.
+      pull-requests: read
+    concurrency:
+      group: rerun-on-runner-shutdown-${{ github.event.workflow_run.id }}
+    steps:
+      - name: Re-run the failed jobs when a runner shut down
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The first attempt's failed jobs; a cancelled or skipped job is
+          # not one.
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure") | "\(.id) \(.name)"')
+          if [ -z "$jobs" ]; then
+            echo "$WORKFLOW run $RUN_ID has no failed job; not re-run."
+            exit 0
+          fi
+          # A sweep's dispatch job that failed may have started some
+          # issues' runs already: running it again would start every queued
+          # issue again and cancel the runs going (the setup guide, What
+          # each run may do), so that run is left to the next sweep.
+          if grep -qE '^[0-9]+ issue-triage dispatch$' <<< "$jobs"; then
+            echo "$WORKFLOW run $RUN_ID's dispatch job failed; not re-run."
+            exit 0
+          fi
+          failed=$(cut -d' ' -f1 <<< "$jobs")
+          # gh refuses to print a log's colour codes unless told it may; a
+          # gh without the flag prints them anyway.
+          esc=()
+          help=$(gh api --help 2>&1) || true
+          if grep -qF -- --allow-escape-sequences <<< "$help"; then
+            esc=(--allow-escape-sequences)
+          fi
+          # Each response is read whole before grep, which under pipefail
+          # would otherwise stop gh mid-write and fail the match.
+          why=""
+          for id in $failed; do
+            # A response that cannot be read counts as no sign of a
+            # shutdown: the run is then left failed, as without this
+            # workflow.
+            notes=$(gh api "repos/$REPO/check-runs/$id/annotations?per_page=100" --jq '.[].message') || notes=""
+            # A job stopped at its time limit gets the model step's
+            # annotation too; it is not a shutdown, and running it again
+            # would likely time out again.
+            if grep -qF 'has exceeded the maximum execution time' <<< "$notes"; then
+              continue
+            fi
+            if grep -qF 'cause: runner shutdown or cancel' <<< "$notes"; then
+              why="job $id's model step was stopped by the runner (cause: runner shutdown or cancel)"
+              break
+            fi
+            # The runner's own line, as it logs it: a timestamp, then the
+            # error, so a script line that only quotes it does not match. A
+            # step can still print it as an error of its own, as it can the
+            # annotation; either way the run is re-run at most once.
+            log=$(gh api "${esc[@]}" "repos/$REPO/actions/jobs/$id/logs") || log=""
+            if grep -qE '^[0-9T:.Z-]+ ##\[error\]The runner has received a shutdown signal' <<< "$log"; then
+              why="job $id's runner received a shutdown signal"
+              break
+            fi
+          done
+          if [ -z "$why" ]; then
+            echo "No failed job of $WORKFLOW run $RUN_ID shows a runner shutdown; not re-run."
+            exit 0
+          fi
+          # A pull request's run is re-run only while it reviews or scans
+          # the current head of an open pull request: a re-run replays the
+          # old event, so on a moved head it would cancel the new head's
+          # run and spend a model run on a head nobody needs.
+          if [ "$EVENT" = pull_request ]; then
+            PR=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '.pull_requests[0].number // ""')
+            if [ -z "$PR" ]; then
+              echo "$WORKFLOW run $RUN_ID names no pull request; not re-run."
+              exit 0
+            fi
+            now=$(gh api "repos/$REPO/pulls/$PR" --jq '"\(.state) \(.head.sha)"')
+            if [ "$now" != "open $HEAD_SHA" ]; then
+              echo "Pull request #$PR is no longer open at $HEAD_SHA; $WORKFLOW run $RUN_ID not re-run."
+              exit 0
+            fi
+          fi
+          # Someone may have re-run it by hand meanwhile.
+          state=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status)"')
+          if [ "$state" != "1 completed" ]; then
+            echo "$WORKFLOW run $RUN_ID was re-run meanwhile (attempt and status: $state); not re-run again."
+            exit 0
+          fi
+          echo "::notice::re-running the failed jobs of $WORKFLOW run $RUN_ID once: $why"
+          gh api --method POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs" --silent

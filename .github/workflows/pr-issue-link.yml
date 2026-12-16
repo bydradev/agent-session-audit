@@ -1,0 +1,454 @@
+name: pr-issue-link
+
+# Does the pull request say which issue it resolves? Fails the check when
+# the body has neither a closing keyword GitHub links ("Closes #12",
+# "Fixes owner/repo#12", "Resolves https://github.com/owner/repo/issues/12",
+# with close, closes, closed, fix, fixes, fixed, resolve, resolves or
+# resolved) nor a "No issue:" line giving the reason, which is how a pull
+# request says the operator's request skipped the issue (the Work tracking
+# block in AGENTS.md). HTML comments, such as a pull request template's
+# hints, and fenced code do not count, and an unclosed comment hides the rest
+# of the body. Pull requests by Dependabot and by Release Please
+# are exempt. No model, no checkout and no write: the body is read from the
+# API, and an edit to it runs the check again. It runs only when
+# KIT_ISSUE_LINK_CHECK, a repository variable or a line of
+# .github/gh-agent-kit.yml (read by the job's first step), is "on"; "off" or
+# unset leaves it off, and any other value, or any other failure to read
+# the settings, fails the check. Whether it is a
+# required check is each repository's choice (the kit's setup guide).
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  # One job reads the settings and checks the body, so a pull request's run
+  # takes one runner, not two. Its timeout is fixed, so no setting has to be
+  # read before the job starts.
+  link:
+    name: pr-issue-link
+    # Dependabot's and Release Please's pull requests are exempt, as the
+    # review and the scan skip them; a skipped check counts as passed. An
+    # explicit "off" in a repository variable skips the check before a
+    # runner is allocated. A job's if: can read repository variables but
+    # not a file (GitHub's context availability table, read 2026-10-26), so
+    # an "off" in .github/gh-agent-kit.yml, or no setting at all, still takes
+    # a runner to read the file.
+    if: >-
+      vars.KIT_ISSUE_LINK_CHECK != 'off' &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !(startsWith(github.head_ref, 'release-please--') &&
+        github.event.pull_request.user.type == 'Bot')
+    # One CPU is enough for reading settings and the body, at a third of the
+    # standard runner's per-minute price (GitHub's Actions runner pricing
+    # and GitHub-hosted runners reference, read 2026-11-16: ubuntu-slim is a
+    # 1-core container with gh, jq and bash, and stops a job at 15 minutes).
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      # The settings file, read from the default branch through the API.
+      contents: read
+      # The body, read from the API: "Pull requests" read alone allows it.
+      pull-requests: read
+    concurrency:
+      group: pr-issue-link-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      SETTINGS: >-
+        KIT_ISSUE_LINK_CHECK
+    steps:
+      # Setting by setting, a repository variable wins over the file, so a
+      # variable still changes a setting at once, without a pull request.
+      # The same script in each of the kit's workflows.
+      #
+      # A settings file that cannot be read, or a value the kit does not
+      # accept, fails this step and so the check: a broken setting never lets
+      # a pull request through.
+      - name: Read the settings file and variables
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          VARS: ${{ toJSON(vars) }}
+        run: |
+          # Every setting the kit reads, in any of its workflows; the file may
+          # set any of them, and a name outside this list fails the run.
+          # Secrets (ANTHROPIC_API_KEY, OPENCODE_API_KEY) are not settings.
+          known=(
+            KIT_REVIEW_MODE KIT_REVIEW_PROVIDER KIT_REVIEW_RUNNER KIT_REVIEW_MODEL
+            KIT_REVIEW_EFFORT KIT_REVIEW_MAX_TURNS KIT_REVIEW_TIMEOUT_MINUTES
+            KIT_REVIEW_MAX_FILES KIT_REVIEW_MAX_LINES KIT_REVIEW_SKILLS
+            KIT_SECURITY_SCAN KIT_SECURITY_PROVIDER KIT_SECURITY_RUNNER KIT_SECURITY_MODEL
+            KIT_SECURITY_EFFORT KIT_SECURITY_MAX_TURNS KIT_SECURITY_TIMEOUT_MINUTES
+            KIT_SECURITY_MAX_FILES KIT_SECURITY_MAX_LINES
+            KIT_ISSUE_TRIAGE KIT_TRIAGE_PROVIDER KIT_TRIAGE_RUNNER KIT_TRIAGE_MODEL
+            KIT_TRIAGE_EFFORT KIT_TRIAGE_MAX_TURNS KIT_TRIAGE_TIMEOUT_MINUTES
+            KIT_UPDATE_CHECK KIT_ISSUE_LINK_CHECK
+          )
+          file=.github/gh-agent-kit.yml
+          # The file on the default branch (the contents API's default ref),
+          # never a pull request's head: a pull request cannot change its own
+          # review or scan, and a change to the file applies once merged, as a
+          # variable's does. No file is no setting; any other failure to read
+          # it fails the run rather than running with the defaults.
+          err=$(mktemp)
+          if content=$(gh api "repos/$REPO/contents/$file" \
+            --jq 'if .type != "file" then error("not a file") elif .size > 16384 then error("larger than 16 KiB") else .content end' 2> "$err"); then
+            content=$(printf '%s' "$content" | base64 -d)
+            echo "read $file from the default branch"
+          elif grep -q 'HTTP 404' "$err"; then
+            content=""
+            echo "no $file on the default branch"
+          else
+            echo "::error::could not read $file from the default branch: $(head -c 300 "$err")"
+            exit 1
+          fi
+          # One "NAME: value" line per setting, a value being a word or a
+          # number, quoted or not; comments and blank lines are skipped. A
+          # list setting's value is words joined by commas instead, which
+          # the workflow that reads it checks further. Anything else fails
+          # the run naming the line, and a line is never printed: one that
+          # is not a setting could hold a secret.
+          declare -A value=() at=()
+          item='[A-Za-z0-9._,-]'
+          lists=" KIT_REVIEW_SKILLS "
+          shape() {
+            if [[ "$lists" == *" $1 "* ]]; then
+              printf 'names joined by commas, with no spaces'
+            else
+              printf 'one word or number'
+            fi
+          }
+          pair="^[[:space:]]+(\"($item*)\"|'($item*)'|($item+))([[:space:]]+#.*)?[[:space:]]*\$|^([[:space:]]+#.*)?[[:space:]]*\$"
+          n=0
+          while IFS= read -r l || [ -n "$l" ]; do
+            n=$((n + 1))
+            l=${l%$'\r'}
+            if [[ "$l" =~ ^[[:space:]]*(#.*)?$ ]] || { [ "$l" = "---" ] && [ "${#at[@]}" -eq 0 ]; }; then
+              continue
+            fi
+            if ! [[ "$l" =~ ^([A-Z][A-Z0-9_]*):(.*)$ ]]; then
+              echo "::error::$file line $n is not a NAME: value line"
+              exit 1
+            fi
+            name=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
+            if [[ " ${known[*]} " != *" $name "* ]]; then
+              case "$name" in
+                *KEY* | *TOKEN* | *SECRET* | *PASSWORD*)
+                  echo "::error::$file line $n names a secret; secrets go in the repository's Actions secrets, never in a committed file" ;;
+                KIT_*)
+                  echo "::error::$file line $n: $name is not a setting the kit reads (the kit's setup guide lists them)" ;;
+                *)
+                  echo "::error::$file line $n is not a kit setting" ;;
+              esac
+              exit 1
+            fi
+            if [ -n "${at[$name]:-}" ]; then
+              echo "::error::$file sets $name twice, on lines ${at[$name]} and $n"
+              exit 1
+            fi
+            if ! [[ "$rest" =~ $pair ]]; then
+              echo "::error::$file line $n: $name must be $(shape "$name"), quoted or not"
+              exit 1
+            fi
+            v=${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}
+            # Only a list setting may hold a comma.
+            if [[ "$v" == *,* ]] && [[ "$lists" != *" $name "* ]]; then
+              echo "::error::$file line $n: $name must be $(shape "$name"), quoted or not"
+              exit 1
+            fi
+            value[$name]=$v
+            at[$name]=$n
+          done <<< "$content"
+          # Each setting this workflow reads: the repository variable when
+          # set, else the file's value, else unset (the kit's default). Every
+          # legitimate value is a word or a number, or for a list setting
+          # words joined by commas, so anything else fails here, before it
+          # reaches GITHUB_ENV, where a line break would set another
+          # variable.
+          for name in $SETTINGS; do
+            v=$(jq -r --arg name "$name" '.[$name] // ""' <<< "${VARS:-{\}}")
+            if [ -n "$v" ]; then
+              from="the repository variable"
+            elif [ -n "${value[$name]:-}" ]; then
+              v=${value[$name]}
+              from="$file line ${at[$name]}"
+            else
+              from="unset"
+            fi
+            if ! [[ "$v" =~ ^$item*$ ]] || { [[ "$v" == *,* ]] && [[ "$lists" != *" $name "* ]]; }; then
+              echo "::error::the setting $name must be $(shape "$name"), as the kit's setup guide lists ($from)"
+              exit 1
+            fi
+            # A switch takes only the values that name a state, so a typo
+            # fails the run instead of quietly leaving its workflow off.
+            case "$name" in
+              KIT_REVIEW_MODE | KIT_SECURITY_SCAN) states="push open off" ;;
+              KIT_ISSUE_TRIAGE | KIT_UPDATE_CHECK | KIT_ISSUE_LINK_CHECK) states="on off" ;;
+              *) states="" ;;
+            esac
+            if [ -n "$states" ] && [ -n "$v" ] && [[ " $states " != *" $v "* ]]; then
+              echo "::error::the setting $name must be ${states// /, } or unset, not '$v' ($from)"
+              exit 1
+            fi
+            echo "$name=$v" >> "$GITHUB_ENV"
+            echo "FROM_$name=$from" >> "$GITHUB_ENV"
+            echo "$name=${v:-(unset)} ($from)"
+          done
+      # Off, from the settings file or by default: the check passes without
+      # reading the body, and says so.
+      - name: Say that the check is off
+        if: env.KIT_ISSUE_LINK_CHECK != 'on'
+        run: |
+          echo "::notice::the issue-link check is off (KIT_ISSUE_LINK_CHECK ${KIT_ISSUE_LINK_CHECK:-unset}, $FROM_KIT_ISSUE_LINK_CHECK); the body was not checked"
+      # The body is read from the API, never from the event into an
+      # expression, and is the current one when a run is re-run.
+      - name: Look for a closing issue or a No issue line
+        if: env.KIT_ISSUE_LINK_CHECK == 'on'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # One pass over the body: a comment hides its text (an unclosed
+          # one to the end, as it renders), and fenced code, where GitHub
+          # links nothing, is dropped without opening a comment.
+          body=$(gh api "repos/$REPO/pulls/$PR" --jq '(.body // "") | gsub("\r"; "")')
+          text=$(awk '
+            function coderun(s, start,    n, ticks, from, k, m, r) {
+              n = 0
+              while (substr(s, start + n, 1) == "`") n++
+              ticks = substr(s, start, n)
+              from = start + n
+              while (from <= length(s)) {
+                k = index(substr(s, from), ticks)
+                if (!k) return 0
+                m = from + k - 1
+                r = 0
+                while (substr(s, m + r, 1) == "`") r++
+                if (r == n) return m + n
+                from = m + r
+              }
+              return 0
+            }
+            # A code span stays in its paragraph: a blank line or a line that
+            # starts a block ends it.
+            function inblock(l) {
+              sub(/^ ? ? ?/, "", l)
+              if (l ~ /^[ \t]*$/) return 0
+              if (l ~ /^#{1,6}([ \t]|$)/ || l ~ /^>/) return 0
+              if (htmlstart(l)) return 0
+              if (l ~ /^(`{3,}|~{3,})/) return 0
+              if (l ~ /^([-*+]|[0-9]+[.)])[ \t]/) return 0
+              if (l ~ /^([-*_] ?){3,}$/) return 0
+              return 1
+            }
+            # A line that starts an HTML block, case-insensitively.
+            function htmlstart(l) {
+              l = tolower(l)
+              return l ~ /^<(!--|\?|!|(script|pre|style|textarea)([ \t>]|$)|\/?((address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)([ \t>]|\/|$)))/
+            }
+            # The next k for which tok starts at an unescaped character: a
+            # backslash before it makes it text, an even run does not.
+            function unescaped(s, tok,    from, k, b) {
+              from = 1
+              while (1) {
+                k = index(substr(s, from), tok)
+                if (!k) return 0
+                k = from + k - 1
+                b = 0
+                while (k - b - 1 >= 1 && substr(s, k - b - 1, 1) == "\\") b++
+                if (b % 2 == 0) return k
+                from = k + 1
+              }
+            }
+            { lines[NR] = $0 }
+            END {
+              for (i = 1; i <= NR; i++) {
+                $0 = lines[i]
+                if (fence) {
+                  l = $0
+                  sub(/^ ? ? ?/, "", l)
+                  c = substr(l, 1, 1)
+                  n = 0
+                  if (c == "`" || c == "~") while (substr(l, n + 1, 1) == c) n++
+                  if (c == fc && n >= fl && substr(l, n + 1) ~ /^[ \t]*$/) fence = 0
+                  continue
+                }
+                if (!incomment) {
+                  # A fence opens only at the start of a line, and its info
+                  # string is code: comments in it do not count.
+                  l = $0
+                  sub(/^ ? ? ?/, "", l)
+                  c = substr(l, 1, 1)
+                  n = 0
+                  if (c == "`" || c == "~") while (substr(l, n + 1, 1) == c) n++
+                  if (n >= 3 && !(c == "`" && index(substr(l, n + 1), "`"))) { fence = 1; fc = c; fl = n; continue }
+                }
+                if (htmlblock == 1 && htmltag == "" && $0 ~ /^[ \t]*$/) htmlblock = 0
+                if (htmlblock == 1 && htmltag != "" && index(tolower($0), "</" htmltag)) htmlblock = 0
+                if (!htmlblock && !incomment) {
+                  l = $0
+                  sub(/^ ? ? ?/, "", l)
+                  if (htmlstart(l)) {
+                    htmlblock = (substr(l, 1, 4) == "<!--") ? 2 : 1
+                    htmltag = ""
+                    if (htmlblock == 1 && tolower(l) ~ /^<(script|pre|style|textarea)([ \t>]|$)/) {
+                      htmltag = tolower(substr(l, 2))
+                      sub(/[ \t>].*$/, "", htmltag)
+                    }
+                    if (htmlblock == 1 && htmltag != "" && index(tolower(l), "</" htmltag)) htmlblock = 0
+                  }
+                }
+                out = carry
+                carry = ""
+                rest = $0
+                while (rest != "") {
+                  if (incomment) {
+                    p = index(rest, "-->")
+                    if (!p) { rest = ""; break }
+                    rest = substr(rest, p + 3)
+                    incomment = 0
+                    if (htmlblock == 2) htmlblock = 0
+                  } else {
+                    p = htmlblock ? index(rest, "<!--") : unescaped(rest, "<!--")
+                    q = htmlblock ? 0 : unescaped(rest, "`")
+                    if (p && (!q || p < q)) {
+                      # A quoted attribute of a complete tag may hold "<!--".
+                      lt = 0
+                      x = p - 1
+                      while (x >= 1) {
+                        c2 = substr(rest, x, 1)
+                        if (c2 == ">") break
+                        if (c2 == "<") { lt = x; break }
+                        x--
+                      }
+                      if (lt) {
+                        # Is the opener inside a quoted attribute value?
+                        inq = 0
+                        for (x = lt + 1; x < p; x++) {
+                          c2 = substr(rest, x, 1)
+                          if (inq) { if (c2 == inq) inq = 0 }
+                          else if (c2 == "\"" || c2 == "\047") {
+                            y = x - 1
+                            while (y > lt && (substr(rest, y, 1) == " " || substr(rest, y, 1) == "\t")) y--
+                            if (substr(rest, y, 1) == "=") inq = c2
+                          }
+                        }
+                        gt = index(substr(rest, p), ">")
+                        if (inq && gt && substr(rest, lt + 1, 1) ~ /[A-Za-z]/) {
+                          out = out substr(rest, 1, p + gt - 1)
+                          rest = substr(rest, p + gt)
+                          continue
+                        }
+                      }
+                      # A quoted title of a Markdown link may hold "<!--".
+                      # Raw HTML has no Markdown links.
+                      lp = 0
+                      if (!htmlblock) {
+                        x = p - 2
+                        while (x >= 1) {
+                          if (substr(rest, x, 2) == "](") { lp = x + 1; break }
+                          if (substr(rest, x, 1) == ")") break
+                          x--
+                        }
+                      }
+                      if (lp) {
+                        # The destination, then the title delimiter.
+                        x = lp + 1
+                        depth = 0
+                        while (x <= length(rest)) {
+                          c2 = substr(rest, x, 1)
+                          if (c2 == " " || c2 == "\t") break
+                          if (c2 == "(") depth++
+                          else if (c2 == ")") { if (!depth) break; depth-- }
+                          x++
+                        }
+                        while (x <= length(rest) && (substr(rest, x, 1) == " " || substr(rest, x, 1) == "\t")) x++
+                        dlm = substr(rest, x, 1)
+                        if (dlm == "\"" || dlm == "\047" || dlm == "(") {
+                          closer = (dlm == "(") ? ")" : dlm
+                          y = index(substr(rest, x + 1), closer)
+                          if (y) {
+                            y = x + y
+                            if (p > x && p < y) {
+                              out = out substr(rest, 1, y)
+                              rest = substr(rest, y + 1)
+                              continue
+                            }
+                          }
+                        }
+                      }
+                    }
+                    if (q && (!p || q < p)) {
+                      e = coderun(rest, q)
+                      if (!e) {
+                        # A code span may cross line endings, not a blank line.
+                        ticks = substr(rest, q)
+                        n = 0
+                        while (substr(ticks, n + 1, 1) == "`") n++
+                        ticks = substr(ticks, 1, n)
+                        found = 0
+                        for (j = i + 1; j <= NR && inblock(lines[j]); j++) {
+                          from = 1
+                          while (from <= length(lines[j])) {
+                            k = index(substr(lines[j], from), ticks)
+                            if (!k) break
+                            m = from + k - 1
+                            r = 0
+                            while (substr(lines[j], m + r, 1) == "`") r++
+                            if (r == n) { found = 1; break }
+                            from = m + r
+                          }
+                          if (found) {
+                            span = substr(rest, q)
+                            for (k2 = i + 1; k2 < j; k2++) span = span "\n" lines[k2]
+                            out = out substr(rest, 1, q - 1) span "\n" substr(lines[j], 1, m + n - 1)
+                            i = j
+                            rest = substr(lines[j], m + n)
+                            break
+                          }
+                        }
+                        if (!found) {
+                          # No closer: the run is literal text.
+                          out = out substr(rest, 1, q + n - 1)
+                          rest = substr(rest, q + n)
+                          continue
+                        }
+                        continue
+                      }
+                      out = out substr(rest, 1, e - 1)
+                      rest = substr(rest, e)
+                      continue
+                    }
+                    if (!p) { out = out rest; break }
+                    out = out substr(rest, 1, p - 1)
+                    rest = substr(rest, p + 4)
+                    incomment = 1
+                  }
+                }
+                if (incomment) carry = out
+                else print out
+              }
+              if (carry != "") print carry
+            }
+          ' <<< "$body")
+          name='[A-Za-z0-9_.-]+'
+          close='(^|[^[:alnum:]_])(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)(:[[:space:]]*|[[:space:]]+)'
+          target="(($name/$name)?#[0-9]+|https://github\.com/$name/$name/issues/[0-9]+)([^[:alnum:]_]|\$)"
+          if grep -qiE -- "$close$target" <<< "$text"; then
+            echo "The body names the issue this pull request closes."
+          # A line that starts "No issue:", after a list marker or bold
+          # markup, with a reason after it, which may itself be emphasised.
+          elif grep -qiE -- '^[[:space:]]*([-*+][[:space:]]+)?(\*\*|__)?No issue:((\*\*|__)[[:space:]]*|[[:space:]]*)(\*\*|__|\*|_)?[^[:space:]*_]' <<< "$text"; then
+            echo "The body says why this pull request has no issue (a No issue: line)."
+          else
+            echo "::error::The pull request's body names no issue it closes. Add \"Closes #<n>\" for the issue it resolves (or another closing keyword GitHub links), or, when the operator's request said to skip the issue, a line \"No issue: <the reason>\". Editing the body runs this check again."
+            exit 1
+          fi
