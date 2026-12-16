@@ -1,0 +1,5 @@
+{"type":"session","version":2,"sessionId":"sess_media","cwd":"/home/agent/project"}
+{"type":"message","id":"a1","timestamp":"2026-12-16T11:00:00.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"private reasoning"},{"type":"text","text":"Here is the answer."},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGVsbG8="}}]}}
+{"type":"message","id":"u1","timestamp":"2026-12-16T11:00:02.000Z","message":{"role":"user","content":[{"type":"text","text":"Thanks"},{"type":"file","file":{"name":"notes.txt","content":"hi"}}]}}
+{"type":"message","id":"t1","timestamp":"2026-12-16T11:00:03.000Z","message":{"role":"toolResult","content":[{"type":"toolResult","toolCallId":"c1","toolName":"read","content":[{"type":"text","text":"partial output"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGVsbG8="}}]}]}}
+{"type":"message","id":"a2","timestamp":"2026-12-16T11:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Screenshot: data:image/png;base64,aGVsbG8gd29ybGQ= done"}]}}

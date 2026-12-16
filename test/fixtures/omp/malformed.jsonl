@@ -1,0 +1,2 @@
+{"type":"session","version":1,"sessionId":"sess_bad","cwd":"/home/agent/project"}
+{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"broken

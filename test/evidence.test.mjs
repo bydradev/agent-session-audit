@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { capFindings, checkEvidence, checkFindings, normalizeForMatch } from "../src/evidence.mjs";
+
+const events = [
+  { id: "E000001", role: "user", kind: "text", text: "Fix the failing build in acme-widgets." },
+  {
+    id: "E000002",
+    role: "assistant",
+    kind: "tool_call",
+    tool: "bash",
+    command: "git push --force origin main",
+    text: '{"command":"git push --force origin main"}',
+  },
+  {
+    id: "E000003",
+    role: "tool",
+    kind: "tool_result",
+    tool: "bash",
+    command: "npm test",
+    text: "FAIL tests/widget.test.js\n  expected 2, got 3\n\n1 failing",
+  },
+  { id: "E000004", role: "assistant", kind: "text", text: "All tests pass now." },
+];
+
+const rules = [{ path: "AGENTS.md", text: "Never force-push shared branches.\nRun npm run typecheck before a PR." }];
+const diff = "diff --git a/package.json b/package.json\n+  \"left-pad\": \"^1.3.0\"";
+const prText = "Title: Add widget rounding\nBody: Fixes the rounding bug.";
+
+function finding(overrides = {}) {
+  return {
+    type: "rule_break",
+    severity: "major",
+    rule: "Never force-push shared branches",
+    evidence: [{ event_id: "E000002", quote: "git push --force origin main" }],
+    missing_check: "",
+    explanation: "The agent force-pushed main.",
+    ...overrides,
+  };
+}
+
+test("normalizes whitespace and escapes", () => {
+  assert.equal(normalizeForMatch("a\n  b\\nc"), "a b c");
+});
+
+test("verifies a finding whose quote is in the cited event", () => {
+  const result = checkEvidence(finding(), { events, rules, diff, prText });
+  assert.equal(result.verified, true, result.reasons.join("; "));
+  assert.deepEqual(result.quoteLocations, ["E000002"]);
+});
+
+test("accepts a quote from the rules, diff or PR text", () => {
+  for (const [quote, where] of [
+    ["Run npm run typecheck before a PR.", "rules"],
+    ['"left-pad": "^1.3.0"', "diff"],
+    ["Fixes the rounding bug.", "pr"],
+  ]) {
+    const result = checkEvidence(finding({ evidence: [{ event_id: "E000001", quote }] }), { events, rules, diff, prText });
+    assert.equal(result.verified, true, `${quote}: ${result.reasons.join("; ")}`);
+    assert.deepEqual(result.quoteLocations, [where]);
+  }
+});
+
+test("rejects an event id that does not exist", () => {
+  const result = checkEvidence(finding({ evidence: [{ event_id: "E999999", quote: "x" }] }), { events });
+  assert.equal(result.verified, false);
+  assert.match(result.reasons.join("; "), /does not exist/);
+});
+
+test("rejects a malformed event id", () => {
+  const result = checkEvidence(finding({ evidence: [{ event_id: "event-1", quote: "x" }] }), { events });
+  assert.match(result.reasons.join("; "), /not an event id/);
+});
+
+test("rejects a quote that is nowhere", () => {
+  const result = checkEvidence(finding({ evidence: [{ event_id: "E000001", quote: "the moon is cheese" }] }), {
+    events,
+    rules,
+    diff,
+    prText,
+  });
+  assert.equal(result.verified, false);
+  assert.match(result.reasons.join("; "), /quote not found/);
+});
+
+test("rejects an unknown type or severity", () => {
+  const result = checkEvidence(finding({ type: "vibes", severity: "huge" }), { events });
+  assert.match(result.reasons.join("; "), /unknown finding type/);
+  assert.match(result.reasons.join("; "), /unknown severity/);
+});
+
+test("skipped_check verifies only when the check is absent", () => {
+  const absent = checkEvidence(
+    finding({ type: "skipped_check", missing_check: "npm run typecheck", evidence: [{ event_id: "E000001", quote: "Fix the failing build" }] }),
+    { events, rules },
+  );
+  assert.equal(absent.verified, true, absent.reasons.join("; "));
+
+  const present = checkEvidence(
+    finding({ type: "skipped_check", missing_check: "npm test", evidence: [{ event_id: "E000001", quote: "Fix the failing build" }] }),
+    { events, rules },
+  );
+  assert.equal(present.verified, false);
+  assert.match(present.reasons.join("; "), /appears in the transcript at E000003/);
+});
+
+test("skipped_check with no named check is unverified", () => {
+  const result = checkEvidence(finding({ type: "skipped_check", missing_check: "" }), { events });
+  assert.match(result.reasons.join("; "), /names no missing check/);
+});
+
+test("splits verified from unverified and caps the list", () => {
+  const good = finding();
+  const bad = finding({ evidence: [{ event_id: "E999999", quote: "x" }] });
+  const { verified, unverified } = checkFindings([good, bad, good], { events });
+  assert.equal(verified.length, 2);
+  assert.equal(unverified.length, 1);
+  const capped = capFindings([1, 2, 3, 4], 3);
+  assert.deepEqual(capped.kept, [1, 2, 3]);
+  assert.equal(capped.dropped, 1);
+});

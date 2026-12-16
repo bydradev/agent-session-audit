@@ -1,0 +1,154 @@
+import { parseArgs as parseNodeArgs } from "node:util";
+import { AuditError } from "./errors.mjs";
+import { runAudit } from "./audit.mjs";
+
+export const USAGE = `Usage: agent-session-audit [options] <session-file-or-dir>...
+
+Audits a coding agent's work session against repository rules and its own
+transcript with SubQ Savant.
+
+Inputs
+  <session...>             One or more session transcript files (a lead session
+                           plus its subagent sessions), or a session directory.
+  --repo <path>            Repository to read agent rules and the diff from.
+  --base <rev>             Base commit for the diff (with --head).
+  --head <rev>             Head commit for the diff.
+  --pr <number>            Read base, head, title and body from a GitHub PR.
+  --pr-title <text>        PR title, as an extra claim to check.
+  --pr-body <text>         PR body, as an extra claim to check.
+  --pr-file <path>         Read the PR title and body from a file.
+
+Narrowing (when the run is too large)
+  --lead-only              Drop subagent sessions.
+  --window <base>..<head>  Keep only events between two commits.
+
+Request
+  --model <id>             Savant model id (default subq-savant-1.4).
+  --base-url <url>         API base URL (default https://api.subq.ai/v1).
+  --max-context <n>        Context limit in tokens (default 4000000).
+  --max-findings <n>       Findings cap (default 50).
+  --timeout <seconds>      Request timeout (default 1800).
+  --effort <level>         Reasoning effort: low, high or max (default high).
+
+Output
+  --out <dir>              Report directory (default audit-report).
+  --json <path>            JSON report path (default <out>/audit.json).
+  --compare                Re-run with the transcript cut to 200K and 1M tokens.
+  --compare-budgets <csv>  Token budgets for --compare (default 200000,1000000).
+  --dry-run, --estimate-only
+                           Parse, redact and pack; print sizes; make no API call.
+  --quiet                  Only the summary line.
+  --verbose                Print per-stage statistics.
+  --help                   Show this help.
+
+Exit codes: 0 no verified findings, 1 verified findings, 2 error.
+`;
+
+const OPTIONS = {
+  repo: { type: "string" },
+  base: { type: "string" },
+  head: { type: "string" },
+  pr: { type: "string" },
+  "pr-title": { type: "string" },
+  "pr-body": { type: "string" },
+  "pr-file": { type: "string" },
+  "lead-only": { type: "boolean", default: false },
+  window: { type: "string" },
+  model: { type: "string", default: "subq-savant-1.4" },
+  "base-url": { type: "string", default: "https://api.subq.ai/v1" },
+  "max-context": { type: "string", default: "4000000" },
+  "max-findings": { type: "string", default: "50" },
+  timeout: { type: "string", default: "1800" },
+  effort: { type: "string", default: "high" },
+  out: { type: "string", default: "audit-report" },
+  json: { type: "string" },
+  compare: { type: "boolean", default: false },
+  "compare-budgets": { type: "string", default: "200000,1000000" },
+  "dry-run": { type: "boolean", default: false },
+  "estimate-only": { type: "boolean", default: false },
+  quiet: { type: "boolean", default: false },
+  verbose: { type: "boolean", default: false },
+  help: { type: "boolean", default: false },
+};
+
+function positiveInt(value, name) {
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new AuditError(`--${name} must be a positive integer, got ${JSON.stringify(value)}`);
+  }
+  return n;
+}
+
+export function parseArgs(argv) {
+  let parsed;
+  try {
+    parsed = parseNodeArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
+  } catch (error) {
+    throw new AuditError(`${error.message}\nRun with --help for usage.`);
+  }
+  const v = parsed.values;
+  if (["low", "high", "max"].includes(v.effort) === false) {
+    throw new AuditError(`--effort must be low, high or max, got ${JSON.stringify(v.effort)}`);
+  }
+  let window = null;
+  if (v.window) {
+    const [base, head] = v.window.split("..");
+    if (!base || !head) {
+      throw new AuditError(`--window must look like <base>..<head>, got ${JSON.stringify(v.window)}`);
+    }
+    window = { base, head };
+  }
+  return {
+    sessions: parsed.positionals,
+    repo: v.repo,
+    base: v.base,
+    head: v.head,
+    pr: v.pr ? positiveInt(v.pr, "pr") : null,
+    prTitle: v["pr-title"],
+    prBody: v["pr-body"],
+    prFile: v["pr-file"],
+    leadOnly: v["lead-only"],
+    window,
+    model: v.model,
+    baseUrl: v["base-url"].replace(/\/+$/, ""),
+    maxContext: positiveInt(v["max-context"], "max-context"),
+    maxFindings: positiveInt(v["max-findings"], "max-findings"),
+    timeoutSeconds: positiveInt(v.timeout, "timeout"),
+    effort: v.effort,
+    outDir: v.out,
+    jsonPath: v.json,
+    compare: v.compare,
+    compareBudgets: v["compare-budgets"].split(",").map((s) => positiveInt(s.trim(), "compare-budgets")),
+    dryRun: v["dry-run"] || v["estimate-only"],
+    quiet: v.quiet,
+    verbose: v.verbose,
+    help: v.help,
+  };
+}
+
+export async function main(argv, io = {}) {
+  const env = io.env ?? process.env;
+  const cwd = io.cwd ?? process.cwd();
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  let options;
+  try {
+    options = parseArgs(argv);
+    if (options.help) {
+      stdout.write(USAGE);
+      return 0;
+    }
+    if (options.sessions.length === 0) {
+      throw new AuditError("no session files given; pass one or more session transcripts or a session directory");
+    }
+    const result = await runAudit(options, { env, cwd, stdout, stderr });
+    return result.exitCode;
+  } catch (error) {
+    if (error instanceof AuditError || Number.isInteger(error?.exitCode)) {
+      stderr.write(`agent-session-audit: ${error.message}\n`);
+      return error.exitCode ?? 2;
+    }
+    stderr.write(`agent-session-audit: unexpected error: ${error?.stack ?? error}\n`);
+    return 2;
+  }
+}

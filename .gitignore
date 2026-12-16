@@ -99,3 +99,8 @@ DerivedData/
 .playwright-cli/
 .playwright-mcp/
 # <<< gh-repo-bootstrapper managed block
+
+# Audit output and scratch
+/tmp/
+.tmp/
+audit-report/
