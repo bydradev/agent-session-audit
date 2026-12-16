@@ -9,7 +9,7 @@ after(() => {
   for (const server of servers) server.closeAllConnections?.(), server.close();
 });
 
-/** A local fake SubQ server. `handler(body, request, response)` per request. */
+/** A local fake SubQ server. `handler(body, request, response, count, send)` per request. */
 async function fakeSubq(handler) {
   const requests = [];
   const server = createServer((request, response) => {
@@ -18,7 +18,9 @@ async function fakeSubq(handler) {
     request.on("end", () => {
       const body = raw ? JSON.parse(raw) : null;
       requests.push({ url: request.url, headers: request.headers, body });
-      handler(body, request, response, requests.length);
+      const send = (status, payload) =>
+        body?.stream && status === 200 ? replyStream(response, payload) : reply(response, status, payload);
+      handler(body, request, response, requests.length, send);
     });
   });
   servers.push(server);
@@ -30,6 +32,21 @@ async function fakeSubq(handler) {
 function reply(response, status, payload) {
   response.writeHead(status, { "content-type": "application/json" });
   response.end(typeof payload === "string" ? payload : JSON.stringify(payload));
+}
+
+/** Streams a normal completion payload as SSE chunks, split mid-JSON. */
+function replyStream(response, payload) {
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  const { id, model } = payload;
+  const content = payload.choices?.[0]?.message?.content ?? "";
+  response.write(`data: ${JSON.stringify({ id, model, choices: [{ delta: { role: "assistant", content: "" } }] })}\n\n`);
+  for (let at = 0; at < content.length; at += 7) {
+    response.write(
+      `data: ${JSON.stringify({ id, model, choices: [{ delta: { content: content.slice(at, at + 7) } }] })}\n\n`,
+    );
+  }
+  response.write(`data: ${JSON.stringify({ id, model, choices: [], usage: payload.usage })}\n\n`);
+  response.end("data: [DONE]\n\n");
 }
 
 const FINDINGS = {
@@ -62,7 +79,7 @@ function okPayload(content = JSON.stringify(FINDINGS)) {
 const messages = [{ role: "user", content: "audit this" }];
 
 test("sends one structured-output request and returns findings", async () => {
-  const { baseUrl, requests } = await fakeSubq((body, request, response) => reply(response, 200, okPayload()));
+  const { baseUrl, requests } = await fakeSubq((body, request, response, count, send) => send(200, okPayload()));
   const result = await callSavant({ apiKey: "test-key", baseUrl, messages });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, "/v1/chat/completions");
@@ -71,14 +88,15 @@ test("sends one structured-output request and returns findings", async () => {
   assert.equal(requests[0].body.response_format.type, "json_schema");
   assert.equal(requests[0].body.response_format.json_schema.strict, true);
   assert.equal(requests[0].body.reasoning_effort, "high");
+  assert.equal(requests[0].body.stream, true);
   assert.deepEqual(result.findings, FINDINGS.findings);
   assert.equal(result.usage.prompt_tokens, 1000);
   assert.equal(result.responseId, "resp_1");
 });
 
 test("retries once on a 500 and then succeeds", async () => {
-  const { baseUrl, requests } = await fakeSubq((body, request, response, count) =>
-    count === 1 ? reply(response, 500, "boom") : reply(response, 200, okPayload()),
+  const { baseUrl, requests } = await fakeSubq((body, request, response, count, send) =>
+    count === 1 ? send(500, "boom") : send(200, okPayload()),
   );
   const result = await callSavant({ apiKey: "k", baseUrl, messages, retryDelayMs: 1 });
   assert.equal(requests.length, 2);
@@ -86,7 +104,7 @@ test("retries once on a 500 and then succeeds", async () => {
 });
 
 test("does not retry a 400", async () => {
-  const { baseUrl, requests } = await fakeSubq((body, request, response) => reply(response, 400, "bad request"));
+  const { baseUrl, requests } = await fakeSubq((body, request, response, count, send) => send(400, "bad request"));
   await assert.rejects(
     () => callSavant({ apiKey: "k", baseUrl, messages, retryDelayMs: 1 }),
     (error) => error instanceof AuditError && /HTTP 400/.test(error.message),
@@ -95,8 +113,8 @@ test("does not retry a 400", async () => {
 });
 
 test("malformed JSON content is a hard error with exit code 2", async () => {
-  const { baseUrl, requests } = await fakeSubq((body, request, response) =>
-    reply(response, 200, okPayload("not json")),
+  const { baseUrl, requests } = await fakeSubq((body, request, response, count, send) =>
+    send(200, okPayload("not json")),
   );
   await assert.rejects(
     () => callSavant({ apiKey: "k", baseUrl, messages, retryDelayMs: 1 }),
@@ -106,8 +124,8 @@ test("malformed JSON content is a hard error with exit code 2", async () => {
 });
 
 test("a missing findings array is malformed", async () => {
-  const { baseUrl } = await fakeSubq((body, request, response) =>
-    reply(response, 200, okPayload(JSON.stringify({ nope: true }))),
+  const { baseUrl } = await fakeSubq((body, request, response, count, send) =>
+    send(200, okPayload(JSON.stringify({ nope: true }))),
   );
   await assert.rejects(
     () => callSavant({ apiKey: "k", baseUrl, messages, retryDelayMs: 1 }),
@@ -132,4 +150,11 @@ test("cost is zero at the documented free pricing", () => {
   const usage = { prompt_tokens: 1_000_000, completion_tokens: 500_000, prompt_tokens_details: { cached_tokens: 100 } };
   assert.equal(costOf(usage), 0);
   assert.equal(PRICING.inputPerMTok, 0);
+});
+
+test("non-streaming mode still reads a single JSON body", async () => {
+  const { baseUrl, requests } = await fakeSubq((body, request, response, count, send) => send(200, okPayload()));
+  const result = await callSavant({ apiKey: "k", baseUrl, messages, stream: false });
+  assert.equal(requests[0].body.stream, undefined);
+  assert.equal(result.findings.length, 1);
 });

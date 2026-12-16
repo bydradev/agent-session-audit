@@ -43,6 +43,43 @@ async function sleep(ms) {
 }
 
 /**
+ * Reads an SSE chat-completions response and returns the accumulated content
+ * and usage. Streaming keeps the connection active while a long answer is
+ * generated; a non-streaming request can be cut by an intermediary after a few
+ * minutes on a very large prompt.
+ */
+async function readStream(response) {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let usage = null;
+  let id;
+  let model;
+  for await (const chunk of response.body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    let newline;
+    while ((newline = buffer.indexOf("\n")) !== -1) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === "[DONE]") continue;
+      let event;
+      try {
+        event = JSON.parse(data);
+      } catch {
+        continue;
+      }
+      id ??= event.id;
+      model ??= event.model;
+      for (const choice of event.choices ?? []) content += choice.delta?.content ?? "";
+      if (event.usage) usage = event.usage;
+    }
+  }
+  return { content, usage: usage ?? {}, id, model };
+}
+
+/**
  * Calls Savant once (with at most one retry) and returns validated findings.
  *
  * @returns {Promise<{findings: object[], usage: object, model: string,
@@ -59,6 +96,7 @@ export async function callSavant({
   effort = "high",
   fetchImpl = globalThis.fetch,
   retryDelayMs = 2_000,
+  stream = true,
   signal,
 }) {
   if (!apiKey) {
@@ -81,6 +119,7 @@ export async function callSavant({
       type: "json_schema",
       json_schema: { name: "session_audit", strict: true, schema },
     },
+    ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
   });
 
   let lastError;
@@ -108,21 +147,33 @@ export async function callSavant({
       continue;
     }
 
-    const text = await response.text();
     if (!response.ok) {
+      const text = await response.text();
       lastError = new AuditError(`SubQ returned HTTP ${response.status}: ${text.slice(0, 500)}`);
       lastError.retryable = response.status === 429 || response.status >= 500;
       if (!lastError.retryable) throw lastError;
       continue;
     }
 
-    let payload;
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      throw new AuditError(`SubQ returned a non-JSON body: ${text.slice(0, 200)}`);
+    let reply;
+    if (stream) {
+      reply = await readStream(response);
+    } else {
+      const text = await response.text();
+      let payload;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        throw new AuditError(`SubQ returned a non-JSON body: ${text.slice(0, 200)}`);
+      }
+      reply = {
+        content: payload?.choices?.[0]?.message?.content,
+        usage: payload?.usage ?? {},
+        id: payload?.id,
+        model: payload?.model,
+      };
     }
-    const content = payload?.choices?.[0]?.message?.content;
+    const content = reply.content;
     if (typeof content !== "string") {
       throw new AuditError("SubQ returned no message content");
     }
@@ -138,10 +189,10 @@ export async function callSavant({
     }
     return {
       findings: parsed.findings,
-      usage: payload.usage ?? {},
-      model: payload.model ?? model,
+      usage: reply.usage,
+      model: reply.model ?? model,
       durationMs: Date.now() - started,
-      responseId: payload.id,
+      responseId: reply.id,
     };
   }
   throw lastError ?? new AuditError("SubQ request failed");

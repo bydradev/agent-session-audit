@@ -131,9 +131,11 @@ Savant returns JSON matching this shape (strict structured output):
 
 The call has a request timeout (`--timeout`, default 1800 s), one retry on a
 retryable failure, a findings cap (`--max-findings`, default 50) and exit code
-2 on malformed output. Streaming is not required: the API documents the
-non-streaming response and `stream` is optional (docs.subq.ai, Chat
-Completions API, checked 2026-12-16).
+2 on malformed output. The client streams the response (`stream: true`,
+`stream_options.include_usage`): the API documents `stream` as optional
+(docs.subq.ai, Chat Completions API, checked 2026-12-16), but a non-streaming
+1.4M-token request was cut after about five minutes, twice, while a 220K one
+completed. Streaming keeps the connection active during a long generation.
 
 ## Evidence check
 

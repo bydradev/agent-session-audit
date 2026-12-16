@@ -24,12 +24,23 @@ async function fakeSubq(findingsFor) {
       const body = JSON.parse(raw);
       requests.push(body);
       const findings = findingsFor(requests.length);
+      const content = JSON.stringify({ findings });
+      const id = `resp_${requests.length}`;
+      if (body.stream) {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        for (let at = 0; at < content.length; at += 9) {
+          response.write(`data: ${JSON.stringify({ id, model: "subq-savant-1.4", choices: [{ delta: { content: content.slice(at, at + 9) } }] })}\n\n`);
+        }
+        response.write(`data: ${JSON.stringify({ id, choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\n`);
+        response.end("data: [DONE]\n\n");
+        return;
+      }
       response.writeHead(200, { "content-type": "application/json" });
       response.end(
         JSON.stringify({
-          id: `resp_${requests.length}`,
+          id,
           model: "subq-savant-1.4",
-          choices: [{ message: { role: "assistant", content: JSON.stringify({ findings }) } }],
+          choices: [{ message: { role: "assistant", content } }],
           usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
         }),
       );
