@@ -60,7 +60,9 @@ export function buildRepairMessages({ unverified, eventsById }) {
       lines.push(`cited event: ${ambiguity.event_id}`, `quote: ${ambiguity.quote}`, "candidate events:");
       for (const id of ambiguity.candidates.slice(0, 5)) {
         const event = eventsById.get(id);
-        lines.push(`- ${id}: ${String(event?.text ?? "").slice(0, 2000)}`);
+        // The same fields the evidence check searches, not only the text.
+        const text = [event?.tool, event?.command, event?.text].filter((part) => typeof part === "string").join("\n");
+        lines.push(`- ${id}: ${text.slice(0, 4000)}`);
       }
     }
     return lines.join("\n");
@@ -94,6 +96,7 @@ export async function repairAmbiguous({ unverified, events, callOptions }) {
   for (const repair of response.data.repairs) {
     const item = items[repair.finding_index];
     if (!item || !eventsById.has(repair.event_id)) continue;
+    if (repair.quote.trim() === "") continue;
     const target =
       item.ambiguities.find((ambiguity) => repair.quote.includes(ambiguity.quote)) ?? item.ambiguities[0];
     const evidence = item.finding.evidence.map((entry, index) =>

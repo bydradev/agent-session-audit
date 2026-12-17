@@ -369,3 +369,33 @@ test("two verified findings with one rule but different events both survive the 
     rmSync(out, { recursive: true, force: true });
   }
 });
+
+test("a failed repair keeps the audit and its unverified findings", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const words = new Map();
+  for (const event of events) {
+    for (const word of new Set(event.text.split(/\s+/))) {
+      if (word.length >= 3) words.set(word, (words.get(word) ?? 0) + 1);
+    }
+  }
+  const [word] = [...words].filter(([, count]) => count >= 2 && count < events.length).sort((a, b) => b[1] - a[1])[0];
+  const cited = events.find((event) => !event.text.includes(word));
+  const ambiguous = finding({ evidence: [{ event_id: cited.id, quote: word }] });
+  const subq = await fakeSubq((count) => (count === 1 ? [ambiguous] : "not json"));
+  try {
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 0);
+    assert.equal(subq.requests.length, 2);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    assert.equal(json.findings.verified.length, 0);
+    assert.equal(json.findings.unverified.length, 1);
+    assert.ok(json.findings.unverified[0].reasons.some((reason) => /repair call failed/.test(reason)));
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});

@@ -99,9 +99,10 @@ function eventDetails(item, eventsById) {
   const eventId = String(item?.event_id ?? "unknown");
   const event = eventsById.get(eventId);
   const relocated = item?.relocated_from ? ` (relocated from ${item.relocated_from})` : "";
+  const repaired = item?.repaired_from ? ` (repaired from ${item.repaired_from})` : "";
   const summary = event
-    ? `Event ${eventId} · ${event.role ?? "unknown"}${event.tool ? ` · ${event.tool}` : ""}${relocated}`
-    : `Event ${eventId} (not in the events sent)${relocated}`;
+    ? `Event ${eventId} · ${event.role ?? "unknown"}${event.tool ? ` · ${event.tool}` : ""}${relocated}${repaired}`
+    : `Event ${eventId} (not in the events sent)${relocated}${repaired}`;
   const body = event
     ? `<pre class="event-text">${escapeHtml(event.text ?? "")}</pre>`
     : `<p class="missing">This event was not part of the material sent.</p>`;

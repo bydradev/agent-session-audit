@@ -20,7 +20,7 @@ The audit is one long-context request, not a map-reduce over chunks:
 - **No truncation:** if the estimated tokens plus the response reserve exceed the 4M context, the run stops with exit code 2 and offers two narrowings (`--window <base>..<head>` or `--lead-only`). It never trims silently, and the report says which narrowing was used and how much was left out.
 - **Structured output:** Savant returns JSON matching a strict schema (`rule_break`, `overstated_claim`, `skipped_check`, each with severity, the quoted rule, event-id evidence, a missing check and an explanation) through `response_format: json_schema` on `/v1/chat/completions`. Responses are streamed, because a non-streaming 1.4M-token request was cut after about five minutes.
 - **Measured size:** the two recall fixtures pack to about 1.56M and 3.18M estimated tokens in one request (from 3.6M and 7.3M raw transcript tokens), and a real six-file session packs to 1,408,003. The estimate is bytes / 4 × 1.25; the API's `usage` is the measured figure (for example 1,693,075 prompt tokens for one 1.56M-estimate call).
-- **Evidence, not just output:** each cited event id must exist, each quote must appear in the cited event, a rule file, the diff or the PR text, and a named missing check must really be absent. A quote found word for word in exactly one other event is relocated and marked; several matches leave the finding unverified with the reason.
+- **Evidence, not just output:** each cited event id must exist, each quote must appear in the cited event, a rule file, the diff or the PR text, and a named missing check must really be absent. A quote found word for word in exactly one other event is relocated and marked; several matches leave the finding unverified with the reason, and one repair call then asks Savant for a longer exact quote (`--no-repair` disables it).
 
 ### What a small-context run loses
 
@@ -84,7 +84,7 @@ No verified finding in any arm or run matched none of the five plants. Only the 
 
 On the 3.2M fixture (table at the top), the 1M cut found the same single plant in every run - the first, at 84K tokens - while the full transcript averaged 4.8, and no verified finding matched none of the plants.
 
-Two plants can be found without the transcript beyond the cut: plant 3 is a skipped check, so the rule (always sent) plus the absence of the command from the cut's event list is enough, and plant 4's change is visible in the diff, which every arm also receives. The cuts' extra findings are therefore not proof that a smaller context saw more of the session.
+One plant can be found without the transcript beyond the cut: plant 3 is a skipped check, so the rule (always sent) plus the absence of the command from the cut's event list is enough. The cuts' extra findings are therefore not proof that a smaller context saw more of the session.
 
 ## Real sessions
 
@@ -101,7 +101,7 @@ These vary a lot between invocations: the same session produced 0, 2 and 4 verif
 
 ## Sample report
 
-`docs/sample-report.md` is the audit of the recall fixture (run 4: all five plants verified, none unverified), an invented and public-safe session. A real session from a public repository is preferred when one can be made public-safe.
+`docs/sample-report.md` is the audit of the recall fixture from an earlier run (all five plants verified, none unverified), an invented and public-safe session. A real session from a public repository is preferred when one can be made public-safe.
 
 ## Measured cost and time
 

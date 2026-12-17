@@ -190,8 +190,11 @@ async function confirmAudit({ options, io, packed, stats, files, context }) {
   out.write(`  Files:  ${nf.format(files.length)} transcript file(s)\n`);
   out.write(`  Events: ${nf.format(packed.includedEvents)} of ${nf.format(packed.totalEvents)} included\n`);
   const arms = 1 + (options.compare ? options.compareBudgets.length : 0);
-  const requests = options.runs * arms;
-  out.write(`  Requests: ${nf.format(requests)} (${nf.format(options.runs)} run(s) x ${nf.format(arms)} arm(s))\n`);
+  const perRequest = options.repair ? 2 : 1;
+  const requests = options.runs * arms * perRequest;
+  out.write(
+    `  Requests: at most ${nf.format(requests)} (${nf.format(options.runs)} run(s) x ${nf.format(arms)} arm(s)${options.repair ? ", plus one repair call each" : ""})\n`,
+  );
   out.write(`  Tokens: ${nf.format(packed.estimate)} estimated per full request, at most ${nf.format(packed.estimate * requests)} across requests; limit ${nf.format(options.maxContext)} per request - fits\n`);
   out.write(`  Rules:  ${nf.format(context.rules.bytes)} bytes from ${nf.format(context.rules.files.length)} file(s)\n`);
   out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${nf.format(context.diff.files.length)} file(s)\n`);
@@ -330,7 +333,9 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
   let { verified, unverified } = checked;
   let usage = response.usage;
   if (options.repair && unverified.some((item) => item.ambiguities?.length > 0)) {
-    const repair = await repairAmbiguous({
+    let repair = null;
+    try {
+      repair = await repairAmbiguous({
       unverified,
       events: evidenceContext.events,
       callOptions: {
@@ -340,13 +345,23 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
         timeoutMs: options.timeoutSeconds * 1000,
         effort: options.effort,
       },
-    });
-    usage = addUsage(usage, repair.usage);
-    const originals = new Set(repair.results.map((result) => result.original));
-    unverified = unverified.filter((item) => !originals.has(item));
-    for (const { finding } of repair.results) {
-      const rechecked = checkEvidence(finding, evidenceContext);
-      (rechecked.verified ? verified : unverified).push(rechecked);
+      });
+    } catch (error) {
+      // The audit itself succeeded: a failed optional repair leaves the
+      // findings unverified instead of discarding the run.
+      unverified = unverified.map((item) => ({
+        ...item,
+        reasons: [...item.reasons, `repair call failed: ${error.message}`],
+      }));
+    }
+    if (repair) {
+      usage = addUsage(usage, repair.usage);
+      const originals = new Set(repair.results.map((result) => result.original));
+      unverified = unverified.filter((item) => !originals.has(item));
+      for (const { finding } of repair.results) {
+        const rechecked = checkEvidence(finding, evidenceContext);
+        (rechecked.verified ? verified : unverified).push(rechecked);
+      }
     }
   }
   return { ...response, usage, verified, unverified, findingsDropped: capped.dropped };
