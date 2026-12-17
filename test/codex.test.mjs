@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -300,6 +300,59 @@ test("a directory of compressed rollouts is discovered, and bytes is the input s
     const parsed = parseTranscriptFile(compressed);
     assert.equal(parsed.bytes, statSync(compressed).size);
     assert.equal(parsed.records[0].type, "session_meta");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("local_shell_call and web_search_call are tool calls, not metadata", () => {
+  const shell = {
+    type: "response_item",
+    timestamp: "2026-12-16T00:00:00.000Z",
+    payload: { type: "local_shell_call", call_id: "c1", action: { type: "exec", command: ["npm", "test"] } },
+  };
+  const shellEvents = codex.parseRecord(shell, { file: "f.jsonl", source: "lead", recordIndex: 0 });
+  assert.equal(shellEvents[0].kind, "tool_call");
+  assert.equal(shellEvents[0].tool, "local_shell");
+  assert.equal(shellEvents[0].command, "npm test");
+  assert.equal(droppedByCategory(shell).metadata, undefined);
+
+  const search = {
+    type: "response_item",
+    payload: { type: "web_search_call", query: "subq savant context" },
+  };
+  const searchEvents = codex.parseRecord(search, { file: "f.jsonl", source: "lead", recordIndex: 1 });
+  assert.equal(searchEvents[0].kind, "tool_call");
+  assert.equal(searchEvents[0].tool, "web_search");
+  assert.equal(searchEvents[0].command, "subq savant context");
+  assert.equal(droppedByCategory(search).metadata, undefined);
+});
+
+test("a directory holding only an orphan child rollout uses it as the lead", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-orphan-"));
+  try {
+    copyFileSync(fixture("child.jsonl"), join(dir, "rollout-child.jsonl"));
+    const { lead, children } = discoverSessionFiles(dir);
+    assert.equal(basename(lead), "rollout-child.jsonl");
+    assert.deepEqual(children, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a compressed rollout inside a child directory is listed", (t) => {
+  if (typeof zlib.zstdCompressSync !== "function") {
+    t.skip("node:zlib has no zstd support in this Node version");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "codex-zst-child-"));
+  try {
+    copyFileSync(fixture("normal.jsonl"), join(dir, "rollout-parent.jsonl"));
+    const childDir = join(dir, "thread_codex_parent");
+    mkdirSync(childDir, { recursive: true });
+    writeFileSync(join(childDir, "rollout-z.jsonl.zst"), zlib.zstdCompressSync(readFileSync(fixture("normal.jsonl"))));
+    const { children } = discoverSessionFiles(dir);
+    assert.deepEqual(children.map((child) => basename(child.path)), ["rollout-z.jsonl.zst"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
