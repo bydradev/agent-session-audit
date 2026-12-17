@@ -1,0 +1,2 @@
+{"type":"session","version":1,"sessionId":"sess_parent","cwd":"/home/you/project"}
+{"type":"message","id":"p1","message":{"role":"user","content":[{"type":"text","text":"Parent session"}]}}

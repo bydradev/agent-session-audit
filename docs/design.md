@@ -1,0 +1,177 @@
+# Design
+
+`agent-session-audit` reads one or more coding-agent session transcripts,
+the repository's agent rules and the final diff, packs them into one request,
+and asks SubQ Savant to report where the agent broke a rule or claimed
+something its transcript does not support. Every finding is then checked
+locally against the material that was sent.
+
+## Pipeline
+
+```text
+session files ──parse──> numbered events ──redact──> safe events
+                                                       │
+repository rules ───────────────────────────────────────┤
+PR title/body ──────────────────────────────────────────┤──pack──> one request ──> Savant
+git diff base...head ───────────────────────────────────┘                             │
+                                                                                     v
+                                                                          structured findings
+                                                                                     │
+                                                                          evidence check (local)
+                                                                                     │
+                                                                              verified / unverified
+                                                                                     │
+                                                                              Markdown + JSON report
+```
+
+## Event model
+
+Each transcript record that is conversation becomes one event, numbered in
+input order: `E000001`, `E000002`, … across every file of the run (the lead
+session first, then its subagent sessions in path order).
+
+```js
+{
+  id: "E000123",
+  role: "user" | "assistant" | "tool" | "developer" | "system",
+  kind: "text" | "tool_call" | "tool_result",
+  tool: "bash",              // tool_call and tool_result only
+  command: "npm test",       // best-effort: the command / path a tool call ran
+  text: "…",                 // the full text, arguments or output
+  timestamp: "2026-12-16T…",  // when the record has one
+  source: "lead",            // or "subagent:<name>"
+  file: "…",                 // transcript file, relative to the input root
+  ref: "E000045"             // set when an identical output was replaced by a reference
+}
+```
+
+### What is kept and what is dropped
+
+Kept: user, developer and assistant text, tool calls (name and arguments)
+and tool results (full output).
+
+Dropped, and counted by category:
+
+- storage metadata records (`session`, `session_init`, `custom`,
+  `custom_message`, `model_usage`, `model_change`, `thinking_level_change`,
+  `title`, `title_change`, `change`, `compaction`);
+- encrypted or private reasoning (assistant `thinking` blocks);
+- binary and base64 payloads (non-text content blocks, and `data:…;base64,`
+  bodies inside text).
+
+An output byte-for-byte identical to an earlier event's output is replaced by
+`[output identical to E000045]`. The reference is an event, not a copy, so the
+report can say how many bytes that saved. Tool outputs are the only deduped
+text; a repeated user or assistant message stays as written.
+
+The parser reports bytes before and after, event count, dropped counts per
+category and referenced count.
+
+### Transcript formats
+
+`src/transcripts/omp.mjs` implements the OMP format: JSONL under
+`$HOME/.omp/agent/sessions/<escaped-cwd>/<timestamp>_<id>.jsonl`, with child
+sessions in a directory of the parent's session id and `parentSession`
+pointing at the parent file. A format module exports
+`{ name, detect(filePath, firstRecords), parse(filePath, records, context) }`.
+`src/transcripts/index.mjs` picks the first module whose `detect` accepts the
+file, so more CLIs can be added without touching the pipeline.
+
+## Redaction
+
+Before anything leaves the machine, `src/redact.mjs` replaces:
+
+- API keys and tokens: `sk-…`, `oc_sk_…`, GitHub `gh[pousr]_…`, AWS `AKIA…`,
+  Slack `xox…-…`, Google `AIza…`, JWTs (`eyJ…`), `Authorization: Bearer …`
+  headers and PEM private-key blocks;
+- the user's home directory in paths, with `$HOME`.
+
+It returns the text and a count per category. Only counts are reported; the
+removed values are never logged, stored in the report or written to disk.
+
+## Packing and size
+
+`src/pack.mjs` builds one request: a system prompt with the task, the output
+schema and the evidence rules; a user message with the repository rules, the
+PR claims, the diff and the events.
+
+Tokens are estimated before sending as `ceil(bytes / 4 × 1.25)`: four bytes per
+token with a 25% margin. The API response's `usage` is the actual figure and
+is reported next to the estimate.
+
+Savant's context window is 4M tokens. If the estimate plus the output
+allowance exceeds `--max-context`, the run stops with exit code 2 instead of
+trimming. The error offers the two narrowings, chosen by flag:
+
+- `--window <base>..<head>`: keep the events whose timestamps fall between
+  the two commits. `--pr <number>` only fills the diff range and the PR text
+  (it needs the pull request's commits fetched locally);
+  add `--window` when the events should be narrowed too;
+- `--lead-only`: keep the lead session and drop its subagents.
+
+The report states which narrowing was used and how many events and bytes were
+left out.
+
+## Findings
+
+Savant returns JSON matching this shape (strict structured output):
+
+```json
+{
+  "findings": [
+    {
+      "type": "rule_break | overstated_claim | skipped_check",
+      "severity": "blocking | major | minor",
+      "rule": "the rule or claim, quoted",
+      "evidence": [{ "event_id": "E000123", "quote": "short quote" }],
+      "missing_check": "the command that should have run (skipped_check only)",
+      "explanation": "one or two sentences"
+    }
+  ]
+}
+```
+
+The call has a request timeout (`--timeout`, default 1800 s), one retry on a
+retryable failure, a findings cap (`--max-findings`, default 50) and exit code
+2 on malformed output. The client streams the response (`stream: true`,
+`stream_options.include_usage`): the API documents `stream` as optional
+(docs.subq.ai, Chat Completions API, checked 2026-12-16), but a non-streaming
+1.4M-token request was cut after about five minutes, twice, while a 220K one
+completed. Streaming keeps the connection active during a long generation.
+
+## Evidence check
+
+For each finding, locally:
+
+1. the type and severity are known values;
+2. every cited event id exists;
+3. every quote appears in the cited event, a rule file, the diff or the PR
+   text, after collapsing whitespace and unescaping. A quote missing from the
+   cited event but found word for word in another event is relocated to that
+   event and marked `relocated`: the citation was wrong, the evidence was not;
+4. for `skipped_check`, the named command or check does not appear in the
+   transcript.
+
+A finding that fails any check is marked unverified, with the reason, and is
+kept out of the main list. The check proves the evidence exists, not that the
+finding is right; the report and the README say so.
+
+## Comparison mode
+
+`--compare` repeats the audit with the events cut to 200K and 1M estimated
+tokens (prefix, at event boundaries) and lists the findings each cut lost
+relative to the full run. `--runs N` repeats every arm N times and merges the
+evidence-checked findings, recording how many runs reported each one, so the
+comparison compares like with like. It is the evidence for the long-context claim, so
+it is part of the product, not an extra.
+
+## Output and exit codes
+
+A Markdown report and a JSON file (`--out`, default `audit-report/`). The
+summary line gives counts by type, tokens sent, time and cost. Exit code 0
+means no verified findings, 1 means verified findings, 2 means an error.
+
+## Tests
+
+`node --test` only. Tests never call Savant: the API client is tested against
+a local fake HTTP server. The recall fixture is invented and public-safe.

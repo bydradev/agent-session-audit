@@ -1,0 +1,2 @@
+{"type":"session","version":1,"sessionId":"sess_grandchild","cwd":"/home/you/project","parentSession":"/home/you/project/sessions/2026-12-16T10-01-00_sess_child.jsonl"}
+{"type":"message","id":"g1","message":{"role":"assistant","content":[{"type":"text","text":"Grandchild session"}]}}

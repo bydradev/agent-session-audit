@@ -156,3 +156,30 @@ installation* in `bydradev/gh-agent-kit`'s `docs/setup.md` at the `ref` in
 `.github/gh-agent-kit.lock`. Ask if missing, dirty or unverifiable.
 
 <!-- gh-agent-kit:work-tracking:end -->
+
+### Project: agent-session-audit
+
+A Node.js CLI (no runtime dependencies, `node --test`) that audits a coding
+agent's session with SubQ Savant. `docs/design.md` holds the pipeline and the
+module contracts.
+
+#### Stop and ask
+
+- Before sending any transcript, repository content or generated prompt to a
+  service other than the SubQ API (`https://api.subq.ai`). No other service is
+  approved for this data.
+- Before any live Savant call that is billed. Check the current SubQ pricing
+  docs first; the free period covers this work while it lasts.
+- Before publishing a sample report or fixture that came from a real session.
+  It must contain no private repository names, local paths or private session
+  content.
+
+#### Always
+
+- Never print, log or commit an API key. Read `SUBQ_API_KEY` from the
+  environment (or the operator's key file) and refuse to run without it.
+- Tests never call the live API. Use the local fake server.
+- Redact secrets and the home directory before packing, and report counts
+  only.
+- Never truncate or summarise a transcript silently. Stop and offer a
+  narrowing instead.
