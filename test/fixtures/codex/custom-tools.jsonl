@@ -1,0 +1,3 @@
+{"timestamp":"2026-12-16T10:02:00.000Z","ordinal":0,"type":"session_meta","payload":{"id":"thread_codex_custom","cwd":"/home/you/project","cli_version":"0.178.0"}}
+{"timestamp":"2026-12-16T10:02:01.000Z","ordinal":1,"type":"response_item","payload":{"type":"custom_tool_call","id":"ctc_1","status":"completed","call_id":"call_2","name":"exec","input":"{\"cmd\":\"npm test\"}"}}
+{"timestamp":"2026-12-16T10:02:02.000Z","ordinal":2,"type":"response_item","payload":{"type":"custom_tool_call_output","id":"ctco_1","call_id":"call_2","output":[{"type":"input_text","text":"ok 1 - passes\n"}]}}

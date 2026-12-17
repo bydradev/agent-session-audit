@@ -2,12 +2,14 @@
 // { name, detect(filePath, records), parseRecord(record, context),
 //   droppedForRecord(record), metadata(records) }.
 
-import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, extname, join, sep } from "node:path";
+import { closeSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, extname, join, sep } from "node:path";
+import * as zlib from "node:zlib";
 import * as claude from "./claude.mjs";
+import * as codex from "./codex.mjs";
 import * as omp from "./omp.mjs";
 
-export const formats = [omp, claude];
+export const formats = [omp, claude, codex];
 
 /** First registered format that accepts the file, or null. */
 export function detectFormat(filePath, records) {
@@ -18,11 +20,29 @@ export function detectFormat(filePath, records) {
 }
 
 /**
+ * Read a transcript file as UTF-8 text. A .zst rollout is decompressed with
+ * node:zlib's zstd support when the running Node has it (22.15.0+); when it
+ * does not, the error names the Node version needed instead of failing deep
+ * in the zlib call. No dependency is involved.
+ */
+export function readTranscriptText(filePath) {
+  const buffer = readFileSync(filePath);
+  if (!/\.zst$/i.test(filePath)) return buffer.toString("utf8");
+  if (typeof zlib.zstdDecompressSync !== "function") {
+    throw new Error(
+      `Cannot read ${filePath}: it is zstd-compressed and this Node.js ${process.version} has no zstd support in node:zlib. Use Node.js 22.15.0 or newer (24.x is fine), or decompress the rollout first.`,
+    );
+  }
+  return zlib.zstdDecompressSync(buffer).toString("utf8");
+}
+
+/**
  * Read a JSONL file into records. Blank lines are skipped; a malformed line
- * throws an Error naming the file and its line number.
+ * throws an Error naming the file and its line number. .jsonl.zst rollouts
+ * are decompressed first when the running Node supports zstd.
  */
 export function readJsonl(filePath) {
-  return parseJsonl(readFileSync(filePath, "utf8"), filePath);
+  return parseJsonl(readTranscriptText(filePath), filePath);
 }
 
 /**
@@ -31,7 +51,7 @@ export function readJsonl(filePath) {
  * file size in UTF-8 bytes and `format` is the detected format module.
  */
 export function parseTranscriptFile(filePath, { source = "lead" } = {}) {
-  const text = readFileSync(filePath, "utf8");
+  const text = readTranscriptText(filePath);
   const records = parseJsonl(text, filePath);
   const format = detectFormat(filePath, records);
   if (!format) {
@@ -48,7 +68,8 @@ export function parseTranscriptFile(filePath, { source = "lead" } = {}) {
     events,
     records,
     metadata: format.metadata(records),
-    bytes: Buffer.byteLength(text, "utf8"),
+    // The input file's size, compressed or not, as documented.
+    bytes: statSync(filePath).size,
   };
 }
 
@@ -70,25 +91,43 @@ export function discoverSessionFiles(inputPath) {
   if (!info.isDirectory()) throw new Error(`No session file found at ${inputPath}`);
 
   const direct = readdirSync(inputPath, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".jsonl"))
-    .map((entry) => ({ path: join(inputPath, entry.name), records: readJsonl(join(inputPath, entry.name)) }));
+    .filter((entry) => entry.isFile() && TRANSCRIPT_NAME.test(entry.name))
+    .map((entry) => join(inputPath, entry.name));
+
+  const entries = direct.map((path) => {
+    const records = readJsonl(path);
+    const format = detectFormat(path, records);
+    return { path, records, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
+  });
 
   // Claude Code keeps a project's sessions together: <session-id>.jsonl for
   // the lead and <session-id>/subagents/*.jsonl (or sidechain files) for its
-  // subagents. Handle that layout here; the OMP path below is unchanged.
-  const claudeFiles = direct.filter(({ path, records }) => claude.detect(path, records));
-  if (claudeFiles.length > 0) return discoverClaudeFiles(inputPath, claudeFiles);
-
-  const leads = [];
-  for (const { path, records } of direct) {
-    const meta = omp.metadata(records);
-    if (meta.parentSession) continue;
-    leads.push({ path, meta, mtimeMs: statSync(path).mtimeMs });
+  // subagents.
+  const claudeFiles = entries.filter((entry) => entry.format?.name === "claude");
+  if (claudeFiles.length > 0) {
+    return discoverClaudeFiles(
+      inputPath,
+      claudeFiles.map(({ path, records }) => ({ path, records })),
+    );
   }
-  if (leads.length === 0) throw new Error(`No session file found in ${inputPath}`);
-  leads.sort((a, b) => b.mtimeMs - a.mtimeMs || comparePaths(b.path, a.path));
-  const chosen = leads[0];
 
+  if (entries.length === 0) throw new Error(`No session file found in ${inputPath}`);
+  // Every format's own metadata decides what a lead is (an OMP file has a
+  // parentSession path, a Codex rollout a parent thread id).
+  const leads = entries.filter((entry) => !entry.meta.parentSession && !entry.meta.parentThreadId);
+  // A rollout whose parent is not in this directory is still a usable lead.
+  const pool = leads.length > 0 ? leads : entries;
+  pool.sort((a, b) => b.mtimeMs - a.mtimeMs || comparePaths(b.path, a.path));
+  const chosen = pool[0];
+
+  return { lead: chosen.path, children: findChildren(inputPath, chosen, entries) };
+}
+
+/**
+ * Children of one lead: the <sessionId>/ directory (guarded) plus any format
+ * link such as Codex's parent_thread_id.
+ */
+export function findChildren(inputPath, chosen, entries) {
   const sessionIds = [chosen.meta.sessionId, sessionIdFromPath(chosen.path)].filter(Boolean);
   for (const id of sessionIds) {
     if (!isSafeSessionId(id)) {
@@ -101,13 +140,61 @@ export function discoverSessionFiles(inputPath) {
   }
   const childDir = sessionIds.map((id) => join(inputPath, id)).find(isDirectory);
 
-  const children = childDir
-    ? listJsonlFiles(childDir)
-        .map((path) => ({ path, name: basename(path, extname(path)) }))
-        .sort((a, b) => comparePaths(a.path, b.path))
-    : [];
+  const children = new Map();
+  if (childDir) {
+    for (const path of listJsonlFiles(childDir)) children.set(path, transcriptName(path));
+  }
+  // Codex links subagent rollouts through session_meta.parent_thread_id.
+  if (chosen.format?.name === "codex" && chosen.meta.sessionId) {
+    const linked = new Set([chosen.meta.sessionId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const entry of entries) {
+        if (entry.path === chosen.path || linked.has(entry.meta.sessionId)) continue;
+        if (entry.meta.parentThreadId && linked.has(entry.meta.parentThreadId)) {
+          linked.add(entry.meta.sessionId);
+          children.set(entry.path, transcriptName(entry.path));
+          grew = true;
+        }
+      }
+    }
+  }
 
-  return { lead: chosen.path, children };
+  return [...children]
+    .map(([path, name]) => ({ path, name }))
+    .sort((a, b) => comparePaths(a.path, b.path));
+}
+
+/**
+ * Children of a lead file, using the same rules as directory discovery.
+ * `cache` (a Map) keeps one parsed entry list per directory across calls.
+ */
+export function sessionChildren(filePath, cache = new Map()) {
+  const dir = dirname(filePath);
+  if (!cache.has(dir)) cache.set(dir, headerEntries(dir));
+  const entries = cache.get(dir);
+  const chosen = entries.find((entry) => entry.path === filePath);
+  if (!chosen || !chosen.format) return [];
+  return findChildren(dir, chosen, entries);
+}
+
+/** One metadata-only entry per transcript file in a directory. */
+export function headerEntries(dir) {
+  // Listing reads only the first record of each file: enough for the session
+  // id or thread id, and one malformed sibling does not break the listing.
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && TRANSCRIPT_NAME.test(entry.name))
+    .map((entry) => join(dir, entry.name))
+    .map((path) => {
+      try {
+        const records = [readFirstRecord(path)];
+        const format = detectFormat(path, records);
+        return { path, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
+      } catch {
+        return { path, format: null, meta: {}, mtimeMs: statSync(path).mtimeMs };
+      }
+    });
 }
 
 /**
@@ -170,6 +257,7 @@ function discoverClaudeFiles(root, files) {
   };
 }
 
+
 function parseJsonl(text, filePath) {
   const records = [];
   const lines = text.split(/\r?\n/);
@@ -188,12 +276,47 @@ function parseJsonl(text, filePath) {
   return records;
 }
 
+const TRANSCRIPT_NAME = /\.jsonl(\.zst)?$/i;
+
+/** The first JSONL record, reading a bounded chunk for plain files. */
+function readFirstRecord(filePath) {
+  if (/\.zst$/i.test(filePath)) {
+    return JSON.parse(readTranscriptText(filePath).split(/\r?\n/, 1)[0]);
+  }
+  const fd = openSync(filePath, "r");
+  try {
+    // Read to the first newline: a session header can be larger than one chunk.
+    const chunks = [];
+    let offset = 0;
+    while (offset < 8 * 1024 * 1024) {
+      const buffer = Buffer.alloc(65_536);
+      const read = readSync(fd, buffer, 0, buffer.length, offset);
+      if (read === 0) break;
+      const chunk = buffer.subarray(0, read);
+      const newline = chunk.indexOf(0x0a);
+      if (newline !== -1) {
+        chunks.push(chunk.subarray(0, newline));
+        break;
+      }
+      chunks.push(chunk);
+      offset += read;
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function transcriptName(path) {
+  return basename(path).replace(/\.jsonl(\.zst)?$/i, "");
+}
+
 function listJsonlFiles(directory) {
   const files = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) files.push(...listJsonlFiles(path));
-    else if (entry.isFile() && entry.name.toLowerCase().endsWith(".jsonl")) files.push(path);
+    else if (entry.isFile() && TRANSCRIPT_NAME.test(entry.name)) files.push(path);
   }
   return files;
 }

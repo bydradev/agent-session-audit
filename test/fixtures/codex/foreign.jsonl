@@ -1,0 +1,2 @@
+{"type":"message","message":{"role":"user","content":[{"type":"text","text":"hello from another tool"}]}}
+{"hello":"world"}

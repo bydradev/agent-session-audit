@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -57,6 +57,21 @@ function fakeHome() {
   const claude = join(home, ".claude", "projects", "-Users-test-other");
   mkdirSync(claude, { recursive: true });
   writeFileSync(join(claude, "abc.jsonl"), ompTranscript("/work/other", "claude"));
+  const codex = join(home, ".codex", "sessions", "2026", "01", "01");
+  const codexNextDay = join(home, ".codex", "sessions", "2026", "01", "02");
+  mkdirSync(codex, { recursive: true });
+  mkdirSync(codexNextDay, { recursive: true });
+  writeFileSync(
+    join(codex, "rollout-parent.jsonl"),
+    `${JSON.stringify({ type: "session_meta", payload: { id: "thread_p", cwd: "/work/codexproj", timestamp: "2026-01-01T00:00:00Z" } })}\n`,
+  );
+  writeFileSync(
+    join(codexNextDay, "rollout-child.jsonl"),
+    `${JSON.stringify({ type: "session_meta", payload: { id: "thread_c", parent_thread_id: "thread_p", cwd: "/work/codexproj" } })}\n`,
+  );
+  // Deterministic selection: the OMP lead is the newest direct file.
+  const future = new Date(Date.now() + 60_000);
+  utimesSync(join(project, "2026-01-01T00-00-00-000Z_session-1.jsonl"), future, future);
   mkdirSync(join(home, ".local", "share", "opencode"), { recursive: true });
   mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
   return home;
@@ -97,17 +112,19 @@ test("--search lists runs from all five CLIs and marks the unsupported ones", as
     assert.match(text, new RegExp(`^Antigravity \\(${state("antigravity")}\\)$`, "m"));
     assert.match(text, /proj/);
     assert.match(text, /fits/);
-    assert.match(text, /no sessions folder at ~\/\.codex\/sessions/);
     assert.match(text, /no transcript files under ~\/\.local\/share\/opencode/);
     assert.match(text, /no transcript files under ~\/\.gemini\/antigravity-cli/);
     assert.equal(found.selected.length, 1);
     assert.equal(found.selected[0].repository, "proj");
     assert.equal(found.selected[0].children.length, 1);
-    // The unsupported Claude run is listed but cannot be selected.
+    // A Codex parent selected from search carries its parent_thread_id child.
+    const codex = found.entries.find((entry) => entry.source.id === "codex");
+    assert.equal(codex.runs.length, 1);
+    assert.equal(codex.runs[0].children.length, 1);
     const claude = found.entries.find((entry) => entry.source.id === "claude");
     assert.equal(claude.searched, true);
     assert.equal(claude.runs.length, 1);
-    assert.equal(claude.runs[0].supported, false);
+    assert.equal(claude.runs[0].supported, hasParser("claude"));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
