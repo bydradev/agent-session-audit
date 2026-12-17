@@ -191,11 +191,15 @@ export async function callSavant({
     try {
       parsed = JSON.parse(content);
     } catch {
-      throw new AuditError("Savant returned malformed JSON");
+      const error = new AuditError("Savant returned malformed JSON");
+      error.usage = reply.usage;
+      throw error;
     }
     const reason = validate(parsed);
     if (reason) {
-      throw new AuditError(`Savant returned malformed output: ${reason}`);
+      const error = new AuditError(`Savant returned malformed output: ${reason}`);
+      error.usage = reply.usage;
+      throw error;
     }
     return {
       findings: parsed.findings,

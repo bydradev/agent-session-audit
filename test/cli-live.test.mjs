@@ -394,6 +394,8 @@ test("a failed repair keeps the audit and its unverified findings", async () => 
     assert.equal(json.findings.verified.length, 0);
     assert.equal(json.findings.unverified.length, 1);
     assert.ok(json.findings.unverified[0].reasons.some((reason) => /repair call failed/.test(reason)));
+    // The failed repair's usage is counted too: 110 + 110.
+    assert.equal(json.totalUsage.total_tokens, 220);
   } finally {
     subq.close();
     rmSync(out, { recursive: true, force: true });

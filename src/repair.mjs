@@ -58,11 +58,17 @@ export function buildRepairMessages({ unverified, eventsById }) {
     ];
     for (const ambiguity of item.ambiguities) {
       lines.push(`cited event: ${ambiguity.event_id}`, `quote: ${ambiguity.quote}`, "candidate events:");
-      for (const id of ambiguity.candidates.slice(0, 5)) {
+      const candidates = ambiguity.candidates;
+      for (const id of candidates.slice(0, 20)) {
         const event = eventsById.get(id);
         // The same fields the evidence check searches, not only the text.
         const text = [event?.tool, event?.command, event?.text].filter((part) => typeof part === "string").join("\n");
-        lines.push(`- ${id}: ${text.slice(0, 4000)}`);
+        const shown = text.slice(0, 8000);
+        const cut = text.length > shown.length ? `\n  [truncated: ${shown.length} of ${text.length} characters shown]` : "";
+        lines.push(`- ${id}: ${shown}${cut}`);
+      }
+      if (candidates.length > 20) {
+        lines.push(`  [${candidates.length - 20} more candidate events omitted: ${candidates.slice(20).join(", ")}]`);
       }
     }
     return lines.join("\n");

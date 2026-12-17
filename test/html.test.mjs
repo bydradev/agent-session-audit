@@ -301,3 +301,20 @@ test("browserCommand picks the platform opener", () => {
     args: ["/c", "start", "", "/tmp/x.html"],
   });
 });
+
+test("shows repaired-from provenance", () => {
+  const finding = {
+    type: "rule_break",
+    severity: "major",
+    rule: "Never force-push",
+    evidence: [{ event_id: "E000002", quote: "git push --force", repaired_from: "E000099" }],
+    missing_check: "",
+    explanation: "x",
+  };
+  const report = {
+    findings: { verified: [finding], unverified: [] },
+    session: {}, redactions: {}, pack: {}, usage: {}, runs: 1,
+  };
+  const html = buildHtml({ report, events: [{ id: "E000002", role: "tool", text: "git push --force" }] });
+  assert.match(html, /repaired from E000099/);
+});

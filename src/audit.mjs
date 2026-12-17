@@ -348,11 +348,14 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
       });
     } catch (error) {
       // The audit itself succeeded: a failed optional repair leaves the
-      // findings unverified instead of discarding the run.
-      unverified = unverified.map((item) => ({
-        ...item,
-        reasons: [...item.reasons, `repair call failed: ${error.message}`],
-      }));
+      // findings unverified instead of discarding the run. Only the items that
+      // were sent for repair get the extra reason.
+      usage = addUsage(usage, error?.usage ?? {});
+      unverified = unverified.map((item) =>
+        item.ambiguities?.length > 0
+          ? { ...item, reasons: [...item.reasons, `repair call failed: ${error.message}`] }
+          : item,
+      );
     }
     if (repair) {
       usage = addUsage(usage, repair.usage);
