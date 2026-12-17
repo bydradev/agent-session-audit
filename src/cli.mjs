@@ -35,6 +35,9 @@ Request
 Output
   --out <dir>              Report directory (default audit-report).
   --json <path>            JSON report path (default <out>/audit.json).
+  --html [path]            Write a self-contained HTML report (default: a
+                           timestamped file in the OS temp directory).
+  --open                   Open the HTML report in the browser (implies --html).
   --compare                Re-run with the transcript cut to 200K and 1M tokens.
   --compare-budgets <csv>  Token budgets for --compare (default 200000,1000000).
   --dry-run, --estimate-only
@@ -67,6 +70,7 @@ const OPTIONS = {
   json: { type: "string" },
   compare: { type: "boolean", default: false },
   "compare-budgets": { type: "string", default: "200000,1000000" },
+  open: { type: "boolean", default: false },
   "dry-run": { type: "boolean", default: false },
   "estimate-only": { type: "boolean", default: false },
   quiet: { type: "boolean", default: false },
@@ -82,10 +86,37 @@ function positiveInt(value, name) {
   return n;
 }
 
+// --html takes an optional path, which node:util parseArgs cannot express.
+// Pull it out first: "--html path", "--html=path" or a bare "--html".
+function splitHtmlArgs(argv) {
+  const rest = [];
+  let html = false;
+  let htmlPath;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--html") {
+      html = true;
+      const next = argv[index + 1];
+      if (next !== undefined && !next.startsWith("-")) {
+        htmlPath = next;
+        index += 1;
+      }
+    } else if (arg.startsWith("--html=")) {
+      html = true;
+      const value = arg.slice("--html=".length);
+      if (value) htmlPath = value;
+    } else {
+      rest.push(arg);
+    }
+  }
+  return { argv: rest, html, htmlPath };
+}
+
 export function parseArgs(argv) {
+  const htmlArgs = splitHtmlArgs(argv);
   let parsed;
   try {
-    parsed = parseNodeArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
+    parsed = parseNodeArgs({ args: htmlArgs.argv, options: OPTIONS, allowPositionals: true, strict: true });
   } catch (error) {
     throw new AuditError(`${error.message}\nRun with --help for usage.`);
   }
@@ -124,6 +155,9 @@ export function parseArgs(argv) {
     effort: v.effort,
     outDir: v.out,
     jsonPath: v.json,
+    html: htmlArgs.html || v.open,
+    htmlPath: htmlArgs.htmlPath,
+    open: v.open,
     compare: v.compare,
     compareBudgets: v["compare-budgets"].split(",").map((s) => positiveInt(s.trim(), "compare-budgets")),
     dryRun: v["dry-run"] || v["estimate-only"],

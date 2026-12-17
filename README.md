@@ -30,6 +30,8 @@ node bin/agent-session-audit.mjs \
 
 That writes `audit-report/audit.md` and `audit-report/audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error). Add `--compare` for the 200K/1M comparison, `--runs N` to repeat every arm and merge the findings, `--dry-run` to parse and pack without calling Savant, and `--help` for every flag.
 
+Add `--html [path]` to also write one self-contained HTML report: findings grouped by type, each with its severity, quoted rule, evidence quotes and the cited event in a collapsible block, plus the header facts and the comparison table when `--compare` ran. It has inline CSS, no scripts and no external assets. Without a path it goes to the OS temp directory as `agent-session-audit-<timestamp>.html`; `--open` opens it in the browser.
+
 ## Recall fixture
 
 `fixtures/recall/generate.mjs` writes an invented OMP session with five planted violations, a matching repository and a two-commit history, deterministically:
