@@ -78,7 +78,7 @@ pointing at the parent file. A format module exports
 file, so more CLIs can be added without touching the pipeline.
 
 `src/transcripts/claude.mjs` implements Claude Code's format:
-`~/.claude/projects/<escaped-cwd>/<session-id>.jsonl`, with subagent
+`$HOME/.claude/projects/<escaped-cwd>/<session-id>.jsonl`, with subagent
 transcripts under `<session-id>/subagents/` and, in older versions,
 sidechain records inside the lead file. A file counts as a sidechain only
 when all of its conversation records are sidechains; children are linked by
