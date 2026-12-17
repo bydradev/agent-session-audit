@@ -158,18 +158,17 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
       // The native record nests the query under action; older ones put it at
       // the top level.
       const action = payload.action ?? {};
-      const query =
-        (typeof action.query === "string" && action.query) ||
-        (Array.isArray(action.queries) && action.queries.join(" ")) ||
-        (typeof action.url === "string" && action.url) ||
-        payload.query;
+      // A search is not an executed shell command: keep the query or URL in
+      // the text only, or it could satisfy a skipped_check for that command.
+      const text = JSON.stringify(
+        Object.keys(action).length ? action : { query: payload.query },
+      );
       return [
         makeEvent({
           role: "assistant",
           kind: "tool_call",
           tool: "web_search",
-          command: typeof query === "string" ? query : undefined,
-          text: JSON.stringify(Object.keys(action).length ? action : { query }),
+          text,
           timestamp,
           source,
           file,

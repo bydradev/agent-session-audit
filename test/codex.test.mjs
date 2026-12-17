@@ -324,9 +324,10 @@ test("local_shell_call and web_search_call are tool calls, not metadata", () => 
   const searchEvents = codex.parseRecord(search, { file: "f.jsonl", source: "lead", recordIndex: 1 });
   assert.equal(searchEvents[0].kind, "tool_call");
   assert.equal(searchEvents[0].tool, "web_search");
-  assert.equal(searchEvents[0].command, "subq savant context");
+  assert.equal(searchEvents[0].command, undefined);
+  assert.match(searchEvents[0].text, /subq savant context/);
   const oldSearch = { type: "response_item", payload: { type: "web_search_call", query: "old shape" } };
-  assert.equal(codex.parseRecord(oldSearch, { recordIndex: 2 })[0].command, "old shape");
+  assert.match(codex.parseRecord(oldSearch, { recordIndex: 2 })[0].text, /old shape/);
   assert.equal(droppedByCategory(search).metadata, undefined);
 });
 
@@ -370,10 +371,11 @@ test("shell_command and every web-search action keep their command", () => {
     type: "response_item",
     payload: { type: "web_search_call", action: { type: "open_page", url: "https://example.com/x" } },
   };
-  assert.equal(codex.parseRecord(page, { recordIndex: 1 })[0].command, "https://example.com/x");
+  assert.equal(codex.parseRecord(page, { recordIndex: 1 })[0].command, undefined);
+  assert.match(codex.parseRecord(page, { recordIndex: 1 })[0].text, /https:\/\/example\.com\/x/);
   const multi = {
     type: "response_item",
     payload: { type: "web_search_call", action: { type: "search", queries: ["a", "b"] } },
   };
-  assert.equal(codex.parseRecord(multi, { recordIndex: 2 })[0].command, "a b");
+  assert.match(codex.parseRecord(multi, { recordIndex: 2 })[0].text, /"queries":\["a","b"\]/);
 });
