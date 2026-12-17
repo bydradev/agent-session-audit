@@ -55,11 +55,12 @@ export function detect(filePath, records) {
 
 /**
  * Turn one record into raw events (no id yet). Only user and assistant records
- * carry conversation; meta records and every other record type are storage
- * metadata and yield [].
+ * carry conversation, including isMeta user records (Claude Code stores
+ * expanded skill instructions there); every other record type is storage
+ * metadata and yields [].
  */
 export function parseRecord(record, { file, source, recordIndex } = {}) {
-  if (!isConversation(record) || record.isMeta === true) return [];
+  if (!isConversation(record)) return [];
   const message = record.message;
   const role = ROLE_MAP[message.role] ?? "user";
   const timestamp = record.timestamp == null ? undefined : String(record.timestamp);
@@ -134,7 +135,7 @@ export function droppedForRecord(record) {
     totals.set(category, (totals.get(category) ?? 0) + bytes);
   };
 
-  if (!isConversation(record) || record.isMeta === true) {
+  if (!isConversation(record)) {
     add("metadata", jsonBytes(record));
   } else {
     for (const block of contentBlocks(record.message.content)) {

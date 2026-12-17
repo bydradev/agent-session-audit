@@ -114,8 +114,12 @@ test("parseRecord ignores metadata records and meta user records", () => {
   assert.deepEqual(claude.parseRecord(records[4], {}), []);
   assert.deepEqual(claude.parseRecord(records[6], {}), []);
 
+  // isMeta user records are conversation: Claude Code stores expanded skill
+  // instructions and reminders there.
   const thinking = readJsonl(fixture("thinking.jsonl"));
-  assert.deepEqual(claude.parseRecord(thinking[2], { recordIndex: 2 }), []);
+  const meta = claude.parseRecord(thinking[2], { recordIndex: 2 });
+  assert.equal(meta.length, 1);
+  assert.equal(meta[0].text, "Meta reminder");
 });
 
 test("parseRecord drops thinking and image blocks", () => {
@@ -160,7 +164,7 @@ test("droppedForRecord counts metadata, reasoning and binary blocks", () => {
   assert.deepEqual(droppedByCategory(records[1]), {
     binary: jsonBytes(records[1].message.content[0].content[1]),
   });
-  assert.deepEqual(droppedByCategory(records[2]), { metadata: jsonBytes(records[2]) });
+  assert.equal(droppedByCategory(records[2]).metadata, undefined);
   assert.deepEqual(droppedByCategory(records[3]), {});
 
   const normal = readJsonl(fixture("normal.jsonl"));
@@ -330,4 +334,18 @@ test("a symlinked session directory that escapes the root is rejected", () => {
     rmSync(root, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });
   }
+});
+
+test("an isMeta user record is conversation, not metadata", () => {
+  const record = {
+    type: "user",
+    isMeta: true,
+    uuid: "u-meta",
+    timestamp: "2026-01-01T00:00:00.000Z",
+    message: { role: "user", content: [{ type: "text", text: "Skill instructions the agent received" }] },
+  };
+  const events = claude.parseRecord(record, { file: "f.jsonl", source: "lead", recordIndex: 0 });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].text, "Skill instructions the agent received");
+  assert.equal(droppedByCategory(record).metadata, undefined);
 });
