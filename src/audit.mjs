@@ -344,6 +344,7 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
         model: options.model,
         timeoutMs: options.timeoutSeconds * 1000,
         effort: options.effort,
+        maxContext: options.maxContext,
       },
       });
     } catch (error) {
@@ -354,6 +355,13 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
       unverified = unverified.map((item) =>
         item.ambiguities?.length > 0
           ? { ...item, reasons: [...item.reasons, `repair call failed: ${error.message}`] }
+          : item,
+      );
+    }
+    if (repair?.skipped) {
+      unverified = unverified.map((item) =>
+        item.ambiguities?.length > 0
+          ? { ...item, reasons: [...item.reasons, `repair not run: ${repair.skipped}`] }
           : item,
       );
     }

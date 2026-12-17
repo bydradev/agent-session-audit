@@ -3,6 +3,7 @@
 // caller re-runs the evidence check. It never re-audits the session.
 
 import { callSavant } from "./subq.mjs";
+import { byteLength, estimateTokens } from "./tokens.mjs";
 
 export const REPAIRS_SCHEMA = Object.freeze({
   type: "object",
@@ -58,17 +59,11 @@ export function buildRepairMessages({ unverified, eventsById }) {
     ];
     for (const ambiguity of item.ambiguities) {
       lines.push(`cited event: ${ambiguity.event_id}`, `quote: ${ambiguity.quote}`, "candidate events:");
-      const candidates = ambiguity.candidates;
-      for (const id of candidates.slice(0, 20)) {
+      for (const id of ambiguity.candidates) {
         const event = eventsById.get(id);
         // The same fields the evidence check searches, not only the text.
         const text = [event?.tool, event?.command, event?.text].filter((part) => typeof part === "string").join("\n");
-        const shown = text.slice(0, 8000);
-        const cut = text.length > shown.length ? `\n  [truncated: ${shown.length} of ${text.length} characters shown]` : "";
-        lines.push(`- ${id}: ${shown}${cut}`);
-      }
-      if (candidates.length > 20) {
-        lines.push(`  [${candidates.length - 20} more candidate events omitted: ${candidates.slice(20).join(", ")}]`);
+        lines.push(`- ${id}: ${text}`);
       }
     }
     return lines.join("\n");
@@ -85,10 +80,29 @@ export function buildRepairMessages({ unverified, eventsById }) {
 /**
  * @returns {Promise<{ results: Array<{original: object, finding: object}>, usage: object }>}
  */
-export async function repairAmbiguous({ unverified, events, callOptions }) {
+export async function repairAmbiguous({
+  unverified,
+  events,
+  callOptions,
+  maxContext = 4_000_000,
+  outputReserve = 4096,
+}) {
   const eventsById = new Map(events.map((event) => [event.id, event]));
   const { items, messages } = buildRepairMessages({ unverified, eventsById });
   if (items.length === 0) return { results: [], usage: {} };
+
+  // The repair prompt is never truncated. If it cannot fit the context, the
+  // call does not happen and the caller reports why.
+  const estimate = estimateTokens(
+    byteLength(messages.map((message) => message.content).join("\n")),
+  );
+  if (estimate + outputReserve > maxContext) {
+    return {
+      results: [],
+      usage: {},
+      skipped: `the repair prompt is ${estimate.toLocaleString("en-US")} estimated tokens, over the ${maxContext.toLocaleString("en-US")} context limit`,
+    };
+  }
 
   const response = await callSavant({
     ...callOptions,
@@ -98,19 +112,33 @@ export async function repairAmbiguous({ unverified, events, callOptions }) {
     maxTokens: 4096,
   });
 
-  const results = [];
+  // Several repairs can target one finding: accumulate them on one copy of
+  // its evidence instead of replacing it each time.
+  const byFinding = new Map();
   for (const repair of response.data.repairs) {
     const item = items[repair.finding_index];
     if (!item || !eventsById.has(repair.event_id)) continue;
     if (repair.quote.trim() === "") continue;
     const target =
       item.ambiguities.find((ambiguity) => repair.quote.includes(ambiguity.quote)) ?? item.ambiguities[0];
-    const evidence = item.finding.evidence.map((entry, index) =>
-      index === target.index
-        ? { ...entry, event_id: repair.event_id, quote: repair.quote, repaired_from: entry.event_id }
-        : entry,
-    );
-    results.push({ original: item, finding: { ...item.finding, evidence } });
+    const current = byFinding.get(item) ?? {
+      original: item,
+      evidence: item.finding.evidence.map((entry) => ({ ...entry })),
+    };
+    const before = current.evidence[target.index];
+    // A repair that changes nothing does not disambiguate anything.
+    if (before.event_id === repair.event_id && before.quote === repair.quote) continue;
+    current.evidence[target.index] = {
+      ...before,
+      event_id: repair.event_id,
+      quote: repair.quote,
+      repaired_from: before.event_id,
+    };
+    byFinding.set(item, current);
   }
+  const results = [...byFinding.values()].map(({ original, evidence }) => ({
+    original,
+    finding: { ...original.finding, evidence },
+  }));
   return { results, usage: response.usage };
 }

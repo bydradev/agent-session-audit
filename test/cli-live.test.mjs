@@ -401,3 +401,33 @@ test("a failed repair keeps the audit and its unverified findings", async () => 
     rmSync(out, { recursive: true, force: true });
   }
 });
+
+test("a repair that changes nothing leaves the finding unverified", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const words = new Map();
+  for (const event of events) {
+    for (const word of new Set(event.text.split(/\s+/))) {
+      if (word.length >= 3) words.set(word, (words.get(word) ?? 0) + 1);
+    }
+  }
+  const [word] = [...words].filter(([, count]) => count >= 2 && count < events.length).sort((a, b) => b[1] - a[1])[0];
+  const cited = events.find((event) => !event.text.includes(word));
+  const ambiguous = finding({ evidence: [{ event_id: cited.id, quote: word }] });
+  const subq = await fakeSubq((count) =>
+    count === 1 ? [ambiguous] : { repairs: [{ finding_index: 0, event_id: cited.id, quote: word }] },
+  );
+  try {
+    await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    assert.equal(json.findings.verified.length, 0);
+    assert.equal(json.findings.unverified.length, 1);
+    assert.equal(json.findings.unverified[0].evidence[0].repaired_from, undefined);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
