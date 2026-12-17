@@ -263,3 +263,10 @@ test("--base without --repo is rejected", async () => {
   assert.equal(code, 2);
   assert.match(stderr.text, /need --repo/);
 });
+
+test("--verbose prints each packed section's estimate", async () => {
+  const stdout = sink();
+  const code = await main([FIXTURE, "--dry-run", "--verbose"], { stdout, stderr: sink(), env: {} });
+  assert.equal(code, 0);
+  assert.match(stdout.text, /sessionEvents: [\d,]+ estimated tokens/);
+});

@@ -173,7 +173,7 @@ export async function callSavant({
       try {
         payload = JSON.parse(text);
       } catch {
-        throw new AuditError(`SubQ returned a non-JSON body: ${text.slice(0, 200)}`);
+        throw new AuditError("SubQ returned a non-JSON body");
       }
       reply = {
         content: payload?.choices?.[0]?.message?.content,
@@ -190,7 +190,7 @@ export async function callSavant({
     try {
       parsed = JSON.parse(content);
     } catch {
-      throw new AuditError(`Savant returned malformed JSON: ${content.slice(0, 200)}`);
+      throw new AuditError("Savant returned malformed JSON");
     }
     const reason = malformedReason(parsed);
     if (reason) {

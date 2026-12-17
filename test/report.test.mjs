@@ -125,3 +125,20 @@ test("renders the cut arms' extra findings as text, not objects", () => {
   assert.match(markdown, /extra: `rule_break` Never skip the check/);
   assert.equal(markdown.includes("[object Object]"), false);
 });
+
+test("renders a combined window and lead-only narrowing", () => {
+  const { markdown, json } = buildReport(
+    input({
+      narrowing: {
+        kind: "window+lead-only",
+        parts: [
+          { kind: "window", droppedEvents: 5, droppedBytes: 100 },
+          { kind: "lead-only", droppedFiles: 2, droppedBytes: 50 },
+        ],
+        restoredReferences: 1,
+      },
+    }),
+  );
+  assert.match(markdown, /window: 5 event\(s\) left out; lead-only: 2 subagent file\(s\), 50 bytes left out; 1 referenced output\(s\) restored/);
+  assert.equal(json.narrowing.parts.length, 2);
+});

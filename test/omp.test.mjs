@@ -230,7 +230,11 @@ test("a session id that escapes the project directory is rejected", () => {
       `${JSON.stringify(session)}\n${JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: "hi" }] } })}\n`,
     );
     writeFileSync(join(outside, "secret.jsonl"), '{"type":"session","version":3,"id":"x"}\n');
-    assert.throws(() => discoverSessionFiles(dir), /Unsafe session id/);
+    const outsideId = outside.split("/").pop();
+    assert.throws(
+      () => discoverSessionFiles(dir),
+      (error) => /Unsafe session id/.test(error.message) && !error.message.includes(outsideId),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });

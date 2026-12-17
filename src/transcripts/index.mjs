@@ -86,7 +86,7 @@ export function discoverSessionFiles(inputPath) {
   const sessionIds = [chosen.meta.sessionId, sessionIdFromPath(chosen.path)].filter(Boolean);
   for (const id of sessionIds) {
     if (!isSafeSessionId(id)) {
-      throw new Error(`Unsafe session id ${JSON.stringify(id)} in ${chosen.path}`);
+      throw new Error(`Unsafe session id in ${chosen.path}`);
     }
     const dir = join(inputPath, id);
     if (isDirectory(dir) && !containsPath(inputPath, dir)) {

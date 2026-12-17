@@ -123,6 +123,15 @@ test("malformed JSON content is a hard error with exit code 2", async () => {
   assert.equal(requests.length, 1);
 });
 
+test("an error message never echoes the response body", async () => {
+  const body = "super-secret-response-body";
+  const { baseUrl } = await fakeSubq((requestBody, request, response) => reply(response, 200, body));
+  await assert.rejects(
+    () => callSavant({ apiKey: "k", baseUrl, messages, retryDelayMs: 1 }),
+    (error) => error instanceof AuditError && !error.message.includes(body),
+  );
+});
+
 test("a missing findings array is malformed", async () => {
   const { baseUrl } = await fakeSubq((body, request, response, count, send) =>
     send(200, okPayload(JSON.stringify({ nope: true }))),
