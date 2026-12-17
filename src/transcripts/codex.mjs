@@ -46,7 +46,7 @@ const KNOWN_ITEM_TYPES = new Set([
   "additional_tools",
 ]);
 
-const SHELL_TOOLS = new Set(["exec_command", "shell", "local_shell", "exec", "container.exec"]);
+const SHELL_TOOLS = new Set(["exec_command", "shell", "shell_command", "local_shell", "exec", "container.exec"]);
 
 /**
  * True when the file is a Codex rollout: a .jsonl (optionally .jsonl.zst)
@@ -158,14 +158,18 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
       // The native record nests the query under action; older ones put it at
       // the top level.
       const action = payload.action ?? {};
-      const query = typeof action.query === "string" ? action.query : payload.query;
+      const query =
+        (typeof action.query === "string" && action.query) ||
+        (Array.isArray(action.queries) && action.queries.join(" ")) ||
+        (typeof action.url === "string" && action.url) ||
+        payload.query;
       return [
         makeEvent({
           role: "assistant",
           kind: "tool_call",
           tool: "web_search",
           command: typeof query === "string" ? query : undefined,
-          text: JSON.stringify(action.query ? action : { query }),
+          text: JSON.stringify(Object.keys(action).length ? action : { query }),
           timestamp,
           source,
           file,

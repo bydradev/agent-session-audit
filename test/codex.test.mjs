@@ -359,3 +359,21 @@ test("a compressed rollout inside a child directory is listed", (t) => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("shell_command and every web-search action keep their command", () => {
+  const shell = {
+    type: "response_item",
+    payload: { type: "function_call", name: "shell_command", arguments: '{"command":"npm test"}', call_id: "c" },
+  };
+  assert.equal(codex.parseRecord(shell, { recordIndex: 0 })[0].command, "npm test");
+  const page = {
+    type: "response_item",
+    payload: { type: "web_search_call", action: { type: "open_page", url: "https://example.com/x" } },
+  };
+  assert.equal(codex.parseRecord(page, { recordIndex: 1 })[0].command, "https://example.com/x");
+  const multi = {
+    type: "response_item",
+    payload: { type: "web_search_call", action: { type: "search", queries: ["a", "b"] } },
+  };
+  assert.equal(codex.parseRecord(multi, { recordIndex: 2 })[0].command, "a b");
+});

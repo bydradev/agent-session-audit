@@ -2,7 +2,7 @@
 // { name, detect(filePath, records), parseRecord(record, context),
 //   droppedForRecord(record), metadata(records) }.
 
-import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, sep } from "node:path";
 import * as zlib from "node:zlib";
 import * as claude from "./claude.mjs";
@@ -173,13 +173,19 @@ export function findChildren(inputPath, chosen, entries) {
 export function sessionChildren(filePath, cache = new Map()) {
   const dir = dirname(filePath);
   if (!cache.has(dir)) {
+    // Listing reads only the first record of each file: enough for the session
+    // id or thread id, and one malformed sibling does not break the listing.
     const entries = readdirSync(dir, { withFileTypes: true })
       .filter((entry) => entry.isFile() && TRANSCRIPT_NAME.test(entry.name))
       .map((entry) => join(dir, entry.name))
       .map((path) => {
-        const records = readJsonl(path);
-        const format = detectFormat(path, records);
-        return { path, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
+        try {
+          const records = [readFirstRecord(path)];
+          const format = detectFormat(path, records);
+          return { path, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
+        } catch {
+          return { path, format: null, meta: {}, mtimeMs: statSync(path).mtimeMs };
+        }
       });
     cache.set(dir, entries);
   }
@@ -269,6 +275,21 @@ function parseJsonl(text, filePath) {
 }
 
 const TRANSCRIPT_NAME = /\.jsonl(\.zst)?$/i;
+
+/** The first JSONL record, reading a bounded chunk for plain files. */
+function readFirstRecord(filePath) {
+  if (/\.zst$/i.test(filePath)) {
+    return JSON.parse(readTranscriptText(filePath).split(/\r?\n/, 1)[0]);
+  }
+  const fd = openSync(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(65_536);
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    return JSON.parse(buffer.subarray(0, read).toString("utf8").split(/\r?\n/, 1)[0]);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 function transcriptName(path) {
   return basename(path).replace(/\.jsonl(\.zst)?$/i, "");
