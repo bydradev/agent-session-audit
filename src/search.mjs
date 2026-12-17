@@ -133,14 +133,21 @@ function scanProjects(source, root, context) {
       if (run) runs.push(run);
     }
   }
-  return newestFirst(runs);
+  return pruneChildren(newestFirst(runs));
 }
 
 function scanTree(source, root, context) {
   const runs = jsonlFiles(root, { recursive: true })
     .map((lead) => makeRun(source, { lead, children: childFiles(lead) }, context))
     .filter(Boolean);
-  return newestFirst(runs);
+  return pruneChildren(newestFirst(runs));
+}
+
+// A rollout that is another run's child is part of that run, not a run of its
+// own; an orphan (no parent in the listing) stays a root.
+function pruneChildren(runs) {
+  const childPaths = new Set(runs.flatMap((run) => run.children.map((child) => child.path)));
+  return runs.filter((run) => !childPaths.has(run.lead));
 }
 
 function makeRun(source, { lead, children = [], fallbackRepository = "unknown" }, { maxContext }) {

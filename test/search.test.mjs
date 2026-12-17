@@ -117,7 +117,8 @@ test("--search lists runs from all five CLIs and marks the unsupported ones", as
     assert.equal(found.selected[0].children.length, 1);
     // A Codex parent selected from search carries its parent_thread_id child.
     const codex = found.entries.find((entry) => entry.source.id === "codex");
-    assert.ok(codex.runs.some((run) => run.children.length === 1));
+    assert.equal(codex.runs.length, 1);
+    assert.equal(codex.runs[0].children.length, 1);
     const claude = found.entries.find((entry) => entry.source.id === "claude");
     assert.equal(claude.searched, true);
     assert.equal(claude.runs.length, 1);
