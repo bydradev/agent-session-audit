@@ -1,4 +1,7 @@
-// Claude Code transcript format: JSONL under
+// Claude Code transcript format
+//
+// Tool-result blocks carry a `tool_use_id`, not a tool name, so tool-result
+// events have no `tool` field; the id still links them to the call.: JSONL under
 // $HOME/.claude/projects/<escaped-cwd>/<session-id>.jsonl, with subagent
 // transcripts under <session-id>/subagents/*.jsonl (older versions keep them
 // in the same file as sidechain records).

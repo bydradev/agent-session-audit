@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -289,6 +289,43 @@ test("a session id that escapes the project directory is not followed", () => {
     writeFileSync(join(outside, "secret.jsonl"), '{"type":"user","message":{"role":"user","content":"x"}}\n');
     const { children } = discoverSessionFiles(root);
     assert.deepEqual(children, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+const record = (id, extra = {}) =>
+  JSON.stringify({
+    type: "user",
+    uuid: id,
+    timestamp: "2026-01-01T00:00:00.000Z",
+    message: { role: "user", content: "hi" },
+    ...extra,
+  }) + "\n";
+
+test("a file with both sidechain and normal records is still a lead", () => {
+  const root = mkdtempSync(join(tmpdir(), "claude-mixed-"));
+  try {
+    const sessionId = "22222222-2222-4222-8222-222222222222";
+    const lead = join(root, `${sessionId}.jsonl`);
+    writeFileSync(lead, record("u1", { isSidechain: true }) + record("u2"));
+    writeFileSync(join(root, "newer-sidechain.jsonl"), record("u3", { isSidechain: true }));
+    assert.equal(discoverSessionFiles(root).lead, lead);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a symlinked session directory that escapes the root is rejected", () => {
+  const root = mkdtempSync(join(tmpdir(), "claude-link-root-"));
+  const outside = mkdtempSync(join(tmpdir(), "claude-link-out-"));
+  try {
+    const sessionId = "33333333-3333-4333-8333-333333333333";
+    writeFileSync(join(root, `${sessionId}.jsonl`), record("u1"));
+    writeFileSync(join(outside, "x.jsonl"), record("u2"));
+    symlinkSync(outside, join(root, sessionId), "dir");
+    assert.throws(() => discoverSessionFiles(root), /escapes/);
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(outside, { recursive: true, force: true });

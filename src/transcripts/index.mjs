@@ -116,18 +116,23 @@ export function discoverSessionFiles(inputPath) {
  * any direct sidechain file linked by sessionId or parentUuid.
  */
 function discoverClaudeFiles(root, files) {
-  const entries = files.map(({ path, records }) => ({
+  const entries = files.map(({ path, records }) => {
+    // Older transcripts keep sidechain records in the lead file, so a file is
+    // a sidechain only when every conversation record in it is one.
+    const conversation = records.filter((record) => record?.type === "user" || record?.type === "assistant");
+    return {
     path,
     meta: claude.metadata(records),
     mtimeMs: statSync(path).mtimeMs,
-    sidechain: records.some((record) => record && record.isSidechain === true),
+    sidechain: conversation.length > 0 && conversation.every((record) => record.isSidechain === true),
     uuids: new Set(
       records.map((record) => record?.uuid).filter((uuid) => typeof uuid === "string"),
     ),
     parentUuids: records
       .map((record) => record?.parentUuid)
       .filter((uuid) => typeof uuid === "string"),
-  }));
+    };
+  });
 
   const leads = entries.filter((entry) => !entry.sidechain);
   const pool = leads.length > 0 ? leads : entries;
