@@ -13,6 +13,7 @@ import {
   formats,
   parseTranscriptFile,
   readJsonl,
+  sessionChildren,
 } from "../src/transcripts/index.mjs";
 import { buildNarrowingError, packRequest } from "../src/pack.mjs";
 import { commitTimes, filterEventsByWindow } from "../src/repo.mjs";
@@ -378,4 +379,25 @@ test("shell_command and every web-search action keep their command", () => {
     payload: { type: "web_search_call", action: { type: "search", queries: ["a", "b"] } },
   };
   assert.match(codex.parseRecord(multi, { recordIndex: 2 })[0].text, /"queries":\["a","b"\]/);
+});
+
+test("a session header larger than one read chunk still links its child", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-big-header-"));
+  try {
+    const parent = join(dir, "rollout-parent.jsonl");
+    writeFileSync(
+      parent,
+      `${JSON.stringify({ type: "session_meta", payload: { id: "thread_big", cwd: "/work/x", padding: "x".repeat(70_000) } })}\n`,
+    );
+    writeFileSync(
+      join(dir, "rollout-child.jsonl"),
+      `${JSON.stringify({ type: "session_meta", payload: { id: "thread_kid", parent_thread_id: "thread_big", cwd: "/work/x" } })}\n`,
+    );
+    assert.deepEqual(
+      sessionChildren(parent).map((child) => basename(child.path)),
+      ["rollout-child.jsonl"],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -285,9 +285,23 @@ function readFirstRecord(filePath) {
   }
   const fd = openSync(filePath, "r");
   try {
-    const buffer = Buffer.alloc(65_536);
-    const read = readSync(fd, buffer, 0, buffer.length, 0);
-    return JSON.parse(buffer.subarray(0, read).toString("utf8").split(/\r?\n/, 1)[0]);
+    // Read to the first newline: a session header can be larger than one chunk.
+    const chunks = [];
+    let offset = 0;
+    while (offset < 8 * 1024 * 1024) {
+      const buffer = Buffer.alloc(65_536);
+      const read = readSync(fd, buffer, 0, buffer.length, offset);
+      if (read === 0) break;
+      const chunk = buffer.subarray(0, read);
+      const newline = chunk.indexOf(0x0a);
+      if (newline !== -1) {
+        chunks.push(chunk.subarray(0, newline));
+        break;
+      }
+      chunks.push(chunk);
+      offset += read;
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } finally {
     closeSync(fd);
   }
