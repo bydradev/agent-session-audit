@@ -172,27 +172,29 @@ export function findChildren(inputPath, chosen, entries) {
  */
 export function sessionChildren(filePath, cache = new Map()) {
   const dir = dirname(filePath);
-  if (!cache.has(dir)) {
-    // Listing reads only the first record of each file: enough for the session
-    // id or thread id, and one malformed sibling does not break the listing.
-    const entries = readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && TRANSCRIPT_NAME.test(entry.name))
-      .map((entry) => join(dir, entry.name))
-      .map((path) => {
-        try {
-          const records = [readFirstRecord(path)];
-          const format = detectFormat(path, records);
-          return { path, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
-        } catch {
-          return { path, format: null, meta: {}, mtimeMs: statSync(path).mtimeMs };
-        }
-      });
-    cache.set(dir, entries);
-  }
+  if (!cache.has(dir)) cache.set(dir, headerEntries(dir));
   const entries = cache.get(dir);
   const chosen = entries.find((entry) => entry.path === filePath);
   if (!chosen || !chosen.format) return [];
   return findChildren(dir, chosen, entries);
+}
+
+/** One metadata-only entry per transcript file in a directory. */
+export function headerEntries(dir) {
+  // Listing reads only the first record of each file: enough for the session
+  // id or thread id, and one malformed sibling does not break the listing.
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && TRANSCRIPT_NAME.test(entry.name))
+    .map((entry) => join(dir, entry.name))
+    .map((path) => {
+      try {
+        const records = [readFirstRecord(path)];
+        const format = detectFormat(path, records);
+        return { path, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
+      } catch {
+        return { path, format: null, meta: {}, mtimeMs: statSync(path).mtimeMs };
+      }
+    });
 }
 
 /**
@@ -291,7 +293,7 @@ function readFirstRecord(filePath) {
   }
 }
 
-function transcriptName(path) {
+export function transcriptName(path) {
   return basename(path).replace(/\.jsonl(\.zst)?$/i, "");
 }
 

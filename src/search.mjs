@@ -10,7 +10,7 @@ import { AuditError } from "./errors.mjs";
 import { askYesNo } from "./interactive.mjs";
 import { OUTPUT_RESERVE } from "./subq.mjs";
 import { estimateTokens } from "./tokens.mjs";
-import { formats, readTranscriptText, sessionChildren } from "./transcripts/index.mjs";
+import { formats, headerEntries, readTranscriptText, sessionChildren, transcriptName } from "./transcripts/index.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 const DISPLAY_LIMIT = 20;
@@ -137,8 +137,35 @@ function scanProjects(source, root, context) {
 }
 
 function scanTree(source, root, context) {
-  const runs = jsonlFiles(root, { recursive: true })
-    .map((lead) => makeRun(source, { lead, children: childFiles(lead) }, context))
+  // Codex can put a parent and its child rollout in different day
+  // directories, so link over the whole tree, not one directory.
+  const entries = [];
+  for (const dir of new Set(jsonlFiles(root, { recursive: true }).map((file) => dirname(file)))) {
+    entries.push(...headerEntries(dir));
+  }
+  const childrenOf = new Map();
+  for (const entry of entries) {
+    const parent = entry.meta.parentThreadId;
+    if (!parent) continue;
+    if (!childrenOf.has(parent)) childrenOf.set(parent, []);
+    childrenOf.get(parent).push(entry);
+  }
+  const descendants = (entry) => {
+    const out = [];
+    const queue = entry.meta.sessionId ? [entry.meta.sessionId] : [];
+    const seen = new Set(queue);
+    while (queue.length > 0) {
+      for (const child of childrenOf.get(queue.shift()) ?? []) {
+        if (seen.has(child.meta.sessionId)) continue;
+        seen.add(child.meta.sessionId);
+        out.push({ path: child.path, name: transcriptName(child.path) });
+        queue.push(child.meta.sessionId);
+      }
+    }
+    return out;
+  };
+  const runs = entries
+    .map((entry) => makeRun(source, { lead: entry.path, children: descendants(entry) }, context))
     .filter(Boolean);
   return pruneChildren(newestFirst(runs));
 }

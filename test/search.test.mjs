@@ -58,13 +58,15 @@ function fakeHome() {
   mkdirSync(claude, { recursive: true });
   writeFileSync(join(claude, "abc.jsonl"), ompTranscript("/work/other", "claude"));
   const codex = join(home, ".codex", "sessions", "2026", "01", "01");
+  const codexNextDay = join(home, ".codex", "sessions", "2026", "01", "02");
   mkdirSync(codex, { recursive: true });
+  mkdirSync(codexNextDay, { recursive: true });
   writeFileSync(
     join(codex, "rollout-parent.jsonl"),
     `${JSON.stringify({ type: "session_meta", payload: { id: "thread_p", cwd: "/work/codexproj", timestamp: "2026-01-01T00:00:00Z" } })}\n`,
   );
   writeFileSync(
-    join(codex, "rollout-child.jsonl"),
+    join(codexNextDay, "rollout-child.jsonl"),
     `${JSON.stringify({ type: "session_meta", payload: { id: "thread_c", parent_thread_id: "thread_p", cwd: "/work/codexproj" } })}\n`,
   );
   // Deterministic selection: the OMP lead is the newest direct file.
