@@ -311,3 +311,57 @@ test("one repair call fixes an ambiguous quote", async () => {
     rmSync(out, { recursive: true, force: true });
   }
 });
+
+test("merging keeps a finding that verified in only one of the runs", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const good = finding();
+  const bad = finding({ evidence: [{ event_id: "E999999", quote: "nowhere" }] });
+  const subq = await fakeSubq((count) => (count === 1 ? [good] : [bad]));
+  try {
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 1);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    // Returned: 1 per run. Verified before merging: run 1 = 1, run 2 = 0.
+    // Verified after merging: 1, kept from run 1.
+    assert.equal(json.findings.verified.length, 1);
+    assert.equal(json.findings.verified[0].run_count, 1);
+    assert.equal(json.findings.unverified.length, 1);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("two verified findings with one key collapse in the merge", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const words = new Map();
+  for (const event of events) {
+    for (const word of new Set(event.text.split(/\s+/))) {
+      if (word.length >= 3) words.set(word, (words.get(word) ?? 0) + 1);
+    }
+  }
+  const [word] = [...words].filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1])[0];
+  const holders = events.filter((event) => event.text.includes(word));
+  const subq = await fakeSubq((count) => [
+    finding({ evidence: [{ event_id: holders[count - 1].id, quote: word }] }),
+  ]);
+  try {
+    await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    // Returned: 1 per run, verified before merging: 1 per run. After merging:
+    // one entry with run_count 2 - the known key-collapse limitation.
+    assert.equal(json.findings.verified.length, 1);
+    assert.equal(json.findings.verified[0].run_count, 2);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
