@@ -32,19 +32,23 @@ function escapeRegex(text) {
 }
 
 /**
- * Matches a named check in a transcript even when it contains placeholders.
- * `<title>`, `{body}`, `[...]`, `...` and `…` each stand for one non-space run,
- * so a real invocation with concrete values still counts as "the check ran".
+ * True when a named check appears in a piece of transcript text. Placeholders
+ * (`<title>`, `{body}`, `[...]`, `...`, `…`) are ignored and the remaining
+ * literal fragments (`node`, a script path, `--title`) must all appear, in any
+ * order, so a real invocation with concrete values counts as "the check ran".
+ * A check made only of placeholders cannot be proven absent and returns true.
  */
-export function checkMatcher(check) {
+export function checkPresent(check, haystack) {
   const PLACEHOLDER = "\u0000";
   const marked = String(check).replace(/<[^>]*>|\{[^}]*\}|\[[^\]]*\]|…|\.\.\./g, PLACEHOLDER);
-  const pattern = marked
+  const fragments = marked
     .split(PLACEHOLDER)
-    .map((part) => escapeRegex(part))
-    .join("\\S+")
-    .replace(/ +/g, "\\s+");
-  return new RegExp(pattern, "i");
+    .flatMap((part) => part.split(/\s+/))
+    .map((fragment) => fragment.trim().replace(/=$/, ""))
+    .filter((fragment) => fragment.length >= 4);
+  if (fragments.length === 0) return true;
+  const text = normalizeForMatch(haystack).toLowerCase();
+  return fragments.every((fragment) => text.includes(normalizeForMatch(fragment).toLowerCase()));
 }
 
 function ruleTexts(rules) {
@@ -136,11 +140,10 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
     if (!check) {
       reasons.push("skipped_check names no missing check");
     } else {
-      const matcher = checkMatcher(check);
       const ran = events.find(
         (event) =>
-          (event.kind === "tool_call" || event.kind === "tool_result") &&
-          (matcher.test(event.command ?? "") || matcher.test(event.text ?? "")),
+          (event.kind === "tool_call" || event.kind === "tool_result" || event.role === "tool") &&
+          checkPresent(check, `${event.tool ?? ""} ${event.command ?? ""} ${event.text ?? ""}`),
       );
       if (ran) reasons.push(`the check appears in the transcript at ${ran.id}`);
     }

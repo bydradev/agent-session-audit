@@ -57,10 +57,13 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
     if (!block || typeof block !== "object") continue;
     switch (block.type) {
       case "text":
+        // A text block inside a toolResult message is tool output, whatever
+        // the block type says.
         events.push(
           makeEvent({
             role,
-            kind: "text",
+            kind: role === "tool" ? "tool_result" : "text",
+            tool: role === "tool" ? message.toolName : undefined,
             text: asText(block.text),
             timestamp,
             source,

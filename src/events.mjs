@@ -33,7 +33,8 @@ export function dedupeOutputs(events) {
   let savedBytes = 0;
 
   const deduped = events.map((event) => {
-    if (event.kind !== "tool_result" || typeof event.text !== "string" || event.text === "") {
+    const isOutput = event.kind === "tool_result" || event.role === "tool";
+    if (!isOutput || typeof event.text !== "string" || event.text === "") {
       return event;
     }
     const bytes = Buffer.byteLength(event.text, "utf8");

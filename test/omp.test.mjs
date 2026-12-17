@@ -234,3 +234,20 @@ test("a session id that escapes the project directory is rejected", () => {
     rmSync(outside, { recursive: true, force: true });
   }
 });
+
+test("a text block in a toolResult message is tool output", () => {
+  const records = [
+    {
+      type: "message",
+      message: {
+        role: "toolResult",
+        toolName: "bash",
+        content: [{ type: "text", text: "command output" }],
+      },
+    },
+  ];
+  const events = omp.parseRecord(records[0], { file: "inline.jsonl", source: "lead", recordIndex: 0 });
+  assert.equal(events[0].kind, "tool_result");
+  assert.equal(events[0].tool, "bash");
+  assert.equal(events[0].text, "command output");
+});

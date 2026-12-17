@@ -214,3 +214,16 @@ test("buildEvents rejects an unrecognized transcript format", () => {
     /Unrecognized transcript format: foreign\.jsonl/,
   );
 });
+
+test("dedupe also covers tool outputs that arrive as plain text blocks", () => {
+  const long = "x".repeat(MIN_REFERENCE_BYTES + 10);
+  const events = [
+    { id: "E000001", role: "tool", kind: "text", text: long },
+    { id: "E000002", role: "tool", kind: "text", text: long },
+    { id: "E000003", role: "assistant", kind: "text", text: long },
+  ];
+  const { events: deduped, references } = dedupeOutputs(events);
+  assert.equal(references, 1);
+  assert.equal(deduped[1].ref, "E000001");
+  assert.equal(deduped[2].text, long);
+});
