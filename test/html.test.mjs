@@ -197,8 +197,9 @@ test("the header reports model, tokens, cost, time, session stats and redactions
 
 test("the default HTML path is timestamped, in the temp directory and outside the repository", () => {
   const file = defaultHtmlPath(new Date("2026-12-17T12:34:56.789Z"));
-  assert.equal(path.dirname(file), tmpdir());
-  assert.equal(path.basename(file), "agent-session-audit-2026-12-17T12-34-56-789Z.html");
+  assert.equal(path.dirname(path.dirname(file)), tmpdir());
+  assert.match(path.basename(path.dirname(file)), /^agent-session-audit-/);
+  assert.equal(path.basename(file), "report-2026-12-17T12-34-56-789Z.html");
   assert.equal(file.startsWith(`${path.resolve(process.cwd())}${path.sep}`), false);
 });
 

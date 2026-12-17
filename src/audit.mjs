@@ -460,7 +460,7 @@ export async function runAudit(options, io) {
   if (options.html || options.open) {
     htmlPath = options.htmlPath ?? defaultHtmlPath();
     mkdirSync(path.dirname(htmlPath), { recursive: true });
-    writeFileSync(htmlPath, buildHtml({ report: report.json, events: redacted.events }));
+    writeFileSync(htmlPath, buildHtml({ report: report.json, events: redacted.events }), { mode: 0o600 });
     if (options.open) openHtmlReport(htmlPath, io);
   }
 

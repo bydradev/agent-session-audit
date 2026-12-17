@@ -3,6 +3,7 @@
 // Transcripts are untrusted: every value that comes from a transcript, a rule
 // file or the model is escaped before it is inserted.
 
+import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -15,10 +16,15 @@ export function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
 }
 
-/** Default report path: a timestamped file in the OS temp directory, never in the checkout. */
+/**
+ * Default report path: a fresh private directory (mode 0700) in the OS temp
+ * directory, never in the checkout. A fresh directory stops another local user
+ * from pre-creating the file or a symlink there.
+ */
 export function defaultHtmlPath(date = new Date()) {
   const stamp = date.toISOString().replace(/[:.]/g, "-");
-  return path.join(os.tmpdir(), `agent-session-audit-${stamp}.html`);
+  const dir = mkdtempSync(path.join(os.tmpdir(), "agent-session-audit-"));
+  return path.join(dir, `report-${stamp}.html`);
 }
 
 function number(value) {
@@ -192,14 +198,13 @@ function comparisonSection(comparison) {
     .map((cut) => {
       if (cut.error) return `<li>${number(cut.budget)}: the cut run failed: ${escapeHtml(cut.error)}</li>`;
       if (cut.skipped) return `<li>${number(cut.budget)}: skipped, ${escapeHtml(cut.skipped)}</li>`;
-      if (cut.lost?.length) {
-        const lost = `<li>${number(cut.budget)} lost: ${cut.lost.map((key) => `<code>${escapeHtml(key)}</code>`).join("; ")}</li>`;
-        const extra = cut.extra?.length
-          ? `<li>${number(cut.budget)} extra: ${cut.extra.map((key) => `<code>${escapeHtml(key)}</code>`).join("; ")}</li>`
-          : "";
-        return lost + extra;
-      }
-      return `<li>${number(cut.budget)}: no verified finding lost.</li>`;
+      const lost = cut.lost?.length
+        ? `<li>${number(cut.budget)} lost: ${cut.lost.map((key) => `<code>${escapeHtml(key)}</code>`).join("; ")}</li>`
+        : `<li>${number(cut.budget)}: no verified finding lost.</li>`;
+      const extra = cut.extra?.length
+        ? `<li>${number(cut.budget)} extra: ${cut.extra.map((key) => `<code>${escapeHtml(key)}</code>`).join("; ")}</li>`
+        : "";
+      return lost + extra;
     })
     .join("");
   return (
