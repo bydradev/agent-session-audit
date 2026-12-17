@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { AuditError } from "./errors.mjs";
 import { detectFormat, discoverSessionFiles, readJsonl } from "./transcripts/index.mjs";
@@ -20,6 +21,7 @@ import { capFindings, checkFindings } from "./evidence.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
 import { buildReport, summaryLine } from "./report.mjs";
 import { askChoice, askYesNo } from "./interactive.mjs";
+import { buildHtml, defaultHtmlPath } from "./html.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 
@@ -284,6 +286,26 @@ async function runMany({ packed, options, apiKey, evidenceContext }) {
   return mergeRuns(results, options.runs);
 }
 
+/** The command that opens a local file in the browser, per platform. */
+export function browserCommand(platform, file) {
+  if (platform === "darwin") return { command: "open", args: [file] };
+  if (platform === "win32") return { command: "cmd", args: ["/c", "start", "", file] };
+  return { command: "xdg-open", args: [file] };
+}
+
+function openHtmlReport(file, io, { platform = process.platform, spawnImpl = spawn } = {}) {
+  const { command, args } = browserCommand(platform, file);
+  try {
+    const child = spawnImpl(command, args, { detached: true, stdio: "ignore" });
+    child.on("error", () => {
+      io.stderr.write(`Could not open the HTML report: ${command} is unavailable. Open it yourself: ${file}\n`);
+    });
+    child.unref?.();
+  } catch {
+    io.stderr.write(`Could not open the HTML report: ${command} is unavailable. Open it yourself: ${file}\n`);
+  }
+}
+
 async function runOne({ packed, options, apiKey, evidenceContext }) {
   const response = await callSavant({
     apiKey,
@@ -495,6 +517,14 @@ export async function runAudit(options, io) {
     findingsDropped: full.findingsDropped,
     homeDir: os.homedir(),
   });
+  let htmlPath = null;
+  if (options.html || options.open) {
+    htmlPath = options.htmlPath ?? defaultHtmlPath();
+    mkdirSync(path.dirname(htmlPath), { recursive: true });
+    writeFileSync(htmlPath, buildHtml({ report: report.json, events: redacted.events }), { mode: 0o600 });
+    if (options.open) openHtmlReport(htmlPath, io);
+  }
+
   if (!options.quiet) {
     printStats(io, {
       stats,
@@ -531,5 +561,6 @@ export async function runAudit(options, io) {
   if (saved.length) io.stdout.write(`Report: ${saved.join(" and ")}\n`);
   else if (options.format || options.outGiven || options.jsonPath) io.stdout.write("Report not saved (--format none).\n");
   else io.stdout.write("Report not saved (no terminal to ask; pass --format or --out).\n");
-  return { exitCode: full.verified.length > 0 ? 1 : 0, report: report.json };
+  if (htmlPath) io.stdout.write(`HTML report: ${htmlPath}\n`);
+  return { exitCode: full.verified.length > 0 ? 1 : 0, report: report.json, htmlPath };
 }
