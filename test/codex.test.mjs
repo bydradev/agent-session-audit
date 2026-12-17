@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as zlib from "node:zlib";
 import * as codex from "../src/transcripts/codex.mjs";
 import {
   detectFormat,
+  discoverSessionFiles,
   formats,
   parseTranscriptFile,
   readJsonl,
@@ -267,6 +268,38 @@ test("readJsonl decompresses a .jsonl.zst rollout when node:zlib supports zstd",
     const parsed = parseTranscriptFile(path);
     assert.equal(parsed.format, codex);
     assert.equal(parsed.events.length, 4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("discoverSessionFiles links a Codex subagent rollout through parent_thread_id", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-discover-"));
+  try {
+    copyFileSync(fixture("normal.jsonl"), join(dir, "rollout-a.jsonl"));
+    copyFileSync(fixture("child.jsonl"), join(dir, "rollout-b.jsonl"));
+    const { lead, children } = discoverSessionFiles(dir);
+    assert.equal(basename(lead), "rollout-a.jsonl");
+    assert.deepEqual(children.map((child) => basename(child.path)), ["rollout-b.jsonl"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a directory of compressed rollouts is discovered, and bytes is the input size", (t) => {
+  if (typeof zlib.zstdCompressSync !== "function") {
+    t.skip("node:zlib has no zstd support in this Node version");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "codex-zst-dir-"));
+  try {
+    const compressed = join(dir, "rollout-z.jsonl.zst");
+    writeFileSync(compressed, zlib.zstdCompressSync(readFileSync(fixture("normal.jsonl"))));
+    const { lead } = discoverSessionFiles(dir);
+    assert.equal(lead, compressed);
+    const parsed = parseTranscriptFile(compressed);
+    assert.equal(parsed.bytes, statSync(compressed).size);
+    assert.equal(parsed.records[0].type, "session_meta");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

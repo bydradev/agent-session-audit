@@ -67,7 +67,8 @@ export function parseTranscriptFile(filePath, { source = "lead" } = {}) {
     events,
     records,
     metadata: format.metadata(records),
-    bytes: Buffer.byteLength(text, "utf8"),
+    // The input file's size, compressed or not, as documented.
+    bytes: statSync(filePath).size,
   };
 }
 
@@ -89,16 +90,17 @@ export function discoverSessionFiles(inputPath) {
   if (!info.isDirectory()) throw new Error(`No session file found at ${inputPath}`);
 
   const direct = readdirSync(inputPath, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".jsonl"))
+    .filter((entry) => entry.isFile() && TRANSCRIPT_NAME.test(entry.name))
     .map((entry) => join(inputPath, entry.name));
 
-  const leads = [];
-  for (const path of direct) {
+  // Every format's own metadata decides what a lead is (an OMP file has a
+  // parentSession path, a Codex rollout a parent thread id).
+  const entries = direct.map((path) => {
     const records = readJsonl(path);
-    const meta = omp.metadata(records);
-    if (meta.parentSession) continue;
-    leads.push({ path, meta, mtimeMs: statSync(path).mtimeMs });
-  }
+    const format = detectFormat(path, records);
+    return { path, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
+  });
+  const leads = entries.filter((entry) => !entry.meta.parentSession && !entry.meta.parentThreadId);
   if (leads.length === 0) throw new Error(`No session file found in ${inputPath}`);
   leads.sort((a, b) => b.mtimeMs - a.mtimeMs || comparePaths(b.path, a.path));
   const chosen = leads[0];
@@ -115,13 +117,33 @@ export function discoverSessionFiles(inputPath) {
   }
   const childDir = sessionIds.map((id) => join(inputPath, id)).find(isDirectory);
 
-  const children = childDir
-    ? listJsonlFiles(childDir)
-        .map((path) => ({ path, name: basename(path, extname(path)) }))
-        .sort((a, b) => comparePaths(a.path, b.path))
-    : [];
+  const children = new Map();
+  if (childDir) {
+    for (const path of listJsonlFiles(childDir)) children.set(path, transcriptName(path));
+  }
+  // Codex links subagent rollouts through session_meta.parent_thread_id.
+  if (chosen.format?.name === "codex" && chosen.meta.sessionId) {
+    const linked = new Set([chosen.meta.sessionId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const entry of entries) {
+        if (entry.path === chosen.path || linked.has(entry.meta.sessionId)) continue;
+        if (entry.meta.parentThreadId && linked.has(entry.meta.parentThreadId)) {
+          linked.add(entry.meta.sessionId);
+          children.set(entry.path, transcriptName(entry.path));
+          grew = true;
+        }
+      }
+    }
+  }
 
-  return { lead: chosen.path, children };
+  return {
+    lead: chosen.path,
+    children: [...children]
+      .map(([path, name]) => ({ path, name }))
+      .sort((a, b) => comparePaths(a.path, b.path)),
+  };
 }
 
 function parseJsonl(text, filePath) {
@@ -140,6 +162,12 @@ function parseJsonl(text, filePath) {
     }
   }
   return records;
+}
+
+const TRANSCRIPT_NAME = /\.jsonl(\.zst)?$/i;
+
+function transcriptName(path) {
+  return basename(path).replace(/\.jsonl(\.zst)?$/i, "");
 }
 
 function listJsonlFiles(directory) {
