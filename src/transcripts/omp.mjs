@@ -176,7 +176,7 @@ export function deriveCommand(toolName, args) {
       return commandValue(values.file_path ?? values.path);
     case "grep":
     case "glob":
-      return commandValue(values.query);
+      return commandValue(values.query ?? values.pattern);
     case "fetch":
       return commandValue(values.url);
     default:

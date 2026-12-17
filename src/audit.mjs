@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { AuditError } from "./errors.mjs";
-import { discoverSessionFiles, parseTranscriptFile } from "./transcripts/index.mjs";
+import { detectFormat, discoverSessionFiles, readJsonl } from "./transcripts/index.mjs";
 import { buildEvents, restoreMissingReferences } from "./events.mjs";
 import {
   collectDiff,
@@ -14,7 +14,7 @@ import {
 } from "./repo.mjs";
 import { redactEvents, redactText } from "./redact.mjs";
 import { buildNarrowingError, packRequest } from "./pack.mjs";
-import { estimateTokens } from "./tokens.mjs";
+import { byteLength, estimateTokens } from "./tokens.mjs";
 import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkFindings } from "./evidence.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
@@ -50,7 +50,13 @@ export async function loadEvents(sessions, options) {
   const skipped = [];
   for (const { path: file, source, isLead } of inputs) {
     try {
-      parsed.push({ path: file, source, records: parseTranscriptFile(file, { source }).records });
+      const records = readJsonl(file);
+      if (!detectFormat(file, records)) {
+        const error = new Error(`Unrecognized transcript format: ${file}`);
+        error.code = "UNRECOGNIZED_TRANSCRIPT";
+        throw error;
+      }
+      parsed.push({ path: file, source, records });
     } catch (error) {
       // A child session folder can hold storage files such as changes.jsonl.
       // They are not conversation, so skip them; a bad lead file is fatal.
@@ -128,6 +134,11 @@ function printStats(io, { stats, redactions, packed, context, skipped = [] }) {
   );
   if (context.rulesBytes) out.write(`Rules: ${nf.format(context.rulesBytes)} bytes from ${context.ruleFiles} file(s)\n`);
   if (context.diffBytes) out.write(`Diff: ${nf.format(context.diffBytes)} bytes over ${context.diffFiles} file(s)\n`);
+  if (context.verbose) {
+    for (const [key, text] of Object.entries(packed.sections ?? {})) {
+      out.write(`  ${key}: ${nf.format(estimateTokens(byteLength(text)))} estimated tokens\n`);
+    }
+  }
   if (skipped.length) out.write(`Skipped: ${nf.format(skipped.length)} non-transcript file(s), ${nf.format(skipped.reduce((sum, file) => sum + file.bytes, 0))} bytes, in child session folders\n`);
 }
 
@@ -227,6 +238,9 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
 }
 
 export async function runAudit(options, io) {
+  if ((options.base || options.head) && !options.repo) {
+    throw new AuditError("--base/--head need --repo: the diff is read from the repository");
+  }
   const { events, stats, files, excluded, skipped } = await loadEvents(options.sessions, options);
 
   let base = options.base;
@@ -252,10 +266,9 @@ export async function runAudit(options, io) {
       "the selected window left no events. Check that --window (or --base/--head) covers the session's timestamps, or drop it.",
     );
   }
-  // The window runs after dedupe, so a kept reference may point outside it.
-  const restored = options.window
-    ? restoreMissingReferences(windowed.events, events)
-    : { events: windowed.events, restored: 0 };
+  // The window (or --lead-only, across inputs) can cut a reference's original,
+  // so restore any kept reference whose target is no longer in the run.
+  const restored = restoreMissingReferences(windowed.events, events);
   const homeDir = os.homedir();
   const redacted = redactEvents(restored.events, { homeDir });
   const contextRedacted = redactContext(context, homeDir);
@@ -264,21 +277,27 @@ export async function runAudit(options, io) {
     counts: redactionCounts,
     total: Object.values(redactionCounts).reduce((sum, count) => sum + count, 0),
   };
+  const narrowingParts = [];
+  if (options.window) {
+    narrowingParts.push({
+      kind: "window",
+      droppedEvents: windowed.dropped ?? 0,
+      droppedBytes: windowed.droppedBytes ?? 0,
+    });
+  }
+  if (options.leadOnly) {
+    narrowingParts.push({
+      kind: "lead-only",
+      droppedFiles: excluded.length,
+      droppedBytes: excluded.reduce((sum, file) => sum + file.bytes, 0),
+    });
+  }
   const narrowing =
-    options.window || options.leadOnly
-      ? options.window
-        ? {
-            kind: "window",
-            droppedEvents: windowed.dropped ?? 0,
-            droppedBytes: windowed.droppedBytes ?? 0,
-            restoredReferences: restored.restored,
-          }
-        : {
-            kind: "lead-only",
-            droppedFiles: excluded.length,
-            droppedBytes: excluded.reduce((sum, file) => sum + file.bytes, 0),
-          }
-      : null;
+    narrowingParts.length === 0
+      ? null
+      : narrowingParts.length === 1
+        ? { ...narrowingParts[0], restoredReferences: restored.restored }
+        : { kind: "window+lead-only", parts: narrowingParts, restoredReferences: restored.restored };
 
   const common = {
     rules: contextRedacted.rules,
@@ -311,6 +330,7 @@ export async function runAudit(options, io) {
         ruleFiles: context.rules.files.length,
         diffBytes: context.diff.diff.length,
         diffFiles: context.diff.files.length,
+        verbose: options.verbose,
       },
     });
     if (windowed.dropped) {
@@ -410,6 +430,7 @@ export async function runAudit(options, io) {
     homeDir: os.homedir(),
   });
   mkdirSync(outDir, { recursive: true });
+  mkdirSync(path.dirname(jsonPath), { recursive: true });
   writeFileSync(path.join(outDir, "audit.md"), report.markdown);
   writeFileSync(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`);
 
@@ -425,6 +446,7 @@ export async function runAudit(options, io) {
         ruleFiles: context.rules.files.length,
         diffBytes: context.diff.diff.length,
         diffFiles: context.diff.files.length,
+        verbose: options.verbose,
       },
     });
   }

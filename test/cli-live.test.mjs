@@ -238,3 +238,28 @@ test("a comparison budget above the transcript is skipped with its estimate", as
     rmSync(out, { recursive: true, force: true });
   }
 });
+
+test("--json into a missing directory is created", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const subq = await fakeSubq(() => [finding()]);
+  try {
+    const jsonPath = join(out, "nested", "deep", "audit.json");
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--json", jsonPath], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 1);
+    assert.ok(existsSync(jsonPath));
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("--base without --repo is rejected", async () => {
+  const stderr = sink();
+  const code = await main([FIXTURE, "--base", "main", "--dry-run"], { stdout: sink(), stderr, env: {} });
+  assert.equal(code, 2);
+  assert.match(stderr.text, /need --repo/);
+});

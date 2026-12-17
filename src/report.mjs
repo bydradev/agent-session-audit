@@ -73,14 +73,18 @@ export function buildReport(input) {
   lines.push(`| Cost | $${(input.costUSD ?? 0).toFixed(2)} (SubQ list price; free at the time of writing) |`);
   if (input.narrowing) {
     const narrowed = input.narrowing;
-    const left =
-      narrowed.droppedEvents != null
-        ? `${nf.format(narrowed.droppedEvents)} event(s)`
-        : `${nf.format(narrowed.droppedFiles ?? 0)} subagent file(s), ${nf.format(narrowed.droppedBytes ?? 0)} bytes`;
+    const describe = (part) => {
+      const left =
+        part.droppedEvents != null
+          ? `${nf.format(part.droppedEvents)} event(s)`
+          : `${nf.format(part.droppedFiles ?? 0)} subagent file(s), ${nf.format(part.droppedBytes ?? 0)} bytes`;
+      return `${part.kind}: ${left} left out`;
+    };
+    const parts = narrowed.parts ?? [narrowed];
     const restored = narrowed.restoredReferences
       ? `; ${nf.format(narrowed.restoredReferences)} referenced output(s) restored`
       : "";
-    lines.push(`| Narrowing | ${narrowed.kind}: ${left} left out${restored} |`);
+    lines.push(`| Narrowing | ${parts.map(describe).join("; ")}${restored} |`);
   }
   if (input.findingsDropped) {
     lines.push(`| Findings cap | ${nf.format(input.findingsDropped)} finding(s) over the limit were dropped |`);

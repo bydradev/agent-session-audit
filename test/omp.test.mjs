@@ -112,7 +112,9 @@ test("deriveCommand maps known tools and coerces arguments", () => {
   assert.equal(omp.deriveCommand("write", { path: "/b.txt" }), "/b.txt");
   assert.equal(omp.deriveCommand("edit", { file_path: "/c.txt" }), "/c.txt");
   assert.equal(omp.deriveCommand("grep", { query: "TODO" }), "TODO");
+  assert.equal(omp.deriveCommand("grep", { pattern: "TODO" }), "TODO");
   assert.equal(omp.deriveCommand("glob", { query: "*.mjs" }), "*.mjs");
+  assert.equal(omp.deriveCommand("glob", { pattern: "*.mjs" }), "*.mjs");
   assert.equal(omp.deriveCommand("fetch", { url: "https://example.com" }), "https://example.com");
   assert.equal(omp.deriveCommand("other", { command: "nope" }), undefined);
   assert.equal(omp.deriveCommand("bash", null), undefined);
