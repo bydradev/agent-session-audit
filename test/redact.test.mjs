@@ -130,3 +130,12 @@ test("redacts the event label fields too", () => {
   assert.ok(counts.bearer >= 1);
   assert.ok(total >= 2);
 });
+
+test("redacts a JSON-escaped home directory", () => {
+  const homeDir = "C:\\Users\\you";
+  const text = JSON.stringify({ path: `${homeDir}\\project\\file.txt` });
+  const result = redactText(text, { homeDir });
+  assert.equal(result.text.includes("Users"), false);
+  assert.equal(result.counts.home_dir, 1);
+  assert.match(result.text, /\$HOME/);
+});

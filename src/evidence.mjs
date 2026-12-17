@@ -27,28 +27,32 @@ function includes(haystack, needle) {
   return normalizeForMatch(haystack).includes(normalizeForMatch(needle));
 }
 
-function escapeRegex(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /**
- * True when a named check appears in a piece of transcript text. Placeholders
- * (`<title>`, `{body}`, `[...]`, `...`, `…`) are ignored and the remaining
- * literal fragments (`node`, a script path, `--title`) must all appear, in any
- * order, so a real invocation with concrete values counts as "the check ran".
- * A check made only of placeholders cannot be proven absent and returns true.
+ * True when a named check appears in a command. Placeholders (`<title>`,
+ * `{body}`, `[...]`, `...`, `…`) are ignored and each remaining literal
+ * fragment must match a whole token of the command - equal to it, or its
+ * `--flag=value` / `flag:value` prefix - in any order. Short checks such as
+ * `npm test` or `pwd` therefore do not match a file named `tests/widget.test.js`
+ * or an unrelated word containing them. A check made only of placeholders
+ * cannot be proven absent and returns true.
  */
-export function checkPresent(check, haystack) {
+export function checkPresent(check, command) {
   const PLACEHOLDER = "\u0000";
   const marked = String(check).replace(/<[^>]*>|\{[^}]*\}|\[[^\]]*\]|…|\.\.\./g, PLACEHOLDER);
   const fragments = marked
     .split(PLACEHOLDER)
     .flatMap((part) => part.split(/\s+/))
     .map((fragment) => fragment.trim().replace(/=$/, ""))
-    .filter((fragment) => fragment.length >= 4);
+    .filter(Boolean);
   if (fragments.length === 0) return true;
-  const text = normalizeForMatch(haystack).toLowerCase();
-  return fragments.every((fragment) => text.includes(normalizeForMatch(fragment).toLowerCase()));
+  const tokens = normalizeForMatch(command).split(" ").filter(Boolean);
+  return fragments.every((fragment) => {
+    const needle = normalizeForMatch(fragment).toLowerCase();
+    return tokens.some((token) => {
+      const lower = token.toLowerCase();
+      return lower === needle || lower.startsWith(`${needle}=`) || lower.startsWith(`${needle}:`);
+    });
+  });
 }
 
 function ruleTexts(rules) {
@@ -140,10 +144,10 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
     if (!check) {
       reasons.push("skipped_check names no missing check");
     } else {
+      // Only an executed command counts; text that merely mentions a check
+      // (a written file, a quoted log) does not.
       const ran = events.find(
-        (event) =>
-          (event.kind === "tool_call" || event.kind === "tool_result" || event.role === "tool") &&
-          checkPresent(check, `${event.tool ?? ""} ${event.command ?? ""} ${event.text ?? ""}`),
+        (event) => (event.kind === "tool_call" || event.role === "tool") && checkPresent(check, event.command ?? ""),
       );
       if (ran) reasons.push(`the check appears in the transcript at ${ran.id}`);
     }

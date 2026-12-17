@@ -116,3 +116,12 @@ test("summary line names the counts, tokens, cost and time", () => {
   assert.match(line, /2\.5 s/);
   assert.match(line, /1 unverified/);
 });
+
+test("renders the cut arms' extra findings as text, not objects", () => {
+  const extra = { type: "rule_break", severity: "minor", rule: "Never skip the check", evidence: [], explanation: "" };
+  const { markdown } = buildReport(
+    input({ comparison: [{ budget: 200000, estimate: 1, includedEvents: 1, droppedEvents: 1, kept: [], lost: [], extra: [extra] }] }),
+  );
+  assert.match(markdown, /extra: `rule_break` Never skip the check/);
+  assert.equal(markdown.includes("[object Object]"), false);
+});

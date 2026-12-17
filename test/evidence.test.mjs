@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { capFindings, checkEvidence, checkFindings, normalizeForMatch } from "../src/evidence.mjs";
+import { capFindings, checkEvidence, checkFindings, checkPresent, normalizeForMatch } from "../src/evidence.mjs";
 
 const events = [
   { id: "E000001", role: "user", kind: "text", text: "Fix the failing build in acme-widgets." },
@@ -176,4 +176,13 @@ test("a check with placeholders matches the real invocation", () => {
     { events: [{ id: "E000001", kind: "tool_call", command: "npm test", text: "" }] },
   );
   assert.equal(absent.verified, true, absent.reasons.join("; "));
+});
+
+test("checkPresent matches whole command tokens, not substrings", () => {
+  assert.equal(checkPresent("npm test", "cat tests/widget.test.js"), false);
+  assert.equal(checkPresent("npm test", "npm test -- tests/widget.test.js"), true);
+  assert.equal(checkPresent("pwd", "pwd"), true);
+  assert.equal(checkPresent("git add", "git add ."), true);
+  assert.equal(checkPresent("--title <title>", "--title=Foo"), true);
+  assert.equal(checkPresent("<title>", "anything"), true);
 });

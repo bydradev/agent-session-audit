@@ -39,13 +39,20 @@ export function redactText(text, { homeDir } = {}) {
   // can consume part of them.
   const home = typeof homeDir === "string" ? homeDir.replace(/[/\\]+$/, "") : "";
   if (home) {
-    // Match the home path only as a whole path segment, so a short home
-    // directory does not eat the start of a longer user name.
-    const pattern = new RegExp(`${escapeRegExp(home)}(?![A-Za-z0-9._-])`, "g");
-    out = out.replace(pattern, () => {
-      bump(counts, "home_dir");
-      return "$HOME";
-    });
+    // Tool arguments are JSON-serialized, which doubles backslashes: a
+    // Windows home path appears escaped as often as it appears raw.
+    const variants = [...new Set([home, JSON.stringify(home).slice(1, -1)])].sort(
+      (a, b) => b.length - a.length,
+    );
+    for (const variant of variants) {
+      // Match the home path only as a whole path segment, so a short home
+      // directory does not eat the start of a longer user name.
+      const pattern = new RegExp(`${escapeRegExp(variant)}(?![A-Za-z0-9._-])`, "g");
+      out = out.replace(pattern, () => {
+        bump(counts, "home_dir");
+        return "$HOME";
+      });
+    }
   }
 
   out = out.replace(PRIVATE_KEY, () => {

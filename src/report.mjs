@@ -160,7 +160,9 @@ export function buildReport(input) {
         lines.push(`- ${nf.format(cut.budget)}: no verified finding lost.`);
       }
       if (cut.extra?.length) {
-        lines.push(`- ${nf.format(cut.budget)} extra: ${cut.extra.map((key) => escapeCell(key)).join("; ")}`);
+        lines.push(
+          `- ${nf.format(cut.budget)} extra: ${cut.extra.map((f) => `\`${f.type}\` ${escapeCell(f.rule).slice(0, 80)}`).join("; ")}`,
+        );
       }
     }
     lines.push("");
