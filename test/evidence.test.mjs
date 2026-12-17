@@ -181,6 +181,7 @@ test("a check with placeholders matches the real invocation", () => {
 test("checkPresent matches whole command tokens, not substrings", () => {
   assert.equal(checkPresent("npm test", "cat tests/widget.test.js"), false);
   assert.equal(checkPresent("npm test", "npm test -- tests/widget.test.js"), true);
+  assert.equal(checkPresent("npm test", "npm run test:unit"), false);
   assert.equal(checkPresent("pwd", "pwd"), true);
   assert.equal(checkPresent("git add", "git add ."), true);
   assert.equal(checkPresent("--title <title>", "--title=Foo"), true);

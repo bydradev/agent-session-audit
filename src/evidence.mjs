@@ -50,7 +50,9 @@ export function checkPresent(check, command) {
     const needle = normalizeForMatch(fragment).toLowerCase();
     return tokens.some((token) => {
       const lower = token.toLowerCase();
-      return lower === needle || lower.startsWith(`${needle}=`) || lower.startsWith(`${needle}:`);
+      if (lower === needle || lower.startsWith(`${needle}=`)) return true;
+      // `--title: value` is a flag form; `test:unit` is not an `npm test` run.
+      return needle.startsWith("-") && lower.startsWith(`${needle}:`);
     });
   });
 }

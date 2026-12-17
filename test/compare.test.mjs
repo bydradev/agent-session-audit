@@ -5,8 +5,9 @@ import { compareRuns, findingKey } from "../src/compare.mjs";
 const a = { type: "rule_break", rule: "Never force-push", evidence: [{ event_id: "E000002", quote: "git push --force" }] };
 const b = { type: "overstated_claim", rule: "All tests pass", evidence: [{ event_id: "E000010", quote: "1 failing" }] };
 
-test("findingKey is stable across runs and ignores event ids when a rule is quoted", () => {
-  assert.equal(findingKey(a), findingKey({ ...a, evidence: [{ event_id: "E000099", quote: "other" }] }));
+test("findingKey is stable across runs, ignores event ids and separates different quotes", () => {
+  assert.equal(findingKey(a), findingKey({ ...a, evidence: [{ event_id: "E000099", quote: "git push --force" }] }));
+  assert.notEqual(findingKey(a), findingKey({ ...a, evidence: [{ event_id: "E000002", quote: "other" }] }));
   assert.notEqual(findingKey(a), findingKey(b));
   assert.equal(findingKey({ type: "rule_break", evidence: [{ event_id: "E1" }], explanation: "x" }), "rule_break|E1|x");
 });
