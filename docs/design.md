@@ -77,6 +77,15 @@ pointing at the parent file. A format module exports
 `src/transcripts/index.mjs` picks the first module whose `detect` accepts the
 file, so more CLIs can be added without touching the pipeline.
 
+`src/transcripts/claude.mjs` implements Claude Code's format:
+`$HOME/.claude/projects/<escaped-cwd>/<session-id>.jsonl`, with subagent
+transcripts under `<session-id>/subagents/` and, in older versions,
+sidechain records inside the lead file. A file counts as a sidechain only
+when all of its conversation records are sidechains; children are linked by
+`sessionId`/`parentUuid` and the subagents directory, whose session id is
+validated like the OMP one. Claude tool-result blocks carry only a
+`tool_use_id`, not a tool name, so those events have no `tool` field.
+
 ## Redaction
 
 Before anything leaves the machine, `src/redact.mjs` replaces:
@@ -164,6 +173,15 @@ relative to the full run. `--runs N` repeats every arm N times and merges the
 evidence-checked findings, recording how many runs reported each one, so the
 comparison compares like with like. It is the evidence for the long-context claim, so
 it is part of the product, not an extra.
+
+## HTML report
+
+`--html [path]` writes one self-contained page (inline CSS only, no network
+requests and no external assets), by default to a timestamped file in the OS
+temp directory, outside any repository. `--open` opens it in the browser.
+`buildHtml({ report, events, generatedAt })` in `src/html.mjs` is the page
+builder, so a local server can reuse it later. Every string from a transcript
+is HTML-escaped: transcripts are untrusted input.
 
 ## Output and exit codes
 

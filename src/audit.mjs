@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { AuditError } from "./errors.mjs";
 import { detectFormat, discoverSessionFiles, readJsonl } from "./transcripts/index.mjs";
@@ -19,6 +20,8 @@ import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkFindings } from "./evidence.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
 import { buildReport, summaryLine } from "./report.mjs";
+import { askChoice, askYesNo } from "./interactive.mjs";
+import { buildHtml, defaultHtmlPath } from "./html.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 
@@ -27,11 +30,20 @@ function sourceLabel(file, index, isLead) {
   return `subagent:${path.basename(file, path.extname(file))}`;
 }
 
+// A session input is a path string or an already-discovered
+// { lead, children } run from the local search.
+function resolveSessionInput(input) {
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    return { lead: input.lead, children: input.children ?? [] };
+  }
+  return discoverSessionFiles(input);
+}
+
 export function collectInputFiles(sessions, { leadOnly = false } = {}) {
   const seen = new Set();
   const files = [];
   sessions.forEach((input, index) => {
-    const { lead, children } = discoverSessionFiles(input);
+    const { lead, children } = resolveSessionInput(input);
     const add = (file, isLead) => {
       const key = path.resolve(file);
       if (seen.has(key)) return;
@@ -70,7 +82,7 @@ export async function loadEvents(sessions, options) {
   const excluded = [];
   if (options.leadOnly) {
     for (const input of sessions) {
-      for (const child of discoverSessionFiles(input).children) {
+      for (const child of resolveSessionInput(input).children) {
         excluded.push({ path: child.path, bytes: statSync(child.path).size });
       }
     }
@@ -168,6 +180,58 @@ function redactContext(context, homeDir) {
   return { rules, diff: diff.text, pr: { title: title.text, body: body.text }, counts };
 }
 
+// What will be sent, before it is sent. Only asked when a prompt can be shown;
+// --yes skips it and a non-interactive run proceeds.
+async function confirmAudit({ options, io, packed, stats, files, context }) {
+  if (options.yes || !io.prompter) return true;
+  const out = io.stdout;
+  out.write(`\nAbout to send to ${options.model} at ${options.baseUrl}:\n`);
+  out.write(`  Files:  ${nf.format(files.length)} transcript file(s)\n`);
+  out.write(`  Events: ${nf.format(packed.includedEvents)} of ${nf.format(packed.totalEvents)} included\n`);
+  const arms = 1 + (options.compare ? options.compareBudgets.length : 0);
+  const requests = options.runs * arms;
+  out.write(`  Requests: ${nf.format(requests)} (${nf.format(options.runs)} run(s) x ${nf.format(arms)} arm(s))\n`);
+  out.write(`  Tokens: ${nf.format(packed.estimate)} estimated per full request, at most ${nf.format(packed.estimate * requests)} across requests; limit ${nf.format(options.maxContext)} per request - fits\n`);
+  out.write(`  Rules:  ${nf.format(context.rules.bytes)} bytes from ${nf.format(context.rules.files.length)} file(s)\n`);
+  out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${nf.format(context.diff.files.length)} file(s)\n`);
+  return askYesNo(io.prompter, "Continue?", { defaultAnswer: true });
+}
+
+// md, json, both or none. --format and --out/--json answer without a prompt;
+// without a terminal the default is none.
+async function resolveOutputFormat({ options, io }) {
+  if (options.format) return options.format;
+  if (options.outGiven) return "both";
+  if (options.jsonPath) return "json";
+  // Without a terminal, keep the pre-existing behaviour: write both reports.
+  if (!io.prompter) return "both";
+  return askChoice(
+    io.prompter,
+    "Save report: [m]arkdown, [j]son, [b]oth, [n]one? [n] ",
+    [
+      { value: "md", keys: ["m", "md", "markdown"] },
+      { value: "json", keys: ["j", "json"] },
+      { value: "both", keys: ["b", "both"] },
+      { value: "none", keys: ["n", "none"] },
+    ],
+    { defaultChoice: "none" },
+  );
+}
+
+function printTopFindings(io, verified, limit = 5) {
+  if (verified.length === 0) return;
+  io.stdout.write("Top findings:\n");
+  verified.slice(0, limit).forEach((item, index) => {
+    const finding = item.finding ?? item;
+    // The report is redacted, but this terminal path prints the raw finding.
+    const safe = (text) => redactText(String(text ?? ""), { homeDir: os.homedir() }).text;
+    const line = safe(finding.rule ?? finding.explanation ?? "").replace(/\s+/g, " ").trim();
+    const short = line.length > 100 ? `${line.slice(0, 99)}…` : line;
+    io.stdout.write(`  ${index + 1}. ${finding.type} (${finding.severity}): ${short}\n`);
+  });
+  if (verified.length > limit) io.stdout.write(`  … ${verified.length - limit} more\n`);
+}
+
 function addUsage(left, right) {
   const sum = { ...left };
   for (const field of ["prompt_tokens", "completion_tokens", "total_tokens"]) {
@@ -220,6 +284,26 @@ async function runMany({ packed, options, apiKey, evidenceContext }) {
     results.push(await runOne({ packed, options, apiKey, evidenceContext }));
   }
   return mergeRuns(results, options.runs);
+}
+
+/** The command that opens a local file in the browser, per platform. */
+export function browserCommand(platform, file) {
+  if (platform === "darwin") return { command: "open", args: [file] };
+  if (platform === "win32") return { command: "cmd", args: ["/c", "start", "", file] };
+  return { command: "xdg-open", args: [file] };
+}
+
+function openHtmlReport(file, io, { platform = process.platform, spawnImpl = spawn } = {}) {
+  const { command, args } = browserCommand(platform, file);
+  try {
+    const child = spawnImpl(command, args, { detached: true, stdio: "ignore" });
+    child.on("error", () => {
+      io.stderr.write(`Could not open the HTML report: ${command} is unavailable. Open it yourself: ${file}\n`);
+    });
+    child.unref?.();
+  } catch {
+    io.stderr.write(`Could not open the HTML report: ${command} is unavailable. Open it yourself: ${file}\n`);
+  }
 }
 
 async function runOne({ packed, options, apiKey, evidenceContext }) {
@@ -345,6 +429,10 @@ export async function runAudit(options, io) {
       "SUBQ_API_KEY is not set. Export it, or run the CLI with the key in its environment; it is never read from a file in the repository.",
     );
   }
+  if (!(await confirmAudit({ options, io, packed, stats, files, context }))) {
+    io.stdout.write("Aborted: nothing was sent.\n");
+    return { exitCode: 0, aborted: true };
+  }
 
   const started = Date.now();
   const evidenceContext = {
@@ -429,10 +517,13 @@ export async function runAudit(options, io) {
     findingsDropped: full.findingsDropped,
     homeDir: os.homedir(),
   });
-  mkdirSync(outDir, { recursive: true });
-  mkdirSync(path.dirname(jsonPath), { recursive: true });
-  writeFileSync(path.join(outDir, "audit.md"), report.markdown);
-  writeFileSync(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`);
+  let htmlPath = null;
+  if (options.html || options.open) {
+    htmlPath = options.htmlPath ?? defaultHtmlPath();
+    mkdirSync(path.dirname(htmlPath), { recursive: true });
+    writeFileSync(htmlPath, buildHtml({ report: report.json, events: redacted.events }), { mode: 0o600 });
+    if (options.open) openHtmlReport(htmlPath, io);
+  }
 
   if (!options.quiet) {
     printStats(io, {
@@ -453,6 +544,23 @@ export async function runAudit(options, io) {
   io.stdout.write(
     `${summaryLine({ results: full, pack: packed, usage: totalUsage, costUSD, durationMs })}\n`,
   );
-  io.stdout.write(`Report: ${path.join(outDir, "audit.md")} and ${jsonPath}\n`);
-  return { exitCode: full.verified.length > 0 ? 1 : 0, report: report.json };
+  if (!options.quiet) printTopFindings(io, full.verified);
+  const format = await resolveOutputFormat({ options, io });
+  const saved = [];
+  if (format === "md" || format === "both") {
+    mkdirSync(outDir, { recursive: true });
+    const markdownPath = path.join(outDir, "audit.md");
+    writeFileSync(markdownPath, report.markdown);
+    saved.push(markdownPath);
+  }
+  if (format === "json" || format === "both") {
+    mkdirSync(path.dirname(jsonPath), { recursive: true });
+    writeFileSync(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`);
+    saved.push(jsonPath);
+  }
+  if (saved.length) io.stdout.write(`Report: ${saved.join(" and ")}\n`);
+  else if (options.format || options.outGiven || options.jsonPath) io.stdout.write("Report not saved (--format none).\n");
+  else io.stdout.write("Report not saved (no terminal to ask; pass --format or --out).\n");
+  if (htmlPath) io.stdout.write(`HTML report: ${htmlPath}\n`);
+  return { exitCode: full.verified.length > 0 ? 1 : 0, report: report.json, htmlPath };
 }

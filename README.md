@@ -30,6 +30,14 @@ node bin/agent-session-audit.mjs \
 
 That writes `audit-report/audit.md` and `audit-report/audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error). Add `--compare` for the 200K/1M comparison, `--runs N` to repeat every arm and merge the findings, `--dry-run` to parse and pack without calling Savant, and `--help` for every flag.
 
+### Finding a session
+
+Run it with no session arguments and it asks, per CLI (OMP, Claude Code, Codex, OpenCode, Antigravity), whether to search that CLI's session folder, then lists the runs found: date, repository, size and whether each fits the 4M limit, from file metadata only. Nothing is searched without a yes, and a CLI without a transcript parser is listed as `not yet supported`. `--search <cli,...|all>` answers the same questions from the command line.
+
+Before anything is sent the CLI shows the request (files, events, estimated tokens, rules, diff, whether it fits) and asks to continue; `--yes` skips that. After the run it prints the counts and the top findings, then asks what to save; `--format <md|json|both|none>` and `--out` answer that without a prompt. Without a terminal it does not search, and it writes both reports unless a flag says otherwise.
+
+Add `--html [path]` to also write one self-contained HTML report: findings grouped by type, each with its severity, quoted rule, evidence quotes and the cited event in a collapsible block, plus the header facts and the comparison table when `--compare` ran. It has inline CSS, no scripts and no external assets. Without a path it goes to a fresh private directory in the OS temp directory as `report-<timestamp>.html`; `--open` opens it in the browser.
+
 ## Recall fixture
 
 `fixtures/recall/generate.mjs` writes an invented OMP session with five planted violations, a matching repository and a two-commit history, deterministically:
@@ -108,7 +116,7 @@ Token usage comes from the API's `usage` field, not from the estimate.
 
 - The evidence check proves that a cited event exists and that the quote appears in the event, a rule file, the diff or the PR text. It does not prove the finding is right.
 - Recall is not precision: findings the model missed are invisible in the report.
-- Two transcript formats so far: OMP JSONL, and Codex rollout JSONL (Codex's daily session files, with subagent sessions linked through `parent_thread_id`). Compressed `.jsonl.zst` rollouts are read with `node:zlib`'s zstd support, which needs Node.js 22.15.0+; no dependency is added. Claude Code, OpenCode and Antigravity parsers are the planned next formats.
+- Three transcript formats so far: OMP JSONL, Claude Code JSONL (a project directory's lead session plus its `<session-id>/subagents` transcripts), and Codex rollout JSONL (Codex's daily session files, with subagent sessions linked through `parent_thread_id`). Compressed `.jsonl.zst` rollouts are read with `node:zlib`'s zstd support, which needs Node.js 22.15.0+; no dependency is added. OpenCode and Antigravity parsers are the planned next formats.
 - Token estimates are approximate; the API's usage is the measured figure.
 - Redaction is pattern-based (API keys, bearer tokens, JWTs, private keys, the home directory). Review any report before publishing it; the tool reports how many redactions it made, never their content.
 - The audit reads one request at a time; it does not run your tests or verify the diff against the code beyond the evidence check.

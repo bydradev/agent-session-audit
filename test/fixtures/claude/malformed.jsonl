@@ -1,0 +1,2 @@
+{"type":"user","uuid":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","sessionId":"44444444-4444-4444-8444-444444444444","message":{"role":"user","content":"Broken line follows."}}
+{"type":"assistant","uuid":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","message":{"role":"assistant","content":[{"type":"text","text":"unterminated
