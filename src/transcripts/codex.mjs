@@ -40,6 +40,8 @@ const KNOWN_ITEM_TYPES = new Set([
   "function_call_output",
   "custom_tool_call",
   "custom_tool_call_output",
+  "local_shell_call",
+  "web_search_call",
   "compaction",
   "additional_tools",
 ]);
@@ -133,6 +135,39 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
           recordIndex,
         }),
       ];
+    case "local_shell_call": {
+      const action = payload.action ?? {};
+      const command = Array.isArray(action.command)
+        ? action.command.join(" ")
+        : (action.command ?? action.query);
+      return [
+        makeEvent({
+          role: "assistant",
+          kind: "tool_call",
+          tool: "local_shell",
+          command: typeof command === "string" ? command : undefined,
+          text: JSON.stringify(action),
+          timestamp,
+          source,
+          file,
+          recordIndex,
+        }),
+      ];
+    }
+    case "web_search_call":
+      return [
+        makeEvent({
+          role: "assistant",
+          kind: "tool_call",
+          tool: "web_search",
+          command: typeof payload.query === "string" ? payload.query : undefined,
+          text: JSON.stringify({ query: payload.query }),
+          timestamp,
+          source,
+          file,
+          recordIndex,
+        }),
+      ];
     case "reasoning":
       // Private reasoning is dropped; droppedForRecord counts it.
       return [];
@@ -164,7 +199,9 @@ export function droppedForRecord(record) {
       payload.type !== "function_call" &&
       payload.type !== "function_call_output" &&
       payload.type !== "custom_tool_call" &&
-      payload.type !== "custom_tool_call_output"
+      payload.type !== "custom_tool_call_output" &&
+      payload.type !== "local_shell_call" &&
+      payload.type !== "web_search_call"
     ) {
       add("metadata", jsonBytes(record));
     }

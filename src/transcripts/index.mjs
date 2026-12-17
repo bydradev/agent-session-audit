@@ -100,10 +100,12 @@ export function discoverSessionFiles(inputPath) {
     const format = detectFormat(path, records);
     return { path, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
   });
+  if (entries.length === 0) throw new Error(`No session file found in ${inputPath}`);
+  // A rollout whose parent is not in this directory is still a usable lead.
   const leads = entries.filter((entry) => !entry.meta.parentSession && !entry.meta.parentThreadId);
-  if (leads.length === 0) throw new Error(`No session file found in ${inputPath}`);
-  leads.sort((a, b) => b.mtimeMs - a.mtimeMs || comparePaths(b.path, a.path));
-  const chosen = leads[0];
+  const pool = leads.length > 0 ? leads : entries;
+  pool.sort((a, b) => b.mtimeMs - a.mtimeMs || comparePaths(b.path, a.path));
+  const chosen = pool[0];
 
   const sessionIds = [chosen.meta.sessionId, sessionIdFromPath(chosen.path)].filter(Boolean);
   for (const id of sessionIds) {
@@ -175,7 +177,7 @@ function listJsonlFiles(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) files.push(...listJsonlFiles(path));
-    else if (entry.isFile() && entry.name.toLowerCase().endsWith(".jsonl")) files.push(path);
+    else if (entry.isFile() && TRANSCRIPT_NAME.test(entry.name)) files.push(path);
   }
   return files;
 }
