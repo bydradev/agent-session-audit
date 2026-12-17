@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import { join } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as claude from "../src/transcripts/claude.mjs";
@@ -273,4 +275,22 @@ test("discoverSessionFiles throws when no session file is found", () => {
     () => discoverSessionFiles(join(fixtures, "does-not-exist")),
     /No session file found/,
   );
+});
+
+test("a session id that escapes the project directory is not followed", () => {
+  const root = mkdtempSync(join(tmpdir(), "claude-root-"));
+  const outside = mkdtempSync(join(tmpdir(), "claude-outside-"));
+  try {
+    const outsideId = outside.split("/").pop();
+    writeFileSync(
+      join(root, "lead.jsonl"),
+      `${JSON.stringify({ type: "user", uuid: "u1", sessionId: `../${outsideId}`, message: { role: "user", content: "hi" }, timestamp: "2026-01-01T00:00:00.000Z" })}\n`,
+    );
+    writeFileSync(join(outside, "secret.jsonl"), '{"type":"user","message":{"role":"user","content":"x"}}\n');
+    const { children } = discoverSessionFiles(root);
+    assert.deepEqual(children, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
 });

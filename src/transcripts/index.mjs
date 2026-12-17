@@ -136,15 +136,21 @@ function discoverClaudeFiles(root, files) {
   const sessionId = chosen.meta.sessionId ?? sessionIdFromPath(chosen.path);
 
   const children = new Map();
-  const sessionDir = sessionId === undefined ? undefined : join(root, sessionId);
+  // sessionId comes from file content, so treat it as untrusted: one path
+  // segment, and the directory must stay inside the project root.
+  const safeSessionId = isSafeSessionId(sessionId) ? sessionId : undefined;
+  const sessionDir = safeSessionId === undefined ? undefined : join(root, safeSessionId);
   if (sessionDir && isDirectory(sessionDir)) {
+    if (!containsPath(root, sessionDir)) {
+      throw new Error(`Session directory ${sessionDir} escapes ${root}`);
+    }
     for (const path of listJsonlFiles(sessionDir)) {
       children.set(path, basename(path, extname(path)));
     }
   }
   for (const entry of entries) {
     if (entry.path === chosen.path) continue;
-    const sameSession = sessionId !== undefined && entry.meta.sessionId === sessionId;
+    const sameSession = safeSessionId !== undefined && entry.meta.sessionId === safeSessionId;
     const childOfLead = entry.parentUuids.some((uuid) => chosen.uuids.has(uuid));
     if (entry.sidechain && (sameSession || childOfLead)) {
       children.set(entry.path, basename(entry.path, extname(entry.path)));
