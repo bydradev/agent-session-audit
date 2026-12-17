@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { main, parseArgs } from "../src/cli.mjs";
+import { hasParser } from "../src/search.mjs";
 import { buildEvents } from "../src/events.mjs";
 import { parseTranscriptFile } from "../src/transcripts/index.mjs";
 
@@ -86,11 +87,14 @@ test("--search lists runs from all five CLIs and marks the unsupported ones", as
     for (const label of ["OMP", "Claude Code", "Codex", "OpenCode", "Antigravity"]) {
       assert.match(text, new RegExp(`^${label} \\((supported|not yet supported)\\)$`, "m"), label);
     }
-    assert.match(text, /^OMP \(supported\)$/m);
-    assert.match(text, /^Claude Code \(not yet supported\)$/m);
-    assert.match(text, /^Codex \(not yet supported\)$/m);
-    assert.match(text, /^OpenCode \(not yet supported\)$/m);
-    assert.match(text, /^Antigravity \(not yet supported\)$/m);
+    // Derived from the registered formats, so a parser PR landing first does
+    // not turn main red when this branch merges.
+    const state = (id) => (hasParser(id) ? "supported" : "not yet supported");
+    assert.match(text, new RegExp(`^OMP \\(${state("omp")}\\)$`, "m"));
+    assert.match(text, new RegExp(`^Claude Code \\(${state("claude")}\\)$`, "m"));
+    assert.match(text, new RegExp(`^Codex \\(${state("codex")}\\)$`, "m"));
+    assert.match(text, new RegExp(`^OpenCode \\(${state("opencode")}\\)$`, "m"));
+    assert.match(text, new RegExp(`^Antigravity \\(${state("antigravity")}\\)$`, "m"));
     assert.match(text, /proj/);
     assert.match(text, /fits/);
     assert.match(text, /no sessions folder at ~\/\.codex\/sessions/);
