@@ -336,7 +336,7 @@ test("merging keeps a finding that verified in only one of the runs", async () =
   }
 });
 
-test("two verified findings with one key collapse in the merge", async () => {
+test("two verified findings with one rule but different events both survive the merge", async () => {
   const out = mkdtempSync(join(tmpdir(), "audit-out-"));
   const words = new Map();
   for (const event of events) {
@@ -357,9 +357,13 @@ test("two verified findings with one key collapse in the merge", async () => {
     });
     const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
     // Returned: 1 per run, verified before merging: 1 per run. After merging:
-    // one entry with run_count 2 - the known key-collapse limitation.
-    assert.equal(json.findings.verified.length, 1);
-    assert.equal(json.findings.verified[0].run_count, 2);
+    // two entries, because their evidence event ids differ.
+    assert.equal(json.findings.verified.length, 2);
+    assert.deepEqual(
+      json.findings.verified.map((finding) => finding.evidence[0].event_id).sort(),
+      [holders[0].id, holders[1].id].sort(),
+    );
+    assert.deepEqual(json.findings.verified.map((finding) => finding.run_count), [1, 1]);
   } finally {
     subq.close();
     rmSync(out, { recursive: true, force: true });

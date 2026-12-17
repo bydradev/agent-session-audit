@@ -241,6 +241,14 @@ function addUsage(left, right) {
   return sum;
 }
 
+// findingKey is for comparison semantics. Merging must keep every finding that
+// verified in any run, so two findings with the same rule but different cited
+// events stay apart.
+function mergeKey(finding) {
+  const evidence = (finding.evidence ?? []).map((item) => item.event_id).join(",");
+  return `${findingKey(finding)}|${evidence}`;
+}
+
 function mergeRuns(results, runs) {
   const verified = new Map();
   const unverified = new Map();
@@ -252,13 +260,13 @@ function mergeRuns(results, runs) {
     durationMs += result.durationMs;
     findingsDropped += result.findingsDropped;
     for (const item of result.verified) {
-      const key = findingKey(item.finding);
+      const key = mergeKey(item.finding);
       const existing = verified.get(key);
       if (existing) existing.runCount += 1;
       else verified.set(key, { ...item, runCount: 1 });
     }
     for (const item of result.unverified) {
-      const key = `${findingKey(item.finding)}|unverified`;
+      const key = `${mergeKey(item.finding)}|unverified`;
       const existing = unverified.get(key);
       if (existing) existing.runCount += 1;
       else unverified.set(key, { ...item, runCount: 1 });
