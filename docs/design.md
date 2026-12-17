@@ -165,6 +165,15 @@ evidence-checked findings, recording how many runs reported each one, so the
 comparison compares like with like. It is the evidence for the long-context claim, so
 it is part of the product, not an extra.
 
+## HTML report
+
+`--html [path]` writes one self-contained page (inline CSS only, no network
+requests and no external assets), by default to a timestamped file in the OS
+temp directory, outside any repository. `--open` opens it in the browser.
+`buildHtml({ report, events, generatedAt })` in `src/html.mjs` is the page
+builder, so a local server can reuse it later. Every string from a transcript
+is HTML-escaped: transcripts are untrusted input.
+
 ## Output and exit codes
 
 A Markdown report and a JSON file (`--out`, default `audit-report/`). The

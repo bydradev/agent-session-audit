@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { buildHtml, defaultHtmlPath } from "../src/html.mjs";
 import { parseArgs } from "../src/cli.mjs";
 import { main } from "../src/cli.mjs";
+import { browserCommand } from "../src/audit.mjs";
 
 const FIXTURE = new URL("./fixtures/omp/normal.jsonl", import.meta.url).pathname;
 
@@ -276,4 +277,26 @@ test("the audit writes the HTML file only when asked", async () => {
     subq.close();
     rmSync(out, { recursive: true, force: true });
   }
+});
+
+test("an existing non-HTML report path is still consumed by --html", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "html-args-"));
+  try {
+    const existing = path.join(dir, "report");
+    writeFileSync(existing, "x");
+    const parsed = parseArgs(["--html", existing, FIXTURE]);
+    assert.equal(parsed.htmlPath, existing);
+    assert.deepEqual(parsed.sessions, [FIXTURE]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("browserCommand picks the platform opener", () => {
+  assert.deepEqual(browserCommand("darwin", "/tmp/x.html"), { command: "open", args: ["/tmp/x.html"] });
+  assert.deepEqual(browserCommand("linux", "/tmp/x.html"), { command: "xdg-open", args: ["/tmp/x.html"] });
+  assert.deepEqual(browserCommand("win32", "/tmp/x.html"), {
+    command: "cmd",
+    args: ["/c", "start", "", "/tmp/x.html"],
+  });
 });

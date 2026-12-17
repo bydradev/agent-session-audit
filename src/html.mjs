@@ -122,11 +122,15 @@ function findingBody(finding, eventsById) {
     ? `<p class="missing-check"><strong>Missing check:</strong> <code>${escapeHtml(finding.missing_check)}</code></p>`
     : "";
   const why = finding?.explanation ? `<p class="why"><strong>Why:</strong> ${escapeHtml(finding.explanation)}</p>` : "";
+  const reasons = Array.isArray(finding?.reasons) && finding.reasons.length
+    ? `<p class="reasons"><strong>Why unverified:</strong> ${finding.reasons.map((reason) => escapeHtml(reason)).join("; ")}</p>`
+    : "";
   return (
     `<p class="rule"><strong>Rule or claim:</strong> <q>${escapeHtml(finding?.rule ?? "")}</q></p>` +
     `<div class="evidence-block"><strong>Evidence:</strong>${evidenceList(finding, eventsById)}</div>` +
     missing +
     why +
+    reasons +
     seen
   );
 }
@@ -189,7 +193,11 @@ function comparisonSection(comparison) {
       if (cut.error) return `<li>${number(cut.budget)}: the cut run failed: ${escapeHtml(cut.error)}</li>`;
       if (cut.skipped) return `<li>${number(cut.budget)}: skipped, ${escapeHtml(cut.skipped)}</li>`;
       if (cut.lost?.length) {
-        return `<li>${number(cut.budget)} lost: ${cut.lost.map((key) => `<code>${escapeHtml(key)}</code>`).join("; ")}</li>`;
+        const lost = `<li>${number(cut.budget)} lost: ${cut.lost.map((key) => `<code>${escapeHtml(key)}</code>`).join("; ")}</li>`;
+        const extra = cut.extra?.length
+          ? `<li>${number(cut.budget)} extra: ${cut.extra.map((key) => `<code>${escapeHtml(key)}</code>`).join("; ")}</li>`
+          : "";
+        return lost + extra;
       }
       return `<li>${number(cut.budget)}: no verified finding lost.</li>`;
     })

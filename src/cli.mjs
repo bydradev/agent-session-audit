@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { parseArgs as parseNodeArgs } from "node:util";
 import { AuditError } from "./errors.mjs";
 import { runAudit } from "./audit.mjs";
@@ -98,13 +98,13 @@ function splitHtmlArgs(argv) {
     if (arg === "--html") {
       html = true;
       const next = argv[index + 1];
-      // A bare --html must not swallow a session file: take the next token only
-      // when it is an HTML name or does not exist yet.
-      const looksLikeHtml =
+      // A bare --html must not swallow a session input: take the next token
+      // unless it is a .jsonl file or an existing directory. Any other name is
+      // the report path, whether or not it already exists.
+      const looksLikeInput =
         next !== undefined &&
-        !next.startsWith("-") &&
-        (next.endsWith(".html") || next.endsWith(".htm") || !existsSync(next));
-      if (looksLikeHtml) {
+        (next.endsWith(".jsonl") || (existsSync(next) && statSync(next).isDirectory()));
+      if (next !== undefined && !next.startsWith("-") && !looksLikeInput) {
         htmlPath = next;
         index += 1;
       }
