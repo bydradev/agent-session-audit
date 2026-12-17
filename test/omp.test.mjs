@@ -251,3 +251,21 @@ test("a text block in a toolResult message is tool output", () => {
   assert.equal(events[0].tool, "bash");
   assert.equal(events[0].text, "command output");
 });
+
+test("a malformed line's content never reaches the error message", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omp-bad-"));
+  try {
+    const path = join(dir, "bad.jsonl");
+    writeFileSync(path, '{"type":"session","version":3}\n{"secret":"sk-abcdefghijklmnopqrstuvwxyz012345"\n');
+    assert.throws(
+      () => readJsonl(path),
+      (error) =>
+        error.message.includes("bad.jsonl") &&
+        error.message.includes("line 2") &&
+        !error.message.includes("sk-abcdefghijklmnopqrstuvwxyz012345") &&
+        !error.message.includes("secret"),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

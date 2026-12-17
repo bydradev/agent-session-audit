@@ -113,8 +113,10 @@ function parseJsonl(text, filePath) {
     if (line.trim() === "") continue;
     try {
       records.push(JSON.parse(line));
-    } catch (error) {
-      throw new Error(`Malformed JSONL in ${filePath} at line ${index + 1}: ${error.message}`);
+    } catch {
+      // Never include the parser's message: it quotes the offending line, which
+      // may hold a secret, and this error is printed before redaction.
+      throw new Error(`Malformed JSONL in ${filePath} at line ${index + 1}`);
     }
   }
   return records;
