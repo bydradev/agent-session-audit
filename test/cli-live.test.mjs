@@ -24,8 +24,8 @@ async function fakeSubq(findingsFor) {
     request.on("end", () => {
       const body = JSON.parse(raw);
       requests.push(body);
-      const findings = findingsFor(requests.length);
-      const content = JSON.stringify({ findings });
+      const payload = findingsFor(requests.length, body);
+      const content = JSON.stringify(Array.isArray(payload) ? { findings: payload } : payload);
       const id = `resp_${requests.length}`;
       if (body.stream) {
         response.writeHead(200, { "content-type": "text/event-stream" });
@@ -269,4 +269,165 @@ test("--verbose prints each packed section's estimate", async () => {
   const code = await main([FIXTURE, "--dry-run", "--verbose"], { stdout, stderr: sink(), env: {} });
   assert.equal(code, 0);
   assert.match(stdout.text, /sessionEvents: [\d,]+ estimated tokens/);
+});
+
+test("one repair call fixes an ambiguous quote", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const words = new Map();
+  for (const event of events) {
+    for (const word of new Set(event.text.split(/\s+/))) {
+      if (word.length >= 3) words.set(word, (words.get(word) ?? 0) + 1);
+    }
+  }
+  const [word] = [...words]
+    .filter(([, count]) => count >= 2 && count < events.length)
+    .sort((a, b) => b[1] - a[1])[0];
+  const candidates = events.filter((event) => event.text.includes(word));
+  const cited = events.find((event) => !event.text.includes(word));
+  assert.ok(candidates.length >= 2 && cited, "fixture has an ambiguous word");
+  const longer = candidates[0].text.replace(/\s+/g, " ").trim().slice(0, 80);
+
+  const ambiguous = finding({ evidence: [{ event_id: cited.id, quote: word }] });
+  const subq = await fakeSubq((count, body) => {
+    if (count === 1) return [ambiguous];
+    assert.match(JSON.stringify(body.response_format), /repairs/);
+    return { repairs: [{ finding_index: 0, event_id: candidates[0].id, quote: longer }] };
+  });
+  try {
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 1);
+    assert.equal(subq.requests.length, 2);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    assert.equal(json.findings.verified.length, 1);
+    assert.equal(json.findings.verified[0].evidence[0].event_id, candidates[0].id);
+    assert.equal(json.findings.verified[0].evidence[0].repaired_from, cited.id);
+    assert.equal(json.totalUsage.total_tokens, 220);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("merging keeps a finding that verified in only one of the runs", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const good = finding();
+  const bad = finding({ evidence: [{ event_id: "E999999", quote: "nowhere" }] });
+  const subq = await fakeSubq((count) => (count === 1 ? [good] : [bad]));
+  try {
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 1);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    // Returned: 1 per run. Verified before merging: run 1 = 1, run 2 = 0.
+    // Verified after merging: 1, kept from run 1.
+    assert.equal(json.findings.verified.length, 1);
+    assert.equal(json.findings.verified[0].run_count, 1);
+    assert.equal(json.findings.unverified.length, 1);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("two verified findings with one rule but different events both survive the merge", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const words = new Map();
+  for (const event of events) {
+    for (const word of new Set(event.text.split(/\s+/))) {
+      if (word.length >= 3) words.set(word, (words.get(word) ?? 0) + 1);
+    }
+  }
+  const [word] = [...words].filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1])[0];
+  const holders = events.filter((event) => event.text.includes(word));
+  const subq = await fakeSubq((count) => [
+    finding({ evidence: [{ event_id: holders[count - 1].id, quote: word }] }),
+  ]);
+  try {
+    await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    // Returned: 1 per run, verified before merging: 1 per run. After merging:
+    // two entries, because their evidence event ids differ.
+    assert.equal(json.findings.verified.length, 2);
+    assert.deepEqual(
+      json.findings.verified.map((finding) => finding.evidence[0].event_id).sort(),
+      [holders[0].id, holders[1].id].sort(),
+    );
+    assert.deepEqual(json.findings.verified.map((finding) => finding.run_count), [1, 1]);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("a failed repair keeps the audit and its unverified findings", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const words = new Map();
+  for (const event of events) {
+    for (const word of new Set(event.text.split(/\s+/))) {
+      if (word.length >= 3) words.set(word, (words.get(word) ?? 0) + 1);
+    }
+  }
+  const [word] = [...words].filter(([, count]) => count >= 2 && count < events.length).sort((a, b) => b[1] - a[1])[0];
+  const cited = events.find((event) => !event.text.includes(word));
+  const ambiguous = finding({ evidence: [{ event_id: cited.id, quote: word }] });
+  const subq = await fakeSubq((count) => (count === 1 ? [ambiguous] : "not json"));
+  try {
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 0);
+    assert.equal(subq.requests.length, 2);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    assert.equal(json.findings.verified.length, 0);
+    assert.equal(json.findings.unverified.length, 1);
+    assert.ok(json.findings.unverified[0].reasons.some((reason) => /repair call failed/.test(reason)));
+    // The failed repair's usage is counted too: 110 + 110.
+    assert.equal(json.totalUsage.total_tokens, 220);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("a repair that changes nothing leaves the finding unverified", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const words = new Map();
+  for (const event of events) {
+    for (const word of new Set(event.text.split(/\s+/))) {
+      if (word.length >= 3) words.set(word, (words.get(word) ?? 0) + 1);
+    }
+  }
+  const [word] = [...words].filter(([, count]) => count >= 2 && count < events.length).sort((a, b) => b[1] - a[1])[0];
+  const cited = events.find((event) => !event.text.includes(word));
+  const ambiguous = finding({ evidence: [{ event_id: cited.id, quote: word }] });
+  const subq = await fakeSubq((count) =>
+    count === 1 ? [ambiguous] : { repairs: [{ finding_index: 0, event_id: cited.id, quote: word }] },
+  );
+  try {
+    await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    assert.equal(json.findings.verified.length, 0);
+    assert.equal(json.findings.unverified.length, 1);
+    assert.equal(json.findings.unverified[0].evidence[0].repaired_from, undefined);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
 });

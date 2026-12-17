@@ -70,6 +70,7 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
   const reasons = [];
   const quoteLocations = [];
   const relocated = [];
+  const ambiguities = [];
   const byId = new Map(events.map((event) => [event.id, event]));
   const corrected = {
     ...finding,
@@ -133,6 +134,7 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
       quoteLocations.push(`${others[0].id} (relocated)`);
     } else if (others.length > 1) {
       const ids = others.slice(0, 4).map((candidate) => candidate.id).join(", ");
+      ambiguities.push({ index, event_id: eventId, quote, candidates: others.map((candidate) => candidate.id) });
       reasons.push(
         `${label}: quote appears in ${others.length} other events (${ids}${others.length > 4 ? ", …" : ""}), so the citation is ambiguous`,
       );
@@ -155,7 +157,7 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
     }
   }
 
-  return { finding: corrected, verified: reasons.length === 0, reasons, quoteLocations, relocated };
+  return { finding: corrected, verified: reasons.length === 0, reasons, quoteLocations, relocated, ambiguities };
 }
 
 /** Splits findings into the verified main list and the unverified side list. */

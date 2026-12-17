@@ -17,7 +17,8 @@ import { redactEvents, redactText } from "./redact.mjs";
 import { buildNarrowingError, packRequest } from "./pack.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
 import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
-import { capFindings, checkFindings } from "./evidence.mjs";
+import { capFindings, checkEvidence, checkFindings } from "./evidence.mjs";
+import { repairAmbiguous } from "./repair.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
 import { buildReport, summaryLine } from "./report.mjs";
 import { askChoice, askYesNo } from "./interactive.mjs";
@@ -189,8 +190,11 @@ async function confirmAudit({ options, io, packed, stats, files, context }) {
   out.write(`  Files:  ${nf.format(files.length)} transcript file(s)\n`);
   out.write(`  Events: ${nf.format(packed.includedEvents)} of ${nf.format(packed.totalEvents)} included\n`);
   const arms = 1 + (options.compare ? options.compareBudgets.length : 0);
-  const requests = options.runs * arms;
-  out.write(`  Requests: ${nf.format(requests)} (${nf.format(options.runs)} run(s) x ${nf.format(arms)} arm(s))\n`);
+  const perRequest = options.repair ? 2 : 1;
+  const requests = options.runs * arms * perRequest;
+  out.write(
+    `  Requests: at most ${nf.format(requests)} (${nf.format(options.runs)} run(s) x ${nf.format(arms)} arm(s)${options.repair ? ", plus one repair call each" : ""})\n`,
+  );
   out.write(`  Tokens: ${nf.format(packed.estimate)} estimated per full request, at most ${nf.format(packed.estimate * requests)} across requests; limit ${nf.format(options.maxContext)} per request - fits\n`);
   out.write(`  Rules:  ${nf.format(context.rules.bytes)} bytes from ${nf.format(context.rules.files.length)} file(s)\n`);
   out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${nf.format(context.diff.files.length)} file(s)\n`);
@@ -240,6 +244,14 @@ function addUsage(left, right) {
   return sum;
 }
 
+// findingKey is for comparison semantics. Merging must keep every finding that
+// verified in any run, so two findings with the same rule but different cited
+// events stay apart.
+function mergeKey(finding) {
+  const evidence = (finding.evidence ?? []).map((item) => item.event_id).join(",");
+  return `${findingKey(finding)}|${evidence}`;
+}
+
 function mergeRuns(results, runs) {
   const verified = new Map();
   const unverified = new Map();
@@ -251,13 +263,13 @@ function mergeRuns(results, runs) {
     durationMs += result.durationMs;
     findingsDropped += result.findingsDropped;
     for (const item of result.verified) {
-      const key = findingKey(item.finding);
+      const key = mergeKey(item.finding);
       const existing = verified.get(key);
       if (existing) existing.runCount += 1;
       else verified.set(key, { ...item, runCount: 1 });
     }
     for (const item of result.unverified) {
-      const key = `${findingKey(item.finding)}|unverified`;
+      const key = `${mergeKey(item.finding)}|unverified`;
       const existing = unverified.get(key);
       if (existing) existing.runCount += 1;
       else unverified.set(key, { ...item, runCount: 1 });
@@ -318,7 +330,52 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
   });
   const capped = capFindings(response.findings, options.maxFindings);
   const checked = checkFindings(capped.kept, evidenceContext);
-  return { ...response, ...checked, findingsDropped: capped.dropped };
+  let { verified, unverified } = checked;
+  let usage = response.usage;
+  if (options.repair && unverified.some((item) => item.ambiguities?.length > 0)) {
+    let repair = null;
+    try {
+      repair = await repairAmbiguous({
+      unverified,
+      events: evidenceContext.events,
+      callOptions: {
+        apiKey,
+        baseUrl: options.baseUrl,
+        model: options.model,
+        timeoutMs: options.timeoutSeconds * 1000,
+        effort: options.effort,
+        maxContext: options.maxContext,
+      },
+      });
+    } catch (error) {
+      // The audit itself succeeded: a failed optional repair leaves the
+      // findings unverified instead of discarding the run. Only the items that
+      // were sent for repair get the extra reason.
+      usage = addUsage(usage, error?.usage ?? {});
+      unverified = unverified.map((item) =>
+        item.ambiguities?.length > 0
+          ? { ...item, reasons: [...item.reasons, `repair call failed: ${error.message}`] }
+          : item,
+      );
+    }
+    if (repair?.skipped) {
+      unverified = unverified.map((item) =>
+        item.ambiguities?.length > 0
+          ? { ...item, reasons: [...item.reasons, `repair not run: ${repair.skipped}`] }
+          : item,
+      );
+    }
+    if (repair) {
+      usage = addUsage(usage, repair.usage);
+      const originals = new Set(repair.results.map((result) => result.original));
+      unverified = unverified.filter((item) => !originals.has(item));
+      for (const { finding } of repair.results) {
+        const rechecked = checkEvidence(finding, evidenceContext);
+        (rechecked.verified ? verified : unverified).push(rechecked);
+      }
+    }
+  }
+  return { ...response, usage, verified, unverified, findingsDropped: capped.dropped };
 }
 
 export async function runAudit(options, io) {

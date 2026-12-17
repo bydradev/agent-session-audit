@@ -117,7 +117,7 @@ export function buildReport(input) {
       lines.push("**Evidence:**", "");
       for (const item of finding.evidence ?? []) {
         lines.push(
-          `- \`${item.event_id}\`${item.relocated_from ? ` (relocated from \`${item.relocated_from}\`)` : ""}: ${String(item.quote).replace(/\s+/g, " ").trim()}`,
+          `- \`${item.event_id}\`${item.relocated_from ? ` (relocated from \`${item.relocated_from}\`)` : ""}${item.repaired_from ? ` (repaired from \`${item.repaired_from}\`)` : ""}: ${String(item.quote).replace(/\s+/g, " ").trim()}`,
         );
       }
       if (finding.missing_check) lines.push("", `**Missing check:** \`${finding.missing_check}\``);

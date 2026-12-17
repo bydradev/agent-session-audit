@@ -91,6 +91,7 @@ export async function callSavant({
   model = DEFAULT_MODEL,
   messages,
   schema = FINDINGS_SCHEMA,
+  validate = (parsed) => malformedReason(parsed),
   timeoutMs = 1_800_000,
   maxTokens = OUTPUT_RESERVE,
   effort = "high",
@@ -190,14 +191,19 @@ export async function callSavant({
     try {
       parsed = JSON.parse(content);
     } catch {
-      throw new AuditError("Savant returned malformed JSON");
+      const error = new AuditError("Savant returned malformed JSON");
+      error.usage = reply.usage;
+      throw error;
     }
-    const reason = malformedReason(parsed);
+    const reason = validate(parsed);
     if (reason) {
-      throw new AuditError(`Savant returned malformed findings: ${reason}`);
+      const error = new AuditError(`Savant returned malformed output: ${reason}`);
+      error.usage = reply.usage;
+      throw error;
     }
     return {
       findings: parsed.findings,
+      data: parsed,
       usage: reply.usage,
       model: reply.model ?? model,
       durationMs: Date.now() - started,
