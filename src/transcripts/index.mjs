@@ -3,7 +3,7 @@
 //   droppedForRecord(record), metadata(records) }.
 
 import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, extname, join, sep } from "node:path";
+import { basename, dirname, extname, join, sep } from "node:path";
 import * as zlib from "node:zlib";
 import * as claude from "./claude.mjs";
 import * as codex from "./codex.mjs";
@@ -120,6 +120,14 @@ export function discoverSessionFiles(inputPath) {
   pool.sort((a, b) => b.mtimeMs - a.mtimeMs || comparePaths(b.path, a.path));
   const chosen = pool[0];
 
+  return { lead: chosen.path, children: findChildren(inputPath, chosen, entries) };
+}
+
+/**
+ * Children of one lead: the <sessionId>/ directory (guarded) plus any format
+ * link such as Codex's parent_thread_id.
+ */
+export function findChildren(inputPath, chosen, entries) {
   const sessionIds = [chosen.meta.sessionId, sessionIdFromPath(chosen.path)].filter(Boolean);
   for (const id of sessionIds) {
     if (!isSafeSessionId(id)) {
@@ -153,12 +161,32 @@ export function discoverSessionFiles(inputPath) {
     }
   }
 
-  return {
-    lead: chosen.path,
-    children: [...children]
-      .map(([path, name]) => ({ path, name }))
-      .sort((a, b) => comparePaths(a.path, b.path)),
-  };
+  return [...children]
+    .map(([path, name]) => ({ path, name }))
+    .sort((a, b) => comparePaths(a.path, b.path));
+}
+
+/**
+ * Children of a lead file, using the same rules as directory discovery.
+ * `cache` (a Map) keeps one parsed entry list per directory across calls.
+ */
+export function sessionChildren(filePath, cache = new Map()) {
+  const dir = dirname(filePath);
+  if (!cache.has(dir)) {
+    const entries = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && TRANSCRIPT_NAME.test(entry.name))
+      .map((entry) => join(dir, entry.name))
+      .map((path) => {
+        const records = readJsonl(path);
+        const format = detectFormat(path, records);
+        return { path, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
+      });
+    cache.set(dir, entries);
+  }
+  const entries = cache.get(dir);
+  const chosen = entries.find((entry) => entry.path === filePath);
+  if (!chosen || !chosen.format) return [];
+  return findChildren(dir, chosen, entries);
 }
 
 /**
@@ -220,6 +248,7 @@ function discoverClaudeFiles(root, files) {
       .sort((a, b) => comparePaths(a.path, b.path)),
   };
 }
+
 
 function parseJsonl(text, filePath) {
   const records = [];

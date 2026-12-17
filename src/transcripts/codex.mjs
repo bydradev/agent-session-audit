@@ -154,20 +154,25 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
         }),
       ];
     }
-    case "web_search_call":
+    case "web_search_call": {
+      // The native record nests the query under action; older ones put it at
+      // the top level.
+      const action = payload.action ?? {};
+      const query = typeof action.query === "string" ? action.query : payload.query;
       return [
         makeEvent({
           role: "assistant",
           kind: "tool_call",
           tool: "web_search",
-          command: typeof payload.query === "string" ? payload.query : undefined,
-          text: JSON.stringify({ query: payload.query }),
+          command: typeof query === "string" ? query : undefined,
+          text: JSON.stringify(action.query ? action : { query }),
           timestamp,
           source,
           file,
           recordIndex,
         }),
       ];
+    }
     case "reasoning":
       // Private reasoning is dropped; droppedForRecord counts it.
       return [];

@@ -10,7 +10,7 @@ import { AuditError } from "./errors.mjs";
 import { askYesNo } from "./interactive.mjs";
 import { OUTPUT_RESERVE } from "./subq.mjs";
 import { estimateTokens } from "./tokens.mjs";
-import { containsPath, formats, isSafeSessionId } from "./transcripts/index.mjs";
+import { formats, readTranscriptText, sessionChildren } from "./transcripts/index.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 const DISPLAY_LIMIT = 20;
@@ -128,7 +128,7 @@ function scanProjects(source, root, context) {
   const runs = [];
   for (const projectDir of subdirectories(root)) {
     for (const lead of jsonlFiles(projectDir)) {
-      const children = source.id === "omp" ? childFiles(lead) : [];
+      const children = childFiles(lead);
       const run = makeRun(source, { lead, children, fallbackRepository: projectBasename(projectDir) }, context);
       if (run) runs.push(run);
     }
@@ -138,7 +138,7 @@ function scanProjects(source, root, context) {
 
 function scanTree(source, root, context) {
   const runs = jsonlFiles(root, { recursive: true })
-    .map((lead) => makeRun(source, { lead }, context))
+    .map((lead) => makeRun(source, { lead, children: childFiles(lead) }, context))
     .filter(Boolean);
   return newestFirst(runs);
 }
@@ -175,28 +175,17 @@ function makeRun(source, { lead, children = [], fallbackRepository = "unknown" }
   };
 }
 
-// A run's subagent files live in <project>/<parent session id>/.
-function childFiles(lead) {
-  const id = sessionIdFromName(lead);
-  if (!id) return [];
-  // The id comes from a file name, so it is untrusted: one safe segment, and
-  // the directory must stay inside the project.
-  if (!isSafeSessionId(id)) throw new AuditError(`Unsafe session id in ${basename(lead)}`);
-  const root = dirname(lead);
-  const dir = join(root, id);
-  if (!existsSync(dir)) return [];
-  if (!containsPath(root, dir)) throw new AuditError(`Session directory escapes ${root}`);
-  return jsonlFiles(dir, { recursive: true }).map((path) => ({
-    path,
-    name: basename(path, ".jsonl"),
-  }));
-}
+// A run's subagent files, linked by the same rules as directory discovery
+// (OMP's <sessionId>/, Codex's parent_thread_id, Claude's subagents/).
+const discoveryCache = new Map();
 
-// <timestamp>_<id>.jsonl
-function sessionIdFromName(file) {
-  const name = basename(file, ".jsonl");
-  const separator = name.indexOf("_");
-  return separator === -1 ? null : name.slice(separator + 1);
+function childFiles(lead) {
+  try {
+    return sessionChildren(lead, discoveryCache);
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
 }
 
 // Escaped-cwd folder names replace "/" with "-", so only the last segment is
@@ -209,12 +198,25 @@ function projectBasename(dir) {
 
 // The cwd in the session header, read from the first few KiB only.
 function cwdFromFile(file) {
-  let fd;
+  let text = "";
   try {
-    fd = openSync(file, "r");
-    const buffer = Buffer.alloc(HEADER_BYTES);
-    const read = readSync(fd, buffer, 0, buffer.length, 0);
-    for (const line of buffer.subarray(0, read).toString("utf8").split(/\r?\n/)) {
+    if (/\.zst$/i.test(file)) {
+      text = readTranscriptText(file).slice(0, HEADER_BYTES * 4);
+    } else {
+      const fd = openSync(file, "r");
+      try {
+        const buffer = Buffer.alloc(HEADER_BYTES);
+        const read = readSync(fd, buffer, 0, buffer.length, 0);
+        text = buffer.subarray(0, read).toString("utf8");
+      } finally {
+        closeSync(fd);
+      }
+    }
+  } catch {
+    return null;
+  }
+  {
+    for (const line of text.split(/\r?\n/)) {
       if (!line.trim()) continue;
       let record;
       try {
@@ -225,10 +227,6 @@ function cwdFromFile(file) {
       const cwd = findCwd(record);
       if (cwd) return cwd;
     }
-  } catch {
-    // unreadable header: fall back to the folder name
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
   return null;
 }
@@ -316,7 +314,7 @@ function jsonlFiles(dir, { recursive = false } = {}) {
   for (const entry of entries) {
     const path = join(dir, entry.name);
     if (entry.isDirectory() && recursive) files.push(...jsonlFiles(path, { recursive }));
-    else if (entry.isFile() && entry.name.toLowerCase().endsWith(".jsonl")) files.push(path);
+    else if (entry.isFile() && /\.jsonl(\.zst)?$/i.test(entry.name)) files.push(path);
   }
   return files;
 }

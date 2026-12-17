@@ -319,12 +319,14 @@ test("local_shell_call and web_search_call are tool calls, not metadata", () => 
 
   const search = {
     type: "response_item",
-    payload: { type: "web_search_call", query: "subq savant context" },
+    payload: { type: "web_search_call", action: { type: "search", query: "subq savant context" } },
   };
   const searchEvents = codex.parseRecord(search, { file: "f.jsonl", source: "lead", recordIndex: 1 });
   assert.equal(searchEvents[0].kind, "tool_call");
   assert.equal(searchEvents[0].tool, "web_search");
   assert.equal(searchEvents[0].command, "subq savant context");
+  const oldSearch = { type: "response_item", payload: { type: "web_search_call", query: "old shape" } };
+  assert.equal(codex.parseRecord(oldSearch, { recordIndex: 2 })[0].command, "old shape");
   assert.equal(droppedByCategory(search).metadata, undefined);
 });
 
