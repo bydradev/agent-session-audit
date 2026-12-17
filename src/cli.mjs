@@ -37,6 +37,7 @@ Request
   --max-context <n>        Context limit in tokens (default 4000000).
   --max-findings <n>       Findings cap (default 50).
   --runs <n>               Run the audit n times and merge the findings (default 1).
+  --no-repair              Do not ask Savant for a longer quote when one is ambiguous.
   --timeout <seconds>      Request timeout (default 1800).
   --effort <level>         Reasoning effort: low, high or max (default high).
 
@@ -76,6 +77,7 @@ const OPTIONS = {
   "max-context": { type: "string", default: "4000000" },
   "max-findings": { type: "string", default: "50" },
   runs: { type: "string", default: "1" },
+  "no-repair": { type: "boolean", default: false },
   timeout: { type: "string", default: "1800" },
   effort: { type: "string", default: "high" },
   search: { type: "string" },
@@ -175,6 +177,7 @@ export function parseArgs(argv) {
     maxContext: positiveInt(v["max-context"], "max-context"),
     maxFindings: positiveInt(v["max-findings"], "max-findings"),
     runs: positiveInt(v.runs, "runs"),
+    repair: !v["no-repair"],
     timeoutSeconds: positiveInt(v.timeout, "timeout"),
     effort: v.effort,
     search: v.search ?? null,

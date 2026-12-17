@@ -17,7 +17,8 @@ import { redactEvents, redactText } from "./redact.mjs";
 import { buildNarrowingError, packRequest } from "./pack.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
 import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
-import { capFindings, checkFindings } from "./evidence.mjs";
+import { capFindings, checkEvidence, checkFindings } from "./evidence.mjs";
+import { repairAmbiguous } from "./repair.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
 import { buildReport, summaryLine } from "./report.mjs";
 import { askChoice, askYesNo } from "./interactive.mjs";
@@ -318,7 +319,29 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
   });
   const capped = capFindings(response.findings, options.maxFindings);
   const checked = checkFindings(capped.kept, evidenceContext);
-  return { ...response, ...checked, findingsDropped: capped.dropped };
+  let { verified, unverified } = checked;
+  let usage = response.usage;
+  if (options.repair && unverified.some((item) => item.ambiguities?.length > 0)) {
+    const repair = await repairAmbiguous({
+      unverified,
+      events: evidenceContext.events,
+      callOptions: {
+        apiKey,
+        baseUrl: options.baseUrl,
+        model: options.model,
+        timeoutMs: options.timeoutSeconds * 1000,
+        effort: options.effort,
+      },
+    });
+    usage = addUsage(usage, repair.usage);
+    const originals = new Set(repair.results.map((result) => result.original));
+    unverified = unverified.filter((item) => !originals.has(item));
+    for (const { finding } of repair.results) {
+      const rechecked = checkEvidence(finding, evidenceContext);
+      (rechecked.verified ? verified : unverified).push(rechecked);
+    }
+  }
+  return { ...response, usage, verified, unverified, findingsDropped: capped.dropped };
 }
 
 export async function runAudit(options, io) {
