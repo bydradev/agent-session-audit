@@ -8,7 +8,9 @@ export const EVENT_OVERHEAD_BYTES = 64;
 // Minimum size before a repeated tool output is worth referencing.
 export const MIN_REFERENCE_BYTES = 200;
 
-const BASE64_DATA = /data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/]+={0,2}/g;
+// Also matches media-type parameters and wrapped bodies: a base64 run of 12+
+// characters, then only continuation lines that are themselves long base64.
+const BASE64_DATA = /data:[\w.+-]+\/[\w.+-]+(?:;[\w.+-]+=[^,;\s]*)*;base64,[A-Za-z0-9+/=]{12,}(?:\s+[A-Za-z0-9+/=]{20,})*/g;
 const BASE64_MARKER = "[base64 data dropped]";
 
 /** Give events ids E000001... (six digits, wider when the count needs it). */

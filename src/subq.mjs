@@ -157,7 +157,16 @@ export async function callSavant({
 
     let reply;
     if (stream) {
-      reply = await readStream(response);
+      try {
+        reply = await readStream(response);
+      } catch (error) {
+        // A dropped connection or a timeout mid-stream is retryable, and must
+        // reach the user as an AuditError, not a raw stack trace.
+        const reason = error?.name === "TimeoutError" ? `timed out after ${timeoutMs} ms` : (error?.message ?? String(error));
+        lastError = new AuditError(`SubQ stream failed: ${reason}`, { cause: error });
+        lastError.retryable = true;
+        continue;
+      }
     } else {
       const text = await response.text();
       let payload;

@@ -157,11 +157,21 @@ export async function collectDiff({ repoPath, base, head } = {}) {
 
   if (hasBase) {
     const range = `${base}...${head}`;
-    const [diffOut, filesOut, commitsOut] = await Promise.all([
-      runGit(repoPath, ['diff', range]),
-      runGit(repoPath, ['diff', '--name-only', range]),
-      runGit(repoPath, ['log', '--format=%h %s', `${base}..${head}`]),
-    ]);
+    let diffOut;
+    let filesOut;
+    let commitsOut;
+    try {
+      [diffOut, filesOut, commitsOut] = await Promise.all([
+        runGit(repoPath, ['diff', range]),
+        runGit(repoPath, ['diff', '--name-only', range]),
+        runGit(repoPath, ['log', '--format=%h %s', `${base}..${head}`]),
+      ]);
+    } catch (error) {
+      throw new Error(
+        `git diff ${range} failed; fetch the pull request's commits before auditing it (${error.message})`,
+        { cause: error },
+      );
+    }
     const { diff, truncated } = capDiff(diffOut);
     return { diff, files: splitLines(filesOut), commits: splitLines(commitsOut), truncated };
   }
@@ -293,7 +303,7 @@ export async function resolveWindow({ repoPath, base, head, pr } = {}) {
   if (pr === undefined || pr === null || pr === '') return { base, head };
   if (!repoPath) throw new Error('resolveWindow requires repoPath when pr is given');
 
-  const args = ['pr', 'view', String(pr), '--json', 'baseRefName,headRefName,title,body'];
+  const args = ['pr', 'view', String(pr), '--json', 'baseRefOid,headRefOid,baseRefName,headRefName,title,body'];
   let stdout;
   try {
     ({ stdout } = await execFileAsync('gh', args, {
@@ -304,15 +314,17 @@ export async function resolveWindow({ repoPath, base, head, pr } = {}) {
   } catch (error) {
     const detail = (error.stderr || error.message || '').trim();
     throw new Error(
-      `gh pr view ${pr} --json baseRefName,headRefName,title,body failed${detail ? `: ${detail}` : ''}`,
+      `gh pr view ${pr} --json baseRefOid,headRefOid,title,body failed${detail ? `: ${detail}` : ''}`,
       { cause: error },
     );
   }
 
   const meta = JSON.parse(stdout);
+  // Object ids, not branch names: a local branch may not exist for a fork PR.
+  // The commits still have to be fetched; collectDiff says so when they are not.
   return {
-    base: meta.baseRefName,
-    head: meta.headRefName,
+    base: meta.baseRefOid || meta.baseRefName,
+    head: meta.headRefOid || meta.headRefName,
     pr: {
       number: Number(pr),
       title: meta.title ?? '',

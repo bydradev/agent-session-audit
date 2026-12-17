@@ -253,19 +253,19 @@ test('resolveWindow reads base, head, title and body from gh', async () => {
     writeFakeGh(
       binDir,
       `printf '%s\\n' "$@" > '${argsFile}'\n` +
-        `printf '%s\\n' '{"baseRefName":"main","headRefName":"feature","title":"Widget","body":"Details"}'`,
+        `printf '%s\\n' '{"baseRefOid":"a1b2c3d","headRefOid":"e4f5a6b","baseRefName":"main","headRefName":"feature","title":"Widget","body":"Details"}'`,
     );
 
     const result = await resolveWindow({ repoPath: binDir, pr: 42 });
 
     assert.deepEqual(result, {
-      base: 'main',
-      head: 'feature',
+      base: 'a1b2c3d',
+      head: 'e4f5a6b',
       pr: { number: 42, title: 'Widget', body: 'Details' },
     });
     assert.deepEqual(
       readFileSync(argsFile, 'utf8').trim().split('\n'),
-      ['pr', 'view', '42', '--json', 'baseRefName,headRefName,title,body'],
+      ['pr', 'view', '42', '--json', 'baseRefOid,headRefOid,baseRefName,headRefName,title,body'],
     );
   });
 });
@@ -275,7 +275,7 @@ test('resolveWindow throws naming the gh command when gh fails', async () => {
     writeFakeGh(binDir, 'echo "no pull requests found" >&2\nexit 1');
     await assert.rejects(
       resolveWindow({ repoPath: binDir, pr: 7 }),
-      /gh pr view 7 --json baseRefName,headRefName,title,body failed: no pull requests found/,
+      /gh pr view 7 --json baseRefOid,headRefOid,title,body failed: no pull requests found/,
     );
   });
 });

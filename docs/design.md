@@ -96,15 +96,16 @@ schema and the evidence rules; a user message with the repository rules, the
 PR claims, the diff and the events.
 
 Tokens are estimated before sending as `ceil(bytes / 4 × 1.25)`: four bytes per
-token with a 10% margin. The API response's `usage` is the actual figure and
+token with a 25% margin. The API response's `usage` is the actual figure and
 is reported next to the estimate.
 
 Savant's context window is 4M tokens. If the estimate plus the output
 allowance exceeds `--max-context`, the run stops with exit code 2 instead of
 trimming. The error offers the two narrowings, chosen by flag:
 
-- `--window <base>..<head>` (or `--pr <number>` with `gh` metadata): keep the
-  events whose timestamps fall between the two commits;
+- `--window <base>..<head>`: keep the events whose timestamps fall between
+  the two commits. `--pr <number>` only fills the diff range and the PR text;
+  add `--window` when the events should be narrowed too;
 - `--lead-only`: keep the lead session and drop its subagents.
 
 The report states which narrowing was used and how many events and bytes were

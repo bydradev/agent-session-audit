@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -179,6 +180,34 @@ test("a run over the context limit stops and offers both narrowings", async () =
   assert.equal(code, 2);
   assert.match(stderr.text, /--window <base>\.\.<head>/);
   assert.match(stderr.text, /--lead-only/);
+});
+
+test("repository rules are redacted before they are packed", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const repo = mkdtempSync(join(tmpdir(), "audit-repo-"));
+  const subq = await fakeSubq(() => [finding()]);
+  const secret = "sk-abcdefghijklmnopqrstuvwxyz012345";
+  try {
+    execFileSync("git", ["-C", repo, "init", "-q"]);
+    writeFileSync(join(repo, "AGENTS.md"), `Never share ${secret} with anyone.\n`);
+    execFileSync("git", ["-C", repo, "add", "."]);
+    execFileSync("git", ["-C", repo, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init"]);
+    const code = await main([FIXTURE, "--repo", repo, "--base-url", subq.baseUrl, "--out", out], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 1);
+    const sent = JSON.stringify(subq.requests[0]);
+    assert.equal(sent.includes(secret), false);
+    assert.match(sent, /REDACTED:api_key/);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    assert.ok(json.redactions.counts.api_key >= 1);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 test("a live run without a key is an error, not a silent skip", async () => {

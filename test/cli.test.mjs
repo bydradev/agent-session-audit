@@ -47,6 +47,7 @@ test("rejects an unknown flag", () => {
 
 test("rejects a malformed window and non-positive numbers", () => {
   assert.throws(() => parseArgs(["--window", "abc", "x"]), /--window/);
+  assert.throws(() => parseArgs(["--window", "a..b", "x"]), /--window needs --repo/);
   assert.throws(() => parseArgs(["--max-context", "0", "x"]), /--max-context/);
   assert.throws(() => parseArgs(["--timeout", "nope", "x"]), /--timeout/);
 });

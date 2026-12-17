@@ -100,6 +100,9 @@ export function parseArgs(argv) {
     }
     window = { base, head };
   }
+  if (window && !v.repo) {
+    throw new AuditError("--window needs --repo: the commit times are read from the repository");
+  }
   return {
     sessions: parsed.positionals,
     repo: v.repo,

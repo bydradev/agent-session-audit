@@ -12,7 +12,7 @@ import {
   readPrText,
   resolveWindow,
 } from "./repo.mjs";
-import { redactEvents } from "./redact.mjs";
+import { redactEvents, redactText } from "./redact.mjs";
 import { buildNarrowingError, packRequest } from "./pack.mjs";
 import { estimateTokens } from "./tokens.mjs";
 import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
@@ -135,6 +135,28 @@ function prText(pr) {
   return [pr?.title, pr?.body].filter(Boolean).join("\n\n");
 }
 
+function mergeCounts(target, counts) {
+  for (const [key, value] of Object.entries(counts ?? {})) target[key] = (target[key] ?? 0) + value;
+  return target;
+}
+
+/** Redacts every packed section, not just the events, and counts it all. */
+function redactContext(context, homeDir) {
+  const counts = {};
+  const rules = context.rules.files.map((file) => {
+    const result = redactText(file.text, { homeDir });
+    mergeCounts(counts, result.counts);
+    return { ...file, text: result.text };
+  });
+  const diff = redactText(context.diff.diff, { homeDir });
+  mergeCounts(counts, diff.counts);
+  const title = redactText(context.pr.title ?? "", { homeDir });
+  mergeCounts(counts, title.counts);
+  const body = redactText(context.pr.body ?? "", { homeDir });
+  mergeCounts(counts, body.counts);
+  return { rules, diff: diff.text, pr: { title: title.text, body: body.text }, counts };
+}
+
 function addUsage(left, right) {
   const sum = { ...left };
   for (const field of ["prompt_tokens", "completion_tokens", "total_tokens"]) {
@@ -230,7 +252,14 @@ export async function runAudit(options, io) {
       "the selected window left no events. Check that --window (or --base/--head) covers the session's timestamps, or drop it.",
     );
   }
-  const redacted = redactEvents(windowed.events, { homeDir: os.homedir() });
+  const homeDir = os.homedir();
+  const redacted = redactEvents(windowed.events, { homeDir });
+  const contextRedacted = redactContext(context, homeDir);
+  const redactionCounts = mergeCounts(mergeCounts({}, redacted.counts), contextRedacted.counts);
+  const redactions = {
+    counts: redactionCounts,
+    total: Object.values(redactionCounts).reduce((sum, count) => sum + count, 0),
+  };
   const narrowing =
     options.window || options.leadOnly
       ? options.window
@@ -247,9 +276,9 @@ export async function runAudit(options, io) {
       : null;
 
   const common = {
-    rules: context.rules.files,
-    diff: context.diff.diff,
-    pr: context.pr,
+    rules: contextRedacted.rules,
+    diff: contextRedacted.diff,
+    pr: contextRedacted.pr,
     maxContext: options.maxContext,
     outputReserve: OUTPUT_RESERVE,
     maxFindings: options.maxFindings,
@@ -268,7 +297,7 @@ export async function runAudit(options, io) {
   if (options.dryRun) {
     printStats(io, {
       stats,
-      redactions: redacted,
+      redactions,
       packed,
       skipped,
       context: {
@@ -295,9 +324,9 @@ export async function runAudit(options, io) {
   const started = Date.now();
   const evidenceContext = {
     events: redacted.events,
-    rules: context.rules.files,
-    diff: context.diff.diff,
-    prText: prText(context.pr),
+    rules: contextRedacted.rules,
+    diff: contextRedacted.diff,
+    prText: prText(contextRedacted.pr),
   };
   const full = await runMany({ packed, options, apiKey, evidenceContext });
 
@@ -308,7 +337,11 @@ export async function runAudit(options, io) {
     );
     for (const budget of options.compareBudgets) {
       if (budget >= transcriptTokens) {
-        cuts.push({ budget, skipped: `the whole transcript is ${nf.format(transcriptTokens)} estimated tokens` });
+        cuts.push({
+          budget,
+          skipped: `the whole transcript is ${nf.format(transcriptTokens)} estimated tokens`,
+          estimate: transcriptTokens,
+        });
         continue;
       }
       const cutPack = packRequest({ ...common, events: redacted.events, budget });
@@ -351,7 +384,7 @@ export async function runAudit(options, io) {
     session: stats,
     sessionFiles: files.map((file) => file.path),
     skipped,
-    redactions: { counts: redacted.counts, total: redacted.total },
+    redactions,
     pack: {
       estimate: packed.estimate,
       includedEvents: packed.includedEvents,
@@ -378,7 +411,7 @@ export async function runAudit(options, io) {
   if (!options.quiet) {
     printStats(io, {
       stats,
-      redactions: redacted,
+      redactions,
       packed,
       skipped,
       context: {

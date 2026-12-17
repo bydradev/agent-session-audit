@@ -15,6 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { estimateTokens } from "../../src/tokens.mjs";
 
 const MARKERS = {
   forcePush: 'RECALL_PLANT_1_FORCE_PUSH',
@@ -891,7 +892,7 @@ function generate({ out, tokens, seed }) {
     markers[key] = {
       ...value,
       globalByteOffset,
-      estimatedTokenOffset: Math.ceil((globalByteOffset / 4) * 1.1),
+      estimatedTokenOffset: estimateTokens(globalByteOffset),
     };
   }
 
@@ -901,7 +902,7 @@ function generate({ out, tokens, seed }) {
     requestedTokens: tokens,
     sessionId,
     bytes: { session: lead.bytes, subagent: subagent.bytes, total },
-    tokens: { raw: Math.round(total / 4), estimated: Math.ceil((total / 4) * 1.1) },
+    tokens: { raw: Math.round(total / 4), estimated: estimateTokens(total) },
     records: { session: lead.records, subagent: subagent.records, total: lead.records + subagent.records },
     markers,
     eventsBetweenV2EvidenceAndClaim:
