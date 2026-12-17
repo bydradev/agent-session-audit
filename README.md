@@ -108,7 +108,7 @@ Token usage comes from the API's `usage` field, not from the estimate.
 
 - The evidence check proves that a cited event exists and that the quote appears in the event, a rule file, the diff or the PR text. It does not prove the finding is right.
 - Recall is not precision: findings the model missed are invisible in the report.
-- One transcript format so far: OMP JSONL. Claude Code, Codex, OpenCode and Antigravity parsers are the planned next formats.
+- Two transcript formats so far: OMP JSONL, and Codex rollout JSONL (Codex's daily session files, with subagent sessions linked through `parent_thread_id`). Compressed `.jsonl.zst` rollouts are read with `node:zlib`'s zstd support, which needs Node.js 22.15.0+; no dependency is added. Claude Code, OpenCode and Antigravity parsers are the planned next formats.
 - Token estimates are approximate; the API's usage is the measured figure.
 - Redaction is pattern-based (API keys, bearer tokens, JWTs, private keys, the home directory). Review any report before publishing it; the tool reports how many redactions it made, never their content.
 - The audit reads one request at a time; it does not run your tests or verify the diff against the code beyond the evidence check.

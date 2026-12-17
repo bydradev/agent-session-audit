@@ -4,9 +4,11 @@
 
 import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, join, sep } from "node:path";
+import * as zlib from "node:zlib";
+import * as codex from "./codex.mjs";
 import * as omp from "./omp.mjs";
 
-export const formats = [omp];
+export const formats = [omp, codex];
 
 /** First registered format that accepts the file, or null. */
 export function detectFormat(filePath, records) {
@@ -17,11 +19,29 @@ export function detectFormat(filePath, records) {
 }
 
 /**
+ * Read a transcript file as UTF-8 text. A .zst rollout is decompressed with
+ * node:zlib's zstd support when the running Node has it (22.15.0+); when it
+ * does not, the error names the Node version needed instead of failing deep
+ * in the zlib call. No dependency is involved.
+ */
+export function readTranscriptText(filePath) {
+  const buffer = readFileSync(filePath);
+  if (!/\.zst$/i.test(filePath)) return buffer.toString("utf8");
+  if (typeof zlib.zstdDecompressSync !== "function") {
+    throw new Error(
+      `Cannot read ${filePath}: it is zstd-compressed and this Node.js ${process.version} has no zstd support in node:zlib. Use Node.js 22.15.0 or newer (24.x is fine), or decompress the rollout first.`,
+    );
+  }
+  return zlib.zstdDecompressSync(buffer).toString("utf8");
+}
+
+/**
  * Read a JSONL file into records. Blank lines are skipped; a malformed line
- * throws an Error naming the file and its line number.
+ * throws an Error naming the file and its line number. .jsonl.zst rollouts
+ * are decompressed first when the running Node supports zstd.
  */
 export function readJsonl(filePath) {
-  return parseJsonl(readFileSync(filePath, "utf8"), filePath);
+  return parseJsonl(readTranscriptText(filePath), filePath);
 }
 
 /**
@@ -30,7 +50,7 @@ export function readJsonl(filePath) {
  * file size in UTF-8 bytes and `format` is the detected format module.
  */
 export function parseTranscriptFile(filePath, { source = "lead" } = {}) {
-  const text = readFileSync(filePath, "utf8");
+  const text = readTranscriptText(filePath);
   const records = parseJsonl(text, filePath);
   const format = detectFormat(filePath, records);
   if (!format) {

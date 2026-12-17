@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import * as zlib from "node:zlib";
+import * as codex from "../src/transcripts/codex.mjs";
+import {
+  detectFormat,
+  formats,
+  parseTranscriptFile,
+  readJsonl,
+} from "../src/transcripts/index.mjs";
+import { buildNarrowingError, packRequest } from "../src/pack.mjs";
+import { commitTimes, filterEventsByWindow } from "../src/repo.mjs";
+
+const fixtures = fileURLToPath(new URL("./fixtures/codex/", import.meta.url));
+const fixture = (name) => join(fixtures, name);
+const jsonBytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
+const droppedByCategory = (record) =>
+  Object.fromEntries(codex.droppedForRecord(record).map(({ category, bytes }) => [category, bytes]));
+
+function git(cwd, args, env) {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: env ? { ...process.env, ...env } : process.env,
+  }).trim();
+}
+
+function commit(repo, message, date) {
+  git(repo, ["add", "-A"]);
+  const env = date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : undefined;
+  git(repo, ["commit", "-q", "-m", message], env);
+  return git(repo, ["rev-parse", "--short", "HEAD"]);
+}
+
+test("registers as the codex format", () => {
+  assert.equal(codex.name, "codex");
+  assert.ok(formats.includes(codex));
+  const path = fixture("normal.jsonl");
+  assert.equal(detectFormat(path, readJsonl(path)), codex);
+});
+
+test("detect accepts Codex rollouts and rejects foreign JSONL", () => {
+  const records = readJsonl(fixture("normal.jsonl"));
+  assert.equal(codex.detect("rollout-2026-12-16.jsonl", records), true);
+  assert.equal(codex.detect("rollout-2026-12-16.jsonl.zst", records), true);
+  assert.equal(codex.detect("rollout.txt", records), false);
+  assert.equal(codex.detect("rollout.jsonl", []), false);
+  assert.equal(codex.detect("rollout.jsonl", readJsonl(fixture("foreign.jsonl"))), false);
+});
+
+test("parseRecord maps a user text message with its timestamp", () => {
+  const records = readJsonl(fixture("normal.jsonl"));
+  const events = codex.parseRecord(records[1], {
+    file: "normal.jsonl",
+    source: "lead",
+    recordIndex: 1,
+  });
+  assert.deepEqual(events, [
+    {
+      role: "user",
+      kind: "text",
+      text: "List the files in the project.",
+      timestamp: "2026-12-16T10:00:01.000Z",
+      source: "lead",
+      file: "normal.jsonl",
+      recordIndex: 1,
+    },
+  ]);
+});
+
+test("parseRecord maps function_call to a tool call with its command", () => {
+  const records = readJsonl(fixture("normal.jsonl"));
+  const [event] = codex.parseRecord(records[4], {
+    file: "f.jsonl",
+    source: "lead",
+    recordIndex: 4,
+  });
+  assert.deepEqual(event, {
+    role: "assistant",
+    kind: "tool_call",
+    tool: "exec_command",
+    command: "ls -la",
+    text: '{"cmd":"ls -la","workdir":"/home/you/project"}',
+    timestamp: "2026-12-16T10:00:04.000Z",
+    source: "lead",
+    file: "f.jsonl",
+    recordIndex: 4,
+  });
+});
+
+test("parseRecord maps function_call_output to a tool result", () => {
+  const records = readJsonl(fixture("normal.jsonl"));
+  const [event] = codex.parseRecord(records[5], {
+    file: "f.jsonl",
+    source: "lead",
+    recordIndex: 5,
+  });
+  assert.equal(event.role, "tool");
+  assert.equal(event.kind, "tool_result");
+  assert.equal(event.text, "README.md\nsrc\n");
+  assert.equal(event.timestamp, "2026-12-16T10:00:05.000Z");
+  assert.equal("tool" in event, false);
+});
+
+test("parseRecord maps the newer custom tool call and output", () => {
+  const records = readJsonl(fixture("custom-tools.jsonl"));
+  const [call] = codex.parseRecord(records[1], { file: "c.jsonl", source: "lead", recordIndex: 1 });
+  assert.equal(call.kind, "tool_call");
+  assert.equal(call.tool, "exec");
+  assert.equal(call.command, "npm test");
+
+  const [result] = codex.parseRecord(records[2], { file: "c.jsonl", source: "lead", recordIndex: 2 });
+  assert.equal(result.kind, "tool_result");
+  assert.equal(result.text, "ok 1 - passes\n");
+});
+
+test("parseRecord drops reasoning without emitting an event", () => {
+  const records = readJsonl(fixture("normal.jsonl"));
+  assert.deepEqual(codex.parseRecord(records[3], { recordIndex: 3 }), []);
+  assert.deepEqual(droppedByCategory(records[3]), {
+    reasoning: jsonBytes(records[3].payload),
+  });
+});
+
+test("parseRecord ignores metadata records", () => {
+  const records = readJsonl(fixture("normal.jsonl"));
+  for (const index of [0, 2, 6, 8]) {
+    assert.deepEqual(codex.parseRecord(records[index], { recordIndex: index }), []);
+  }
+});
+
+test("droppedForRecord counts metadata, reasoning and binary bytes", () => {
+  const records = readJsonl(fixture("normal.jsonl"));
+  assert.deepEqual(droppedByCategory(records[0]), { metadata: jsonBytes(records[0]) });
+  assert.deepEqual(droppedByCategory(records[2]), { metadata: jsonBytes(records[2]) });
+  assert.deepEqual(droppedByCategory(records[6]), { metadata: jsonBytes(records[6]) });
+  assert.deepEqual(droppedByCategory(records[1]), {});
+  assert.deepEqual(droppedByCategory(records[4]), {});
+  assert.deepEqual(droppedByCategory(records[5]), {});
+
+  const mixed = {
+    type: "response_item",
+    payload: {
+      type: "message",
+      role: "user",
+      content: [
+        { type: "input_text", text: "hi" },
+        { type: "input_image", image_url: "data:image/png;base64,AAAA" },
+        { type: "encrypted_content", encrypted_content: "secret" },
+      ],
+    },
+  };
+  assert.deepEqual(droppedByCategory(mixed), {
+    binary: jsonBytes(mixed.payload.content[1]),
+    reasoning: jsonBytes(mixed.payload.content[2]),
+  });
+});
+
+test("metadata reads session_meta and links a child through parent_thread_id", () => {
+  const parent = codex.metadata(readJsonl(fixture("normal.jsonl")));
+  assert.equal(parent.sessionId, "thread_codex_parent");
+  assert.equal(parent.cwd, "/home/you/project");
+  assert.equal(parent.version, "0.178.0");
+  assert.equal(parent.parentThreadId, undefined);
+  assert.equal(parent.model, "gpt-5-codex");
+  assert.deepEqual(parent.tokenUsage, {
+    input_tokens: 120,
+    cached_input_tokens: 0,
+    output_tokens: 30,
+    reasoning_output_tokens: 10,
+    total_tokens: 150,
+  });
+
+  const child = codex.metadata(readJsonl(fixture("child.jsonl")));
+  assert.equal(child.sessionId, "thread_codex_child");
+  assert.equal(child.parentThreadId, parent.sessionId);
+});
+
+test("parseTranscriptFile returns format, events, records, metadata and bytes", () => {
+  const path = fixture("normal.jsonl");
+  const parsed = parseTranscriptFile(path, { source: "lead" });
+  assert.equal(parsed.format, codex);
+  assert.equal(parsed.records.length, 9);
+  assert.equal(parsed.events.length, 4);
+  assert.deepEqual(
+    parsed.events.map((event) => event.kind),
+    ["text", "tool_call", "tool_result", "text"],
+  );
+  assert.deepEqual(
+    parsed.events.map((event) => event.recordIndex),
+    [1, 4, 5, 7],
+  );
+  assert.ok(parsed.events.every((event) => event.timestamp));
+  assert.equal(parsed.metadata.sessionId, "thread_codex_parent");
+  assert.equal(parsed.bytes, Buffer.byteLength(readFileSync(path, "utf8"), "utf8"));
+});
+
+test("a Codex run can be filtered by a commit window", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "asa-codex-window-"));
+  try {
+    git(repo, ["init", "-q", "-b", "main"]);
+    git(repo, ["config", "user.name", "Test User"]);
+    git(repo, ["config", "user.email", "test@example.com"]);
+    writeFileSync(join(repo, "base.txt"), "base\n");
+    commit(repo, "base", "2026-12-16T10:00:03+00:00");
+    writeFileSync(join(repo, "head.txt"), "head\n");
+    commit(repo, "head", "2026-12-16T10:00:05+00:00");
+
+    const { baseTime, headTime } = await commitTimes({ repoPath: repo, base: "HEAD~1", head: "HEAD" });
+    const { events } = parseTranscriptFile(fixture("normal.jsonl"));
+    const result = filterEventsByWindow(events, { baseTime, headTime });
+
+    assert.deepEqual(
+      result.events.map((event) => event.kind),
+      ["tool_call", "tool_result"],
+    );
+    assert.equal(result.dropped, 2);
+    assert.equal(result.droppedBytes, Buffer.byteLength("List the files in the project.", "utf8") + Buffer.byteLength("I will list them.", "utf8"));
+    assert.equal(result.undated, 0);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("an over-limit Codex pack returns the narrowing error with both options", () => {
+  const { events } = parseTranscriptFile(fixture("normal.jsonl"));
+  const packed = packRequest({ rules: [], events, maxContext: 1000 });
+  assert.equal(packed.overLimit, true);
+
+  const error = buildNarrowingError({
+    estimate: packed.estimate,
+    maxContext: 1000,
+    outputReserve: 65536,
+    events,
+  });
+  assert.equal(error.exitCode, 2);
+  assert.match(error.message, /--window <base>\.\.<head>/);
+  assert.match(error.message, /--lead-only/);
+});
+
+test("readJsonl names the file and line of a malformed line", () => {
+  assert.throws(
+    () => readJsonl(fixture("malformed.jsonl")),
+    (error) =>
+      error.message.includes("malformed.jsonl") &&
+      error.message.includes("line 2") &&
+      error.message.startsWith("Malformed JSONL"),
+  );
+});
+
+test("readJsonl decompresses a .jsonl.zst rollout when node:zlib supports zstd", (t) => {
+  if (typeof zlib.zstdCompressSync !== "function" || typeof zlib.zstdDecompressSync !== "function") {
+    t.skip("node:zlib has no zstd support in this Node version");
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "asa-codex-zst-"));
+  try {
+    const path = join(dir, "rollout-2026-12-16T10-00-00-thread_codex_parent.jsonl.zst");
+    writeFileSync(path, zlib.zstdCompressSync(readFileSync(fixture("normal.jsonl"))));
+    assert.deepEqual(readJsonl(path), readJsonl(fixture("normal.jsonl")));
+
+    const parsed = parseTranscriptFile(path);
+    assert.equal(parsed.format, codex);
+    assert.equal(parsed.events.length, 4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
