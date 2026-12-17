@@ -104,7 +104,8 @@ allowance exceeds `--max-context`, the run stops with exit code 2 instead of
 trimming. The error offers the two narrowings, chosen by flag:
 
 - `--window <base>..<head>`: keep the events whose timestamps fall between
-  the two commits. `--pr <number>` only fills the diff range and the PR text;
+  the two commits. `--pr <number>` only fills the diff range and the PR text
+  (it needs the pull request's commits fetched locally);
   add `--window` when the events should be narrowed too;
 - `--lead-only`: keep the lead session and drop its subagents.
 

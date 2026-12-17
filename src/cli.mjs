@@ -13,7 +13,8 @@ Inputs
   --repo <path>            Repository to read agent rules and the diff from.
   --base <rev>             Base commit for the diff (with --head).
   --head <rev>             Head commit for the diff.
-  --pr <number>            Read base, head, title and body from a GitHub PR.
+  --pr <number>            Read base, head, title and body from a GitHub PR
+                           (its commits must be fetched locally).
   --pr-title <text>        PR title, as an extra claim to check.
   --pr-body <text>         PR body, as an extra claim to check.
   --pr-file <path>         Read the PR title and body from a file.

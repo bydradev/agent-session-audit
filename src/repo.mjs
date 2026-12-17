@@ -291,10 +291,12 @@ export function readPrText({ title, body, file } = {}) {
 /**
  * Resolve the comparison window, optionally from a GitHub PR.
  *
- * With `pr`, runs `gh pr view <n> --json baseRefName,headRefName,title,body`
- * in `repoPath` and returns the PR's base and head refs plus
- * `pr: { number, title, body }`. A gh failure throws an error naming the
- * command. Without `pr`, the given `base` and `head` are returned unchanged.
+ * With `pr`, runs `gh pr view <n> --json baseRefOid,headRefOid,title,body`
+ * in `repoPath` and returns the PR's base and head object ids (falling back
+ * to ref names) plus `pr: { number, title, body }`. The commits must be
+ * fetched locally for the diff to work; `collectDiff` says so when they are
+ * not. A gh failure throws an error naming the command. Without `pr`, the
+ * given `base` and `head` are returned unchanged.
  *
  * @param {{ repoPath?: string, base?: string, head?: string, pr?: number|string }} options
  * @returns {Promise<{ base?: string, head?: string, pr?: { number: number, title: string, body: string } }>}
