@@ -3,7 +3,7 @@ import path from "node:path";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { AuditError } from "./errors.mjs";
 import { discoverSessionFiles, parseTranscriptFile } from "./transcripts/index.mjs";
-import { buildEvents } from "./events.mjs";
+import { buildEvents, restoreMissingReferences } from "./events.mjs";
 import {
   collectDiff,
   collectRules,
@@ -252,8 +252,12 @@ export async function runAudit(options, io) {
       "the selected window left no events. Check that --window (or --base/--head) covers the session's timestamps, or drop it.",
     );
   }
+  // The window runs after dedupe, so a kept reference may point outside it.
+  const restored = options.window
+    ? restoreMissingReferences(windowed.events, events)
+    : { events: windowed.events, restored: 0 };
   const homeDir = os.homedir();
-  const redacted = redactEvents(windowed.events, { homeDir });
+  const redacted = redactEvents(restored.events, { homeDir });
   const contextRedacted = redactContext(context, homeDir);
   const redactionCounts = mergeCounts(mergeCounts({}, redacted.counts), contextRedacted.counts);
   const redactions = {
@@ -267,6 +271,7 @@ export async function runAudit(options, io) {
             kind: "window",
             droppedEvents: windowed.dropped ?? 0,
             droppedBytes: windowed.droppedBytes ?? 0,
+            restoredReferences: restored.restored,
           }
         : {
             kind: "lead-only",

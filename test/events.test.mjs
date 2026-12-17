@@ -9,6 +9,7 @@ import {
   EVENT_OVERHEAD_BYTES,
   MIN_REFERENCE_BYTES,
   numberEvents,
+  restoreMissingReferences,
 } from "../src/events.mjs";
 import { readJsonl } from "../src/transcripts/index.mjs";
 
@@ -108,6 +109,35 @@ test("buildEvents references an identical repeated tool output", () => {
   assert.equal(events[3].text, `[output identical to ${events[1].id}]`);
   assert.equal(stats.keptBytes, textBytes(events) + events.length * EVENT_OVERHEAD_BYTES);
   assert.equal(stats.inputBytes, statSync(path).size - records.length);
+
+  // The window runs after dedupe: if the original is cut away, the output is
+  // restored instead of being lost with the reference.
+  const restored = restoreMissingReferences([events[3]], events);
+  assert.equal(restored.restored, 1);
+  assert.equal(restored.events[0].text, output);
+  assert.equal(restored.events[0].restored_ref, events[1].id);
+  assert.equal(restored.events[0].ref, undefined);
+  const untouched = restoreMissingReferences([events[1], events[3]], events);
+  assert.equal(untouched.restored, 0);
+  assert.equal(untouched.events[1].ref, events[1].id);
+});
+
+test("buildEvents matches base64 data with parameters and wrapped bodies", () => {
+  const payload = "QUJDREVGR0hJSktMTU5PUA==";
+  const text = `Screenshot: data:image/png;charset=utf-8;base64,${payload}\n${payload} done`;
+  const records = [
+    {
+      type: "message",
+      message: {
+        role: "toolResult",
+        toolName: "bash",
+        content: [{ type: "text", text }],
+      },
+    },
+  ];
+  const { events, stats } = buildEvents([{ path: "inline.jsonl", source: "lead", records }]);
+  assert.equal(events[0].text, "Screenshot: [base64 data dropped] done");
+  assert.ok(stats.dropped.binary > 0);
 });
 
 test("buildEvents drops reasoning, binary blocks and inline base64", () => {

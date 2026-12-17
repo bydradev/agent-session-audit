@@ -82,14 +82,20 @@ export function redactText(text, { homeDir } = {}) {
 export function redactEvents(events, { homeDir } = {}) {
   const counts = {};
   let total = 0;
-
-  const redacted = events.map((event) => {
-    const result = redactText(event.text, { homeDir });
+  const tally = (result) => {
     for (const [category, count] of Object.entries(result.counts)) {
       counts[category] = (counts[category] ?? 0) + count;
       total += count;
     }
-    return { ...event, text: result.text };
+    return result.text;
+  };
+
+  const redacted = events.map((event) => {
+    const next = { ...event, text: tally(redactText(event.text, { homeDir })) };
+    // The event label is rendered into the prompt too, so it is data as well.
+    if (typeof event.tool === "string") next.tool = tally(redactText(event.tool, { homeDir }));
+    if (typeof event.command === "string") next.command = tally(redactText(event.command, { homeDir }));
+    return next;
   });
 
   return { events: redacted, counts, total };

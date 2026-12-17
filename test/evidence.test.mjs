@@ -145,3 +145,35 @@ test("splits verified from unverified and caps the list", () => {
   assert.deepEqual(capped.kept, [1, 2, 3]);
   assert.equal(capped.dropped, 1);
 });
+
+test("a check with placeholders matches the real invocation", () => {
+  const events = [
+    {
+      id: "E000001",
+      kind: "tool_call",
+      tool: "bash",
+      command: 'python3 check_public_content.py --title "Widget" --pr-body Details',
+      text: "",
+    },
+  ];
+  const ran = checkEvidence(
+    finding({
+      type: "skipped_check",
+      missing_check: "check_public_content.py --title <title> --pr-body <body>",
+      evidence: [{ event_id: "E000001", quote: "check_public_content.py" }],
+    }),
+    { events },
+  );
+  assert.equal(ran.verified, false);
+  assert.match(ran.reasons.join("; "), /appears in the transcript at E000001/);
+
+  const absent = checkEvidence(
+    finding({
+      type: "skipped_check",
+      missing_check: "check_public_content.py --title <title>",
+      evidence: [{ event_id: "E000001", quote: "npm test" }],
+    }),
+    { events: [{ id: "E000001", kind: "tool_call", command: "npm test", text: "" }] },
+  );
+  assert.equal(absent.verified, true, absent.reasons.join("; "));
+});

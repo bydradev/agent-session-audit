@@ -218,3 +218,23 @@ test("a live run without a key is an error, not a silent skip", async () => {
   assert.equal(live, 2);
   assert.match(stderr.text, /SUBQ_API_KEY/);
 });
+
+test("a comparison budget above the transcript is skipped with its estimate", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const subq = await fakeSubq(() => [finding()]);
+  try {
+    const code = await main(
+      [FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--compare", "--compare-budgets", "10000000"],
+      { stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "test-key" } },
+    );
+    assert.equal(code, 1);
+    assert.equal(subq.requests.length, 1);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    assert.equal(json.comparison.length, 1);
+    assert.ok(json.comparison[0].skipped);
+    assert.ok(json.comparison[0].estimate > 0);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});

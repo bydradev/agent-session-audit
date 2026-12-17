@@ -111,3 +111,22 @@ test("redactEvents returns empty counts for no events", () => {
   const result = redactEvents([], { homeDir });
   assert.deepEqual(result, { events: [], counts: {}, total: 0 });
 });
+
+test("redacts the event label fields too", () => {
+  const { events, counts, total } = redactEvents(
+    [
+      {
+        id: "E000001",
+        text: "ok",
+        tool: "sk-abcdefghijklmnopqrstuvwxyz012345",
+        command: "curl -H 'authorization: bearer abcdefghijklmnopqrstuvwxyz'",
+      },
+    ],
+    { homeDir: "/Users/you" },
+  );
+  assert.equal(events[0].tool.includes("sk-"), false);
+  assert.equal(events[0].command.includes("abcdefghijklmnopqrstuvwxyz"), false);
+  assert.ok(counts.api_key >= 1);
+  assert.ok(counts.bearer >= 1);
+  assert.ok(total >= 2);
+});

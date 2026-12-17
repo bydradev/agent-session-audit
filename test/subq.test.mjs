@@ -169,3 +169,18 @@ test("a stream without a usage chunk reports no usage instead of inventing it", 
   assert.deepEqual(result.usage, {});
   assert.equal(result.findings.length, 1);
 });
+
+test("retries a stream that fails mid-body", async () => {
+  const { baseUrl, requests } = await fakeSubq((body, request, response, count, send) => {
+    if (count === 1) {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "{" } }] })}\n\n`);
+      response.destroy();
+      return;
+    }
+    send(200, okPayload());
+  });
+  const result = await callSavant({ apiKey: "k", baseUrl, messages, retryDelayMs: 1 });
+  assert.equal(requests.length, 2);
+  assert.equal(result.findings.length, 1);
+});

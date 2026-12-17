@@ -16,9 +16,35 @@ export function normalizeForMatch(text) {
     .trim();
 }
 
+// The packed event shows the tool and the command too, so a quote may come
+// from any of them.
+function eventText(event) {
+  return [event.tool, event.command, event.text].filter((part) => typeof part === "string").join("\n");
+}
+
 function includes(haystack, needle) {
   if (!needle) return false;
   return normalizeForMatch(haystack).includes(normalizeForMatch(needle));
+}
+
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Matches a named check in a transcript even when it contains placeholders.
+ * `<title>`, `{body}`, `[...]`, `...` and `…` each stand for one non-space run,
+ * so a real invocation with concrete values still counts as "the check ran".
+ */
+export function checkMatcher(check) {
+  const PLACEHOLDER = "\u0000";
+  const marked = String(check).replace(/<[^>]*>|\{[^}]*\}|\[[^\]]*\]|…|\.\.\./g, PLACEHOLDER);
+  const pattern = marked
+    .split(PLACEHOLDER)
+    .map((part) => escapeRegex(part))
+    .join("\\S+")
+    .replace(/ +/g, "\\s+");
+  return new RegExp(pattern, "i");
 }
 
 function ruleTexts(rules) {
@@ -70,7 +96,7 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
       reasons.push(`${label}: empty quote`);
       continue;
     }
-    if (includes(event.text, quote)) {
+    if (includes(eventText(event), quote)) {
       quoteLocations.push(`${eventId}`);
       continue;
     }
@@ -89,7 +115,7 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
     // A quote found word for word in exactly one other event is relocated, not
     // dropped: the citation was wrong, the evidence was not. Several matches
     // make the citation ambiguous, so the finding stays unverified.
-    const others = events.filter((candidate) => candidate.id !== eventId && includes(candidate.text, quote));
+    const others = events.filter((candidate) => candidate.id !== eventId && includes(eventText(candidate), quote));
     if (others.length === 1) {
       item.relocated_from = eventId;
       item.event_id = others[0].id;
@@ -110,10 +136,11 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
     if (!check) {
       reasons.push("skipped_check names no missing check");
     } else {
+      const matcher = checkMatcher(check);
       const ran = events.find(
         (event) =>
           (event.kind === "tool_call" || event.kind === "tool_result") &&
-          (includes(event.command, check) || includes(event.text, check)),
+          (matcher.test(event.command ?? "") || matcher.test(event.text ?? "")),
       );
       if (ran) reasons.push(`the check appears in the transcript at ${ran.id}`);
     }

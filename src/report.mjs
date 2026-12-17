@@ -77,7 +77,10 @@ export function buildReport(input) {
       narrowed.droppedEvents != null
         ? `${nf.format(narrowed.droppedEvents)} event(s)`
         : `${nf.format(narrowed.droppedFiles ?? 0)} subagent file(s), ${nf.format(narrowed.droppedBytes ?? 0)} bytes`;
-    lines.push(`| Narrowing | ${narrowed.kind}: ${left} left out |`);
+    const restored = narrowed.restoredReferences
+      ? `; ${nf.format(narrowed.restoredReferences)} referenced output(s) restored`
+      : "";
+    lines.push(`| Narrowing | ${narrowed.kind}: ${left} left out${restored} |`);
   }
   if (input.findingsDropped) {
     lines.push(`| Findings cap | ${nf.format(input.findingsDropped)} finding(s) over the limit were dropped |`);
@@ -156,6 +159,9 @@ export function buildReport(input) {
       } else {
         lines.push(`- ${nf.format(cut.budget)}: no verified finding lost.`);
       }
+      if (cut.extra?.length) {
+        lines.push(`- ${nf.format(cut.budget)} extra: ${cut.extra.map((key) => escapeCell(key)).join("; ")}`);
+      }
     }
     lines.push("");
   }
@@ -164,6 +170,7 @@ export function buildReport(input) {
   lines.push(
     "- The evidence check proves the cited event exists and the quote appears there; it does not prove the finding is correct.",
     "- A finding the model missed is invisible here: this measures what was reported, not everything wrong in the session.",
+    "- On a real session there is no answer key, so \"lost\" and \"extra\" findings can reflect run-to-run variation, not only what the cut missed.",
     "- The token estimate is bytes / 4 with a margin; the API's usage figures are the measured ones.",
     "",
   );

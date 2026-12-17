@@ -2,8 +2,8 @@
 // { name, detect(filePath, records), parseRecord(record, context),
 //   droppedForRecord(record), metadata(records) }.
 
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, extname, join, sep } from "node:path";
 import * as omp from "./omp.mjs";
 
 export const formats = [omp];
@@ -84,6 +84,15 @@ export function discoverSessionFiles(inputPath) {
   const chosen = leads[0];
 
   const sessionIds = [chosen.meta.sessionId, sessionIdFromPath(chosen.path)].filter(Boolean);
+  for (const id of sessionIds) {
+    if (!isSafeSessionId(id)) {
+      throw new Error(`Unsafe session id ${JSON.stringify(id)} in ${chosen.path}`);
+    }
+    const dir = join(inputPath, id);
+    if (isDirectory(dir) && !containsPath(inputPath, dir)) {
+      throw new Error(`Session directory ${dir} escapes ${inputPath}`);
+    }
+  }
   const childDir = sessionIds.map((id) => join(inputPath, id)).find(isDirectory);
 
   const children = childDir
@@ -130,6 +139,18 @@ function isDirectory(path) {
 }
 
 // <timestamp>_<id>.jsonl
+// A session id is one path segment taken from file content, so it must not be
+// able to point outside the project directory.
+function isSafeSessionId(id) {
+  return typeof id === "string" && /^[A-Za-z0-9._-]+$/.test(id) && id !== "." && id !== "..";
+}
+
+function containsPath(parent, child) {
+  const root = realpathSync(parent);
+  const target = realpathSync(child);
+  return target === root || target.startsWith(root + sep);
+}
+
 function sessionIdFromPath(path) {
   const base = basename(path, extname(path));
   const separator = base.indexOf("_");

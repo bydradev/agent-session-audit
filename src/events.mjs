@@ -123,3 +123,27 @@ function jsonBytes(value) {
   const json = JSON.stringify(value);
   return json === undefined ? 0 : Buffer.byteLength(json, "utf8");
 }
+
+/**
+ * A timestamp window runs after dedupe, so a kept event can reference an
+ * output whose original event was cut away. Restore the original text for
+ * those, and report how many.
+ *
+ * @param {object[]} events windowed events
+ * @param {object[]} original events before the window
+ * @returns {{ events: object[], restored: number }}
+ */
+export function restoreMissingReferences(events, original) {
+  const present = new Set(events.map((event) => event.id));
+  const byId = new Map(original.map((event) => [event.id, event]));
+  let restored = 0;
+  const out = events.map((event) => {
+    if (!event.ref || present.has(event.ref)) return event;
+    const source = byId.get(event.ref);
+    if (!source) return event;
+    restored += 1;
+    const { ref, ...rest } = event;
+    return { ...rest, restored_ref: ref, text: source.text };
+  });
+  return { events: out, restored };
+}

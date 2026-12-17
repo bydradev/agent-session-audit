@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -114,6 +114,27 @@ test("a non-transcript file in a child session folder is skipped, not fatal", as
     assert.equal(skipped.length, 1);
     assert.match(skipped[0].path, /changes\.jsonl$/);
     assert.ok(skipped[0].bytes > 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the generator refuses to delete a directory it did not create", () => {
+  const dir = mkdtempSync(join(tmpdir(), "recall-guard-"));
+  try {
+    writeFileSync(join(dir, "keep.txt"), "keep");
+    let failure = null;
+    try {
+      execFileSync(process.execPath, [GENERATOR, "--out", dir, "--tokens", "1000", "--seed", "1"], {
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+    } catch (error) {
+      failure = error;
+    }
+    assert.ok(failure, "the generator should refuse");
+    assert.match(String(failure.stderr), /refusing to replace/);
+    assert.ok(existsSync(join(dir, "keep.txt")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
