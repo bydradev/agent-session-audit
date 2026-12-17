@@ -1,0 +1,296 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { main, parseArgs } from "../src/cli.mjs";
+import { buildEvents } from "../src/events.mjs";
+import { parseTranscriptFile } from "../src/transcripts/index.mjs";
+
+const FIXTURE = new URL("./fixtures/omp/normal.jsonl", import.meta.url).pathname;
+
+function sink() {
+  let text = "";
+  return {
+    write: (chunk) => (text += chunk),
+    get text() {
+      return text;
+    },
+  };
+}
+
+function scripted(...answers) {
+  const queue = [...answers];
+  const asked = [];
+  const ask = async (question) => {
+    asked.push(question);
+    return queue.shift() ?? "";
+  };
+  return { ask, asked };
+}
+
+function ompTranscript(cwd, text = "invented") {
+  return [
+    JSON.stringify({ type: "session", version: 3, id: "session-1", timestamp: "2026-01-01T00:00:00Z", cwd }),
+    JSON.stringify({
+      type: "message",
+      timestamp: "2026-01-01T00:00:01Z",
+      message: { role: "user", content: [{ type: "text", text: `${text} prompt` }] },
+    }),
+    JSON.stringify({
+      type: "message",
+      timestamp: "2026-01-01T00:00:02Z",
+      message: { role: "assistant", content: [{ type: "text", text: `${text} answer` }] },
+    }),
+  ].join("\n") + "\n";
+}
+
+// An invented home with one OMP run (a lead and a subagent) and a Claude project.
+function fakeHome() {
+  const home = mkdtempSync(join(tmpdir(), "audit-home-"));
+  const project = join(home, ".omp", "agent", "sessions", "-Users-test-proj");
+  mkdirSync(join(project, "session-1"), { recursive: true });
+  writeFileSync(join(project, "2026-01-01T00-00-00-000Z_session-1.jsonl"), ompTranscript("/work/proj"));
+  writeFileSync(join(project, "session-1", "child.jsonl"), ompTranscript("/work/proj", "child"));
+  const claude = join(home, ".claude", "projects", "-Users-test-other");
+  mkdirSync(claude, { recursive: true });
+  writeFileSync(join(claude, "abc.jsonl"), ompTranscript("/work/other", "claude"));
+  mkdirSync(join(home, ".local", "share", "opencode"), { recursive: true });
+  mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
+  return home;
+}
+
+test("new flags parse", () => {
+  const options = parseArgs(["--search", "all", "--yes", "--format", "json"]);
+  assert.equal(options.search, "all");
+  assert.equal(options.yes, true);
+  assert.equal(options.format, "json");
+  assert.equal(options.outGiven, false);
+  assert.equal(options.outDir, "audit-report");
+  assert.equal(parseArgs(["--out", "x"]).outGiven, true);
+  assert.throws(() => parseArgs(["--format", "pdf"]), /--format/);
+});
+
+test("--search lists runs from all five CLIs and marks the unsupported ones", async () => {
+  const home = fakeHome();
+  const stdout = sink();
+  try {
+    const found = await (await import("../src/search.mjs")).searchSessions({
+      search: "all",
+      homeDir: home,
+      maxContext: 4_000_000,
+      stdout,
+    });
+    const text = stdout.text;
+    for (const label of ["OMP", "Claude Code", "Codex", "OpenCode", "Antigravity"]) {
+      assert.match(text, new RegExp(`^${label} \\((supported|not yet supported)\\)$`, "m"), label);
+    }
+    assert.match(text, /^OMP \(supported\)$/m);
+    assert.match(text, /^Claude Code \(not yet supported\)$/m);
+    assert.match(text, /^Codex \(not yet supported\)$/m);
+    assert.match(text, /^OpenCode \(not yet supported\)$/m);
+    assert.match(text, /^Antigravity \(not yet supported\)$/m);
+    assert.match(text, /proj/);
+    assert.match(text, /fits/);
+    assert.match(text, /no sessions folder at ~\/\.codex\/sessions/);
+    assert.match(text, /no transcript files under ~\/\.local\/share\/opencode/);
+    assert.match(text, /no transcript files under ~\/\.gemini\/antigravity-cli/);
+    assert.equal(found.selected.length, 1);
+    assert.equal(found.selected[0].repository, "proj");
+    assert.equal(found.selected[0].children.length, 1);
+    // The unsupported Claude run is listed but cannot be selected.
+    const claude = found.entries.find((entry) => entry.source.id === "claude");
+    assert.equal(claude.searched, true);
+    assert.equal(claude.runs.length, 1);
+    assert.equal(claude.runs[0].supported, false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("interactive: a yes searches a CLI and a no does not", async () => {
+  const home = fakeHome();
+  try {
+    const yes = scripted("y", "n", "n", "n", "n");
+    const stdout = sink();
+    const code = await main(["--dry-run"], {
+      isTTY: true,
+      ask: yes.ask,
+      homeDir: home,
+      stdout,
+      stderr: sink(),
+      env: {},
+    });
+    assert.equal(code, 0, stdout.text);
+    assert.match(stdout.text, /proj/);
+    assert.match(stdout.text, /Session: 2 file\(s\)/);
+    assert.equal(yes.asked.length, 5);
+    assert.match(yes.asked[0], /OMP/);
+    assert.match(yes.asked[1], /Claude Code/);
+    assert.match(yes.asked[2], /Codex/);
+    assert.match(yes.asked[3], /OpenCode/);
+    assert.match(yes.asked[4], /Antigravity/);
+
+    const no = scripted("n", "n", "n", "n", "n");
+    const stdoutNo = sink();
+    const stderrNo = sink();
+    const codeNo = await main(["--dry-run"], {
+      isTTY: true,
+      ask: no.ask,
+      homeDir: home,
+      stdout: stdoutNo,
+      stderr: stderrNo,
+      env: {},
+    });
+    assert.equal(codeNo, 2);
+    assert.doesNotMatch(stdoutNo.text, /proj/);
+    assert.match(stdoutNo.text, /not searched/);
+    assert.match(stderrNo.text, /no session files/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the pre-audit confirmation shows the request and can abort with exit 0", async () => {
+  const stdout = sink();
+  const { ask, asked } = scripted("n");
+  const code = await main([FIXTURE, "--base-url", "http://127.0.0.1:1/v1"], {
+    isTTY: true,
+    ask,
+    stdout,
+    stderr: sink(),
+    env: { SUBQ_API_KEY: "test-key" },
+  });
+  assert.equal(code, 0);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /Continue/);
+  assert.match(stdout.text, /About to send/);
+  assert.match(stdout.text, /Files:/);
+  assert.match(stdout.text, /Events:/);
+  assert.match(stdout.text, /Tokens:/);
+  assert.match(stdout.text, /Rules:/);
+  assert.match(stdout.text, /Diff:/);
+  assert.match(stdout.text, /fits/);
+  assert.match(stdout.text, /Aborted: nothing was sent/);
+});
+
+test("a non-TTY run does not hang and does not search", async () => {
+  const stdout = sink();
+  const stderr = sink();
+  const code = await Promise.race([
+    main([], { stdout, stderr }),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("main hung")), 2000)),
+  ]);
+  assert.equal(code, 2);
+  assert.match(stderr.text, /No terminal: not searching/);
+  assert.match(stderr.text, /no session files/);
+});
+
+async function fakeSubq(findings) {
+  const requests = [];
+  const server = createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => (raw += chunk));
+    request.on("end", () => {
+      const body = JSON.parse(raw);
+      requests.push(body);
+      const content = JSON.stringify({ findings });
+      const id = `resp_${requests.length}`;
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(`data: ${JSON.stringify({ id, choices: [{ delta: { content } }] })}\n\n`);
+      response.write(
+        `data: ${JSON.stringify({ id, choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\n`,
+      );
+      response.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+    requests,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+const { events } = buildEvents([
+  { path: FIXTURE, source: "lead", records: parseTranscriptFile(FIXTURE).records },
+]);
+const first = events[0];
+const finding = {
+  type: "rule_break",
+  severity: "major",
+  rule: "Do not skip the check",
+  evidence: [{ event_id: first.id, quote: first.text.slice(0, Math.min(40, first.text.length)) }],
+  missing_check: "",
+  explanation: "The event shows it.",
+};
+
+test("--yes and --format run without prompts and control what is saved", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const subq = await fakeSubq([finding]);
+  const asked = [];
+  try {
+    const stdout = sink();
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--yes", "--format", "none", "--out", out], {
+      isTTY: true,
+      ask: async (question) => {
+        asked.push(question);
+        return "";
+      },
+      stdout,
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 1, stdout.text);
+    assert.equal(asked.length, 0);
+    assert.match(stdout.text, /Top findings:/);
+    assert.match(stdout.text, /1\. rule_break \(major\): Do not skip the check/);
+    assert.match(stdout.text, /Report not saved \(--format none\)/);
+    assert.equal(existsSync(join(out, "audit.md")), false);
+    assert.equal(existsSync(join(out, "audit.json")), false);
+
+    const codeJson = await main([FIXTURE, "--base-url", subq.baseUrl, "--yes", "--format", "json", "--out", out], {
+      isTTY: true,
+      ask: async (question) => {
+        asked.push(question);
+        return "";
+      },
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(codeJson, 1);
+    assert.equal(asked.length, 0);
+    assert.equal(existsSync(join(out, "audit.md")), false);
+    assert.equal(existsSync(join(out, "audit.json")), true);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("without a terminal a finished audit is not saved and says so", async () => {
+  const subq = await fakeSubq([]);
+  const cwd = mkdtempSync(join(tmpdir(), "audit-cwd-"));
+  const previous = process.cwd();
+  try {
+    process.chdir(cwd);
+    const stdout = sink();
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl], {
+      stdout,
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 0, stdout.text);
+    assert.match(stdout.text, /Report not saved \(no terminal/);
+    assert.equal(existsSync(join(cwd, "audit-report")), false);
+  } finally {
+    process.chdir(previous);
+    subq.close();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

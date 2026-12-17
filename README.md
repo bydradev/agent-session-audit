@@ -30,6 +30,12 @@ node bin/agent-session-audit.mjs \
 
 That writes `audit-report/audit.md` and `audit-report/audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error). Add `--compare` for the 200K/1M comparison, `--runs N` to repeat every arm and merge the findings, `--dry-run` to parse and pack without calling Savant, and `--help` for every flag.
 
+### Finding a session
+
+Run it with no session arguments and it asks, per CLI (OMP, Claude Code, Codex, OpenCode, Antigravity), whether to search that CLI's session folder, then lists the runs found: date, repository, size and whether each fits the 4M limit, from file metadata only. Nothing is searched without a yes, and a CLI without a transcript parser is listed as `not yet supported`. `--search <cli,...|all>` answers the same questions from the command line.
+
+Before anything is sent the CLI shows the request (files, events, estimated tokens, rules, diff, whether it fits) and asks to continue; `--yes` skips that. After the run it prints the counts and the top findings, then asks what to save; `--format <md|json|both|none>` and `--out` answer that without a prompt. Without a terminal it does not search or save unless a flag says to.
+
 ## Recall fixture
 
 `fixtures/recall/generate.mjs` writes an invented OMP session with five planted violations, a matching repository and a two-commit history, deterministically:

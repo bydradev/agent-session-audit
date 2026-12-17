@@ -1,6 +1,9 @@
 import { parseArgs as parseNodeArgs } from "node:util";
+import os from "node:os";
 import { AuditError } from "./errors.mjs";
 import { runAudit } from "./audit.mjs";
+import { createPrompter } from "./interactive.mjs";
+import { searchSessions } from "./search.mjs";
 
 export const USAGE = `Usage: agent-session-audit [options] <session-file-or-dir>...
 
@@ -10,6 +13,10 @@ transcript with SubQ Savant.
 Inputs
   <session...>             One or more session transcript files (a lead session
                            plus its subagent sessions), or a session directory.
+  (no session arguments)   Ask per CLI whether to search its session folder,
+                           then list the runs found.
+  --search <cli,...|all>   Search these CLIs' session folders instead (omp,
+                           claude, codex, opencode, antigravity; all = every CLI).
   --repo <path>            Repository to read agent rules and the diff from.
   --base <rev>             Base commit for the diff (with --head).
   --head <rev>             Head commit for the diff.
@@ -39,6 +46,10 @@ Output
   --compare-budgets <csv>  Token budgets for --compare (default 200000,1000000).
   --dry-run, --estimate-only
                            Parse, redact and pack; print sizes; make no API call.
+  --yes                    Send without the pre-audit confirmation.
+  --format <md|json|both|none>
+                           What to save after the audit (default: ask; none
+                           without a terminal). --out implies both.
   --quiet                  Only the summary line.
   --verbose                Print per-stage statistics.
   --help                   Show this help.
@@ -63,7 +74,10 @@ const OPTIONS = {
   runs: { type: "string", default: "1" },
   timeout: { type: "string", default: "1800" },
   effort: { type: "string", default: "high" },
-  out: { type: "string", default: "audit-report" },
+  search: { type: "string" },
+  yes: { type: "boolean", default: false },
+  format: { type: "string" },
+  out: { type: "string" },
   json: { type: "string" },
   compare: { type: "boolean", default: false },
   "compare-budgets": { type: "string", default: "200000,1000000" },
@@ -104,6 +118,9 @@ export function parseArgs(argv) {
   if (window && !v.repo) {
     throw new AuditError("--window needs --repo: the commit times are read from the repository");
   }
+  if (v.format && !["md", "json", "both", "none"].includes(v.format)) {
+    throw new AuditError(`--format must be md, json, both or none, got ${JSON.stringify(v.format)}`);
+  }
   return {
     sessions: parsed.positionals,
     repo: v.repo,
@@ -122,7 +139,11 @@ export function parseArgs(argv) {
     runs: positiveInt(v.runs, "runs"),
     timeoutSeconds: positiveInt(v.timeout, "timeout"),
     effort: v.effort,
-    outDir: v.out,
+    search: v.search ?? null,
+    yes: v.yes,
+    format: v.format ?? null,
+    outDir: v.out ?? "audit-report",
+    outGiven: v.out !== undefined,
     jsonPath: v.json,
     compare: v.compare,
     compareBudgets: v["compare-budgets"].split(",").map((s) => positiveInt(s.trim(), "compare-budgets")),
@@ -138,6 +159,8 @@ export async function main(argv, io = {}) {
   const cwd = io.cwd ?? process.cwd();
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
+  const prompter = createPrompter({ ...io, stdout });
+  const runIo = { ...io, env, cwd, stdout, stderr, prompter };
   let options;
   try {
     options = parseArgs(argv);
@@ -145,10 +168,27 @@ export async function main(argv, io = {}) {
       stdout.write(USAGE);
       return 0;
     }
+    if (options.search && options.sessions.length > 0) {
+      throw new AuditError("pass either session files or --search, not both");
+    }
+    if (options.sessions.length === 0) {
+      if (options.search || prompter) {
+        const found = await searchSessions({
+          search: options.search,
+          prompter,
+          homeDir: io.homeDir ?? os.homedir(),
+          maxContext: options.maxContext,
+          stdout,
+        });
+        options = { ...options, sessions: found.inputs };
+      } else {
+        stderr.write("No terminal: not searching for sessions; pass --search <cli,...|all> or session files.\n");
+      }
+    }
     if (options.sessions.length === 0) {
       throw new AuditError("no session files given; pass one or more session transcripts or a session directory");
     }
-    const result = await runAudit(options, { env, cwd, stdout, stderr });
+    const result = await runAudit(options, runIo);
     return result.exitCode;
   } catch (error) {
     if (error instanceof AuditError || Number.isInteger(error?.exitCode)) {
@@ -157,5 +197,7 @@ export async function main(argv, io = {}) {
     }
     stderr.write(`agent-session-audit: unexpected error: ${error?.stack ?? error}\n`);
     return 2;
+  } finally {
+    prompter?.close();
   }
 }
