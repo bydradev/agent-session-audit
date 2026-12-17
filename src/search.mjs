@@ -4,13 +4,13 @@
 // and the cwd recorded in a session header (shown as a repository basename,
 // never a full local path, and never transcript content).
 
-import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { AuditError } from "./errors.mjs";
 import { askYesNo } from "./interactive.mjs";
 import { OUTPUT_RESERVE } from "./subq.mjs";
 import { estimateTokens } from "./tokens.mjs";
-import { formats } from "./transcripts/index.mjs";
+import { containsPath, formats, isSafeSessionId } from "./transcripts/index.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 const DISPLAY_LIMIT = 20;
@@ -167,7 +167,7 @@ function makeRun(source, { lead, children = [], fallbackRepository = "unknown" }
     supported: hasParser(source.id),
     lead,
     children,
-    repository: cwd ? basename(cwd) : fallbackRepository,
+    repository: cwd ? basename(cwd.replace(/\\/g, "/")) : fallbackRepository,
     mtimeMs: info.mtimeMs,
     bytes,
     tokens,
@@ -179,7 +179,14 @@ function makeRun(source, { lead, children = [], fallbackRepository = "unknown" }
 function childFiles(lead) {
   const id = sessionIdFromName(lead);
   if (!id) return [];
-  return jsonlFiles(join(dirname(lead), id), { recursive: true }).map((path) => ({
+  // The id comes from a file name, so it is untrusted: one safe segment, and
+  // the directory must stay inside the project.
+  if (!isSafeSessionId(id)) throw new AuditError(`Unsafe session id in ${basename(lead)}`);
+  const root = dirname(lead);
+  const dir = join(root, id);
+  if (!existsSync(dir)) return [];
+  if (!containsPath(root, dir)) throw new AuditError(`Session directory escapes ${root}`);
+  return jsonlFiles(dir, { recursive: true }).map((path) => ({
     path,
     name: basename(path, ".jsonl"),
   }));
@@ -299,8 +306,11 @@ function jsonlFiles(dir, { recursive = false } = {}) {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    // An absent optional directory is empty; an unreadable one is a failure,
+    // not an empty subagent list.
+    if (error.code === "ENOENT") return [];
+    throw error;
   }
   const files = [];
   for (const entry of entries) {

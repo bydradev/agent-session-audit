@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -273,7 +273,7 @@ test("--yes and --format run without prompts and control what is saved", async (
   }
 });
 
-test("without a terminal a finished audit is not saved and says so", async () => {
+test("without a terminal a finished audit writes both reports, as before", async () => {
   const subq = await fakeSubq([]);
   const cwd = mkdtempSync(join(tmpdir(), "audit-cwd-"));
   const previous = process.cwd();
@@ -286,11 +286,48 @@ test("without a terminal a finished audit is not saved and says so", async () =>
       env: { SUBQ_API_KEY: "test-key" },
     });
     assert.equal(code, 0, stdout.text);
-    assert.match(stdout.text, /Report not saved \(no terminal/);
-    assert.equal(existsSync(join(cwd, "audit-report")), false);
+    assert.match(stdout.text, /Report: .*audit\.md and .*audit\.json/);
+    assert.equal(existsSync(join(cwd, "audit-report", "audit.md")), true);
+    assert.equal(existsSync(join(cwd, "audit-report", "audit.json")), true);
   } finally {
     process.chdir(previous);
     subq.close();
     rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("top findings are redacted before they reach the terminal", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const leaked = "sk-abcdefghijklmnopqrstuvwxyz012345";
+  const subq = await fakeSubq([{ ...finding, rule: `the key ${leaked} appears` }]);
+  try {
+    const stdout = sink();
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--yes", "--format", "none", "--out", out], {
+      stdout,
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 1);
+    assert.match(stdout.text, /Top findings:/);
+    assert.equal(stdout.text.includes(leaked), false);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("a session id taken from a file name is validated before its directory is scanned", async () => {
+  const home = mkdtempSync(join(tmpdir(), "search-home-"));
+  try {
+    const project = join(home, ".omp", "agent", "sessions", "-proj");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(project, "2026-01-01T00-00-00-000Z_...jsonl"), readFileSync(FIXTURE));
+    const { searchSessions } = await import("../src/search.mjs");
+    await assert.rejects(
+      () => searchSessions({ search: "omp", homeDir: home, maxContext: 4_000_000, stdout: sink() }),
+      /Unsafe session id/,
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });

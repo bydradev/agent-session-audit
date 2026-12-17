@@ -186,7 +186,10 @@ async function confirmAudit({ options, io, packed, stats, files, context }) {
   out.write(`\nAbout to send to ${options.model} at ${options.baseUrl}:\n`);
   out.write(`  Files:  ${nf.format(files.length)} transcript file(s)\n`);
   out.write(`  Events: ${nf.format(packed.includedEvents)} of ${nf.format(packed.totalEvents)} included\n`);
-  out.write(`  Tokens: ${nf.format(packed.estimate)} estimated, limit ${nf.format(options.maxContext)} - fits\n`);
+  const arms = 1 + (options.compare ? options.compareBudgets.length : 0);
+  const requests = options.runs * arms;
+  out.write(`  Requests: ${nf.format(requests)} (${nf.format(options.runs)} run(s) x ${nf.format(arms)} arm(s))\n`);
+  out.write(`  Tokens: ${nf.format(packed.estimate)} estimated per full request, at most ${nf.format(packed.estimate * requests)} across requests; limit ${nf.format(options.maxContext)} per request - fits\n`);
   out.write(`  Rules:  ${nf.format(context.rules.bytes)} bytes from ${nf.format(context.rules.files.length)} file(s)\n`);
   out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${nf.format(context.diff.files.length)} file(s)\n`);
   return askYesNo(io.prompter, "Continue?", { defaultAnswer: true });
@@ -198,7 +201,8 @@ async function resolveOutputFormat({ options, io }) {
   if (options.format) return options.format;
   if (options.outGiven) return "both";
   if (options.jsonPath) return "json";
-  if (!io.prompter) return "none";
+  // Without a terminal, keep the pre-existing behaviour: write both reports.
+  if (!io.prompter) return "both";
   return askChoice(
     io.prompter,
     "Save report: [m]arkdown, [j]son, [b]oth, [n]one? [n] ",
@@ -217,7 +221,9 @@ function printTopFindings(io, verified, limit = 5) {
   io.stdout.write("Top findings:\n");
   verified.slice(0, limit).forEach((item, index) => {
     const finding = item.finding ?? item;
-    const line = String(finding.rule ?? finding.explanation ?? "").replace(/\s+/g, " ").trim();
+    // The report is redacted, but this terminal path prints the raw finding.
+    const safe = (text) => redactText(String(text ?? ""), { homeDir: os.homedir() }).text;
+    const line = safe(finding.rule ?? finding.explanation ?? "").replace(/\s+/g, " ").trim();
     const short = line.length > 100 ? `${line.slice(0, 99)}…` : line;
     io.stdout.write(`  ${index + 1}. ${finding.type} (${finding.severity}): ${short}\n`);
   });
