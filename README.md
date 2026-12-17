@@ -30,7 +30,13 @@ node bin/agent-session-audit.mjs \
 
 That writes `audit-report/audit.md` and `audit-report/audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error). Add `--compare` for the 200K/1M comparison, `--runs N` to repeat every arm and merge the findings, `--dry-run` to parse and pack without calling Savant, and `--help` for every flag.
 
-Add `--html [path]` to also write one self-contained HTML report: findings grouped by type, each with its severity, quoted rule, evidence quotes and the cited event in a collapsible block, plus the header facts and the comparison table when `--compare` ran. It has inline CSS, no scripts and no external assets. Without a path it goes to the OS temp directory as `agent-session-audit-<timestamp>.html`; `--open` opens it in the browser.
+### Finding a session
+
+Run it with no session arguments and it asks, per CLI (OMP, Claude Code, Codex, OpenCode, Antigravity), whether to search that CLI's session folder, then lists the runs found: date, repository, size and whether each fits the 4M limit, from file metadata only. Nothing is searched without a yes, and a CLI without a transcript parser is listed as `not yet supported`. `--search <cli,...|all>` answers the same questions from the command line.
+
+Before anything is sent the CLI shows the request (files, events, estimated tokens, rules, diff, whether it fits) and asks to continue; `--yes` skips that. After the run it prints the counts and the top findings, then asks what to save; `--format <md|json|both|none>` and `--out` answer that without a prompt. Without a terminal it does not search, and it writes both reports unless a flag says otherwise.
+
+Add `--html [path]` to also write one self-contained HTML report: findings grouped by type, each with its severity, quoted rule, evidence quotes and the cited event in a collapsible block, plus the header facts and the comparison table when `--compare` ran. It has inline CSS, no scripts and no external assets. Without a path it goes to a fresh private directory in the OS temp directory as `report-<timestamp>.html`; `--open` opens it in the browser.
 
 ## Recall fixture
 

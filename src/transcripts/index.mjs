@@ -143,11 +143,11 @@ function isDirectory(path) {
 // <timestamp>_<id>.jsonl
 // A session id is one path segment taken from file content, so it must not be
 // able to point outside the project directory.
-function isSafeSessionId(id) {
+export function isSafeSessionId(id) {
   return typeof id === "string" && /^[A-Za-z0-9._-]+$/.test(id) && id !== "." && id !== "..";
 }
 
-function containsPath(parent, child) {
+export function containsPath(parent, child) {
   const root = realpathSync(parent);
   const target = realpathSync(child);
   return target === root || target.startsWith(root + sep);
