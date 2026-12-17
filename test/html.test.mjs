@@ -215,6 +215,10 @@ test("--html takes an optional path and --open implies it", () => {
   const withPath = parseArgs(["--html", "out/report.html", "s.jsonl"]);
   assert.equal(withPath.html, true);
   assert.equal(withPath.htmlPath, "out/report.html");
+  // A bare --html followed by an existing session file keeps it as an input.
+  const withSession = parseArgs(["--html", FIXTURE, "--dry-run"]);
+  assert.equal(withSession.htmlPath, undefined);
+  assert.deepEqual(withSession.sessions, [FIXTURE]);
   assert.deepEqual(withPath.sessions, ["s.jsonl"]);
 
   const withEquals = parseArgs(["--html=out/x.html", "s.jsonl"]);
