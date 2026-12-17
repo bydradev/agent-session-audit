@@ -77,6 +77,15 @@ pointing at the parent file. A format module exports
 `src/transcripts/index.mjs` picks the first module whose `detect` accepts the
 file, so more CLIs can be added without touching the pipeline.
 
+`src/transcripts/claude.mjs` implements Claude Code's format:
+`$HOME/.claude/projects/<escaped-cwd>/<session-id>.jsonl`, with subagent
+transcripts under `<session-id>/subagents/` and, in older versions,
+sidechain records inside the lead file. A file counts as a sidechain only
+when all of its conversation records are sidechains; children are linked by
+`sessionId`/`parentUuid` and the subagents directory, whose session id is
+validated like the OMP one. Claude tool-result blocks carry only a
+`tool_use_id`, not a tool name, so those events have no `tool` field.
+
 ## Redaction
 
 Before anything leaves the machine, `src/redact.mjs` replaces:

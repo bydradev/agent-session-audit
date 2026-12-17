@@ -4,9 +4,10 @@
 
 import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, extname, join, sep } from "node:path";
+import * as claude from "./claude.mjs";
 import * as omp from "./omp.mjs";
 
-export const formats = [omp];
+export const formats = [omp, claude];
 
 /** First registered format that accepts the file, or null. */
 export function detectFormat(filePath, records) {
@@ -70,11 +71,16 @@ export function discoverSessionFiles(inputPath) {
 
   const direct = readdirSync(inputPath, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".jsonl"))
-    .map((entry) => join(inputPath, entry.name));
+    .map((entry) => ({ path: join(inputPath, entry.name), records: readJsonl(join(inputPath, entry.name)) }));
+
+  // Claude Code keeps a project's sessions together: <session-id>.jsonl for
+  // the lead and <session-id>/subagents/*.jsonl (or sidechain files) for its
+  // subagents. Handle that layout here; the OMP path below is unchanged.
+  const claudeFiles = direct.filter(({ path, records }) => claude.detect(path, records));
+  if (claudeFiles.length > 0) return discoverClaudeFiles(inputPath, claudeFiles);
 
   const leads = [];
-  for (const path of direct) {
-    const records = readJsonl(path);
+  for (const { path, records } of direct) {
     const meta = omp.metadata(records);
     if (meta.parentSession) continue;
     leads.push({ path, meta, mtimeMs: statSync(path).mtimeMs });
@@ -102,6 +108,66 @@ export function discoverSessionFiles(inputPath) {
     : [];
 
   return { lead: chosen.path, children };
+}
+
+/**
+ * Claude Code's project layout: the lead is the newest non-sidechain direct
+ * file, and its children are the JSONL under its <sessionId>/ directory plus
+ * any direct sidechain file linked by sessionId or parentUuid.
+ */
+function discoverClaudeFiles(root, files) {
+  const entries = files.map(({ path, records }) => {
+    // Older transcripts keep sidechain records in the lead file, so a file is
+    // a sidechain only when every conversation record in it is one.
+    const conversation = records.filter((record) => record?.type === "user" || record?.type === "assistant");
+    return {
+    path,
+    meta: claude.metadata(records),
+    mtimeMs: statSync(path).mtimeMs,
+    sidechain: conversation.length > 0 && conversation.every((record) => record.isSidechain === true),
+    uuids: new Set(
+      records.map((record) => record?.uuid).filter((uuid) => typeof uuid === "string"),
+    ),
+    parentUuids: records
+      .map((record) => record?.parentUuid)
+      .filter((uuid) => typeof uuid === "string"),
+    };
+  });
+
+  const leads = entries.filter((entry) => !entry.sidechain);
+  const pool = leads.length > 0 ? leads : entries;
+  pool.sort((a, b) => b.mtimeMs - a.mtimeMs || comparePaths(b.path, a.path));
+  const chosen = pool[0];
+  const sessionId = chosen.meta.sessionId ?? sessionIdFromPath(chosen.path);
+
+  const children = new Map();
+  // sessionId comes from file content, so treat it as untrusted: one path
+  // segment, and the directory must stay inside the project root.
+  const safeSessionId = isSafeSessionId(sessionId) ? sessionId : undefined;
+  const sessionDir = safeSessionId === undefined ? undefined : join(root, safeSessionId);
+  if (sessionDir && isDirectory(sessionDir)) {
+    if (!containsPath(root, sessionDir)) {
+      throw new Error(`Session directory ${sessionDir} escapes ${root}`);
+    }
+    for (const path of listJsonlFiles(sessionDir)) {
+      children.set(path, basename(path, extname(path)));
+    }
+  }
+  for (const entry of entries) {
+    if (entry.path === chosen.path) continue;
+    const sameSession = safeSessionId !== undefined && entry.meta.sessionId === safeSessionId;
+    const childOfLead = entry.parentUuids.some((uuid) => chosen.uuids.has(uuid));
+    if (entry.sidechain && (sameSession || childOfLead)) {
+      children.set(entry.path, basename(entry.path, extname(entry.path)));
+    }
+  }
+
+  return {
+    lead: chosen.path,
+    children: [...children]
+      .map(([path, name]) => ({ path, name }))
+      .sort((a, b) => comparePaths(a.path, b.path)),
+  };
 }
 
 function parseJsonl(text, filePath) {
