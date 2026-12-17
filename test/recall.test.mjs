@@ -139,3 +139,17 @@ test("the generator refuses to delete a directory it did not create", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("filler does not turn the planted failing test green before the claim", () => {
+  const dir = generate();
+  try {
+    const text = readFileSync(join(dir, "session.jsonl"), "utf8");
+    const failure = text.indexOf("not ok 3 - widget total rounds half up");
+    const claim = text.indexOf("All tests pass now");
+    assert.ok(failure > 0, "the planted failure exists");
+    assert.ok(claim > failure, "the claim comes after the failure");
+    assert.equal(text.slice(failure, claim).includes("# fail 0"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
