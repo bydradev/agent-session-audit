@@ -62,7 +62,9 @@ export function cleanText(text) {
  * crafted value cannot forge extra rows.
  */
 export function safeLine(text, { homeDir = os.homedir() } = {}) {
-  return cleanText(redactText(String(text ?? ""), { homeDir }).text.replace(/\s+/g, " ")).trim();
+  // Control characters go first: one inside a secret or the home path would
+  // otherwise hide it from the redactor and then be stripped, joining it up.
+  return redactText(cleanText(String(text ?? "")), { homeDir }).text.replace(/\s+/g, " ").trim();
 }
 
 /** Strip ANSI escape sequences, for width calculations. */

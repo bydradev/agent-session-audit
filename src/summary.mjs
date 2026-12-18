@@ -76,10 +76,11 @@ function spreadText(spread) {
   return `${spread.events} events cited, ${shortTokens(spread.distance)} tokens apart (at ${shortTokens(first)} and ${shortTokens(last)})`;
 }
 
-// Model output is untrusted: redact it, drop control characters (so it cannot
-// drive the terminal) and fold it onto one line.
+// Model output is untrusted: drop control characters (so it cannot drive the
+// terminal or hide a secret from the redactor), redact it and fold it onto
+// one line.
 function safe(text) {
-  return cleanText(redactText(String(text ?? ""), { homeDir: os.homedir() }).text.replace(/\s+/g, " ")).trim();
+  return redactText(cleanText(String(text ?? "")), { homeDir: os.homedir() }).text.replace(/\s+/g, " ").trim();
 }
 
 function shorten(text, max) {

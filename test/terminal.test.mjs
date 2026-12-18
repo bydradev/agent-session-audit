@@ -301,6 +301,28 @@ test("safeLine redacts secrets and the home directory and folds lines and tabs",
   );
 });
 
+test("a control character inside a secret or the home path does not hide it from redaction", async () => {
+  const { safeLine } = await import("../src/terminal.mjs");
+  const token = "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+  const line = safeLine(`push with ghp_\x01${token.slice(4)} from /Users/\x01you/work`, { homeDir: "/Users/you" });
+  assert.ok(!line.includes(token.slice(4)), line);
+  assert.ok(!line.includes("/Users/you"), line);
+  assert.match(line, /\[REDACTED:[a-z_]+\]/);
+  assert.match(line, /\$HOME\/work/);
+
+  const packed = packRequest({ rules: [], events });
+  const text = summaryText({
+    verified: [item({ type: "skipped_check", rule: `rotate ghp_\x7f${token.slice(4)}`, missing_check: "npm test" })],
+    unverified: [],
+    events,
+    packed,
+    usage: {},
+    stream: stream(),
+    env: {},
+  });
+  assert.ok(!text.includes(token.slice(4)), text);
+});
+
 test("evidence spread counts session events only, not quotes found in the rules, diff or PR", () => {
   const packed = packRequest({ rules: [], events });
   const offsets = eventTokenOffsets(events, packed);
