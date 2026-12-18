@@ -8,10 +8,11 @@ import {
   dedupeOutputs,
   EVENT_OVERHEAD_BYTES,
   MIN_REFERENCE_BYTES,
+  narrowBytes,
   numberEvents,
   restoreMissingReferences,
 } from "../src/events.mjs";
-import { readJsonl } from "../src/transcripts/index.mjs";
+import { readJsonl, readTranscript } from "../src/transcripts/index.mjs";
 
 const fixtures = fileURLToPath(new URL("./fixtures/omp/", import.meta.url));
 const fixture = (name) => join(fixtures, name);
@@ -198,11 +199,138 @@ test("buildEvents handles no files", () => {
       inputBytes: 0,
       keptBytes: 0,
       droppedBytes: 0,
-      dropped: { metadata: 0, reasoning: 0, binary: 0 },
+      dropped: { metadata: 0, reasoning: 0, binary: 0, toolDetails: 0, providerCopy: 0 },
       references: 0,
       referencedBytes: 0,
+      bytes: {
+        total: 0,
+        kept: 0,
+        metadata: 0,
+        reasoning: 0,
+        binary: 0,
+        toolDetails: 0,
+        providerCopy: 0,
+        repeated: 0,
+        narrowed: 0,
+        structure: 0,
+      },
     },
   });
+});
+
+// Every transcript fixture that parses, per format.
+const byteFixtures = [
+  "omp/normal.jsonl",
+  "omp/duplicate-output.jsonl",
+  "omp/thinking-image.jsonl",
+  "omp/discovery/2026-12-16T10-00-00_sess_parent.jsonl",
+  "omp/discovery/sess_parent/2026-12-16T10-01-00_sess_child.jsonl",
+  "claude/normal.jsonl",
+  "claude/thinking.jsonl",
+  "claude/discovery/11111111-1111-4111-8111-111111111111.jsonl",
+  "claude/discovery/sidechain-bbbbbbbb.jsonl",
+  "codex/normal.jsonl",
+  "codex/child.jsonl",
+  "codex/custom-tools.jsonl",
+];
+
+const sumParts = (bytes) =>
+  bytes.kept +
+  bytes.structure +
+  bytes.metadata +
+  bytes.reasoning +
+  bytes.binary +
+  bytes.toolDetails +
+  bytes.providerCopy +
+  bytes.repeated +
+  bytes.narrowed;
+
+for (const name of byteFixtures) {
+  test(`every byte of ${name} is accounted for`, () => {
+    const path = fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
+    const { records, bytes } = readTranscript(path);
+    const { events, stats } = buildEvents([{ path, source: "lead", records, bytes }]);
+    assert.equal(stats.bytes.total, statSync(path).size);
+    assert.equal(sumParts(stats.bytes), stats.bytes.total);
+    assert.equal(stats.bytes.kept, textBytes(events));
+    const markers = events.filter((event) => event.ref).reduce((sum, event) => sum + Buffer.byteLength(event.text, "utf8"), 0);
+    assert.equal(stats.bytes.repeated, stats.referencedBytes - markers);
+    assert.ok(stats.bytes.structure >= 0, `structure is ${stats.bytes.structure}`);
+    for (const category of ["metadata", "reasoning", "binary", "toolDetails", "providerCopy"]) {
+      assert.equal(stats.bytes[category], stats.dropped[category]);
+    }
+  });
+}
+
+test("OMP tool details and provider replay copies are named, not lost", () => {
+  const records = [
+    { type: "session", version: 3, id: "s1" },
+    {
+      type: "message",
+      id: "m1",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Running it." }],
+        providerPayload: {
+          type: "history",
+          items: [
+            { type: "reasoning", encrypted_content: "opaque-reasoning-blob" },
+            { type: "message", content: "Running it." },
+          ],
+        },
+      },
+    },
+    {
+      type: "message",
+      id: "m2",
+      message: {
+        role: "toolResult",
+        toolName: "bash",
+        content: [{ type: "text", text: "ok" }],
+        details: { trace: { script: "npm test", status: 0 }, wallTimeMs: 12 },
+      },
+    },
+  ];
+  const text = `${records.map((record) => JSON.stringify(record)).join("\n")}\n`;
+  const bytes = Buffer.byteLength(text, "utf8");
+  const { stats } = buildEvents([{ path: "s.jsonl", source: "lead", records, bytes }]);
+  const reasoningItem = records[1].message.providerPayload.items[0];
+  assert.equal(stats.bytes.total, bytes);
+  assert.equal(stats.bytes.toolDetails, jsonBytes(records[2].message.details));
+  assert.equal(stats.bytes.reasoning, jsonBytes(reasoningItem));
+  assert.equal(stats.bytes.providerCopy, jsonBytes(records[1].message.providerPayload) - jsonBytes(reasoningItem));
+  assert.equal(stats.bytes.metadata, jsonBytes(records[0]));
+  assert.equal(stats.bytes.kept, Buffer.byteLength("Running it.ok", "utf8"));
+  assert.equal(sumParts(stats.bytes), bytes);
+  assert.ok(stats.bytes.structure > 0);
+});
+
+test("Claude toolUseResult copies count as tool details", () => {
+  const records = [
+    {
+      type: "user",
+      uuid: "u1",
+      sessionId: "s1",
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "done" }] },
+      toolUseResult: { stdout: "done", stderr: "", interrupted: false },
+    },
+  ];
+  const bytes = jsonBytes(records[0]) + 1;
+  const { stats } = buildEvents([{ path: "c.jsonl", source: "lead", records, bytes }]);
+  assert.equal(stats.bytes.toolDetails, jsonBytes(records[0].toolUseResult));
+  assert.equal(sumParts(stats.bytes), bytes);
+});
+
+test("a window narrowing and a restored reference keep the parts adding up", () => {
+  const before = { total: 1000, kept: 400, metadata: 100, reasoning: 50, binary: 0, toolDetails: 0, providerCopy: 0, repeated: 300, narrowed: 0, structure: 150 };
+  // The window leaves out 120 bytes of event text; one restored reference
+  // brings back 250 bytes in place of a 30-byte marker.
+  const after = narrowBytes(before, { keptBytes: 400 - 120 + 220, narrowedBytes: 120 });
+  assert.equal(after.kept, 500);
+  assert.equal(after.narrowed, 120);
+  assert.equal(after.repeated, 80);
+  assert.equal(after.structure, 150);
+  assert.equal(sumParts(after), 1000);
 });
 
 test("buildEvents rejects an unrecognized transcript format", () => {

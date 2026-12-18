@@ -158,12 +158,46 @@ test("comparison mode calls once per budget and reports the lost findings", asyn
     assert.equal(json.comparison.length, 2);
     assert.equal(json.comparison[0].budget, 1);
     assert.ok(json.comparison[0].lost.length >= 1);
+    assert.equal(json.calls, 3);
+    // A 1-token cut keeps no event, so it stops where the first event starts.
+    assert.equal(json.comparison[0].includedEvents, 0);
+    assert.ok(json.comparison[0].endOffset > 0);
+    assert.ok(json.comparison[0].endOffset < json.pack.estimate);
+    assert.deepEqual(json.comparison[0].extraFindings, []);
     // Three calls at 100 prompt + 10 completion each.
     assert.deepEqual(
       { prompt: json.totalUsage.prompt_tokens, completion: json.totalUsage.completion_tokens },
       { prompt: 300, completion: 30 },
     );
     assert.equal(json.usage.prompt_tokens, 100);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("a cut run's extra findings are reported in full, with the cut's end offset", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const extra = finding({ type: "skipped_check", rule: "Run the typecheck", missing_check: "npm run typecheck-everything" });
+  // The full run reports one finding; the cut reports another as well.
+  const subq = await fakeSubq((count) => (count === 1 ? [finding()] : [finding(), extra]));
+  try {
+    const budget = Math.ceil((Buffer.byteLength(first.text, "utf8") * 5) / 16);
+    const code = await main(
+      [FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--compare", "--compare-budgets", String(budget)],
+      { stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "test-key" } },
+    );
+    assert.equal(code, 1);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    const cut = json.comparison[0];
+    assert.equal(cut.includedEvents, 1);
+    assert.deepEqual(cut.kept, [json.findings.verified[0].key]);
+    assert.equal(cut.extraFindings.length, 1);
+    assert.equal(cut.extraFindings[0].rule, "Run the typecheck");
+    assert.deepEqual(cut.extra, [cut.extraFindings[0].key]);
+    // The cut ends where the second event starts in the full request.
+    assert.ok(cut.endOffset > json.events[first.id].offset);
+    assert.equal(json.calls, 2);
   } finally {
     subq.close();
     rmSync(out, { recursive: true, force: true });
@@ -306,6 +340,8 @@ test("one repair call fixes an ambiguous quote", async () => {
     assert.equal(json.findings.verified[0].evidence[0].event_id, candidates[0].id);
     assert.equal(json.findings.verified[0].evidence[0].repaired_from, cited.id);
     assert.equal(json.totalUsage.total_tokens, 220);
+    // The audit call and the repair call.
+    assert.equal(json.calls, 2);
   } finally {
     subq.close();
     rmSync(out, { recursive: true, force: true });
@@ -396,6 +432,7 @@ test("a failed repair keeps the audit and its unverified findings", async () => 
     assert.ok(json.findings.unverified[0].reasons.some((reason) => /repair call failed/.test(reason)));
     // The failed repair's usage is counted too: 110 + 110.
     assert.equal(json.totalUsage.total_tokens, 220);
+    assert.equal(json.calls, 2);
   } finally {
     subq.close();
     rmSync(out, { recursive: true, force: true });
@@ -429,5 +466,59 @@ test("a repair that changes nothing leaves the finding unverified", async () => 
   } finally {
     subq.close();
     rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("--window narrowing keeps the session bytes adding up and names the range", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "audit-window-"));
+  const subq = await fakeSubq(() => []);
+  try {
+    const repo = join(dir, "repo");
+    const git = (args, date) =>
+      execFileSync("git", ["-C", repo, ...args], {
+        encoding: "utf8",
+        env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" },
+      }).trim();
+    execFileSync("git", ["init", "-q", repo]);
+    writeFileSync(join(repo, "a.txt"), "one\n");
+    git(["add", "."], "2026-12-01T10:00:00Z");
+    git(["commit", "-q", "-m", "base"], "2026-12-01T10:00:00Z");
+    writeFileSync(join(repo, "a.txt"), "two\n");
+    git(["commit", "-q", "-am", "head"], "2026-12-01T12:00:00Z");
+    const base = git(["rev-parse", "HEAD~1"]);
+    const head = git(["rev-parse", "HEAD"]);
+    const output = "y".repeat(400);
+    const message = (id, time, role, text) => ({ type: "message", id, timestamp: time, message: { role, ...(role === "toolResult" ? { toolName: "bash" } : {}), content: [{ type: "text", text }] } });
+    const records = [
+      { type: "session", version: 3, id: "s-window", timestamp: "2026-12-01T09:00:00.000Z" },
+      message("m1", "2026-12-01T09:00:00.000Z", "toolResult", output),
+      message("m2", "2026-12-01T09:30:00.000Z", "user", "before the window"),
+      message("m3", "2026-12-01T11:00:00.000Z", "toolResult", output),
+      message("m4", "2026-12-01T11:30:00.000Z", "assistant", "inside the window"),
+    ];
+    const session = join(dir, "session.jsonl");
+    writeFileSync(session, `${records.map((record) => JSON.stringify(record)).join("\n")}\n`);
+    const out = join(dir, "out");
+    const code = await main(
+      [session, "--repo", repo, "--window", `${base}..${head}`, "--base-url", subq.baseUrl, "--out", out, "--format", "json"],
+      { stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "test-key" } },
+    );
+    assert.equal(code, 0);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    const s = json.session;
+    const parts = ["bytesKept", "bytesStructure", "bytesToolDetails", "bytesProviderCopy", "bytesMetadata", "bytesReasoning", "bytesBinary", "bytesRepeated", "bytesNarrowed"];
+    assert.equal(s.bytesTotal, Buffer.byteLength(readFileSync(session, "utf8"), "utf8"));
+    assert.equal(parts.reduce((sum, key) => sum + s[key], 0), s.bytesTotal);
+    assert.ok(s.bytesStructure >= 0);
+    // m1 and m2 fall outside the window; m3's reference to m1 is restored.
+    assert.equal(s.bytesNarrowed, 400 + Buffer.byteLength("before the window", "utf8"));
+    assert.equal(s.bytesRepeated, 0);
+    assert.equal(s.bytesKept, 400 + Buffer.byteLength("inside the window", "utf8"));
+    assert.equal(json.narrowing.kind, "window");
+    assert.equal(json.narrowing.range, `${base}..${head}`);
+    assert.equal(json.narrowing.restoredReferences, 1);
+  } finally {
+    subq.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

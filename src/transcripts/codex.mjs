@@ -19,6 +19,7 @@
 // `parent_thread_id` points at the parent's thread id.
 
 export const name = "codex";
+export const label = "Codex";
 
 const ROLE_MAP = {
   user: "user",

@@ -7,6 +7,7 @@
 // and each content block becomes at most one event.
 
 export const name = "omp";
+export const label = "OMP";
 
 const ROLE_MAP = {
   user: "user",
@@ -116,7 +117,8 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
 
 /**
  * Bytes and categories of what parseRecord dropped for one record, so the
- * caller can report them. Categories: metadata, reasoning, binary.
+ * caller can report them. Categories: metadata, reasoning, binary,
+ * toolDetails and providerCopy.
  */
 export function droppedForRecord(record) {
   if (!record || typeof record !== "object") return [];
@@ -131,6 +133,22 @@ export function droppedForRecord(record) {
   } else {
     for (const block of contentBlocks(record.message?.content)) {
       collectDropped(block, add);
+    }
+    const message = record.message && typeof record.message === "object" ? record.message : {};
+    // `details` is the structured copy of a tool result that OMP keeps for its
+    // own display (execution traces, old and new text of an edit, diffs). The
+    // tool output itself is in `content` and is kept.
+    if (message.details !== undefined) add("toolDetails", jsonBytes(message.details));
+    // `providerPayload` is the provider's replay copy of the turn: encrypted
+    // reasoning items plus a second copy of the text and tool calls.
+    if (message.providerPayload !== undefined) {
+      const payload = message.providerPayload;
+      let reasoning = 0;
+      for (const item of Array.isArray(payload?.items) ? payload.items : []) {
+        if (item && typeof item === "object" && item.type === "reasoning") reasoning += jsonBytes(item);
+      }
+      add("reasoning", reasoning);
+      add("providerCopy", jsonBytes(payload) - reasoning);
     }
   }
 

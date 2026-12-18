@@ -59,17 +59,21 @@ export function dedupeOutputs(events) {
  */
 export function buildEvents(files = []) {
   const rawEvents = [];
-  const dropped = { metadata: 0, reasoning: 0, binary: 0 };
+  const dropped = { metadata: 0, reasoning: 0, binary: 0, toolDetails: 0, providerCopy: 0 };
   let records = 0;
   let inputBytes = 0;
+  let totalBytes = 0;
 
   for (const file of files) {
     const format = detectFormat(file.path, file.records);
     if (!format) throw new Error(`Unrecognized transcript format: ${file.path}`);
 
+    let fileRecordBytes = 0;
     file.records.forEach((record, recordIndex) => {
       records += 1;
-      inputBytes += jsonBytes(record);
+      const recordBytes = jsonBytes(record);
+      inputBytes += recordBytes;
+      fileRecordBytes += recordBytes;
 
       for (const item of format.droppedForRecord(record)) {
         dropped[item.category] = (dropped[item.category] ?? 0) + item.bytes;
@@ -83,6 +87,9 @@ export function buildEvents(files = []) {
         rawEvents.push(dropBase64Data(event, dropped));
       }
     });
+    // `bytes` is the file's text as read. Without it (records built in
+    // memory), count each record as one line of compact JSON.
+    totalBytes += Number.isFinite(file.bytes) ? file.bytes : fileRecordBytes + file.records.length;
   }
 
   const numbered = numberEvents(rawEvents);
@@ -93,6 +100,9 @@ export function buildEvents(files = []) {
     0,
   );
 
+  const textBytes = events.reduce((total, event) => total + Buffer.byteLength(event.text ?? "", "utf8"), 0);
+  const droppedBytes = Object.values(dropped).reduce((total, bytes) => total + bytes, 0);
+
   return {
     events,
     stats: {
@@ -101,12 +111,59 @@ export function buildEvents(files = []) {
       events: events.length,
       inputBytes,
       keptBytes,
-      droppedBytes: dropped.metadata + dropped.reasoning + dropped.binary,
+      droppedBytes,
       dropped,
       references,
       referencedBytes: savedBytes,
+      // A reference's own marker text is sent, so the bytes it saved are the
+      // repeated output minus the marker.
+      bytes: accountBytes({
+        total: totalBytes,
+        kept: textBytes,
+        repeated: savedBytes - events.reduce((sum, event) => sum + (event.ref ? Buffer.byteLength(event.text, "utf8") : 0), 0),
+        dropped,
+      }),
     },
   };
+}
+
+/**
+ * Where every byte of the transcript files went. The named parts are
+ * measured; `structure` is what is left of the conversation records: JSON
+ * syntax and escaping, field names, ids, timestamps, roles, model names,
+ * usage counters and line breaks. Every part is a byte count and the parts
+ * add up to `total` exactly.
+ */
+export function accountBytes({ total, kept, repeated = 0, narrowed = 0, dropped = {} }) {
+  const parts = {
+    kept,
+    metadata: dropped.metadata ?? 0,
+    reasoning: dropped.reasoning ?? 0,
+    binary: dropped.binary ?? 0,
+    toolDetails: dropped.toolDetails ?? 0,
+    providerCopy: dropped.providerCopy ?? 0,
+    repeated,
+    narrowed,
+  };
+  const named = Object.values(parts).reduce((sum, bytes) => sum + bytes, 0);
+  return { total, ...parts, structure: total - named };
+}
+
+/**
+ * The byte accounting after a --window narrowing and reference restore:
+ * `keptBytes` is the text of the events that are sent (before redaction) and
+ * `narrowedBytes` the text of the events the window left out. A restored
+ * reference moves its bytes from `repeated` back to `kept`.
+ */
+export function narrowBytes(bytes, { keptBytes, narrowedBytes = 0 }) {
+  const restored = keptBytes - (bytes.kept - narrowedBytes);
+  return accountBytes({
+    total: bytes.total,
+    kept: keptBytes,
+    repeated: bytes.repeated - restored,
+    narrowed: bytes.narrowed + narrowedBytes,
+    dropped: bytes,
+  });
 }
 
 function dropBase64Data(event, dropped) {

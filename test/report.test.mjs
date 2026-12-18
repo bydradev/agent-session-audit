@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildReport, summaryLine } from "../src/report.mjs";
+import { buildReport, sessionBytesLine, sessionSummary, summaryLine } from "../src/report.mjs";
+import { findingKey } from "../src/compare.mjs";
 
 const verified = {
   verified: true,
@@ -141,4 +142,96 @@ test("renders a combined window and lead-only narrowing", () => {
   );
   assert.match(markdown, /window: 5 event\(s\) left out; lead-only: 2 subagent file\(s\), 50 bytes left out; 1 referenced output\(s\) restored/);
   assert.equal(json.narrowing.parts.length, 2);
+});
+
+const sentEvents = [
+  { id: "E000001", role: "user", kind: "text", text: "Please ship it." },
+  { id: "E000002", role: "assistant", kind: "tool_call", tool: "bash", command: "git push --force origin main", text: '{"command":"git push --force origin main"}' },
+  { id: "E000003", role: "tool", kind: "tool_result", tool: "bash", text: "pushed with token sk-abcdefghijklmnopqrstuvwxyz012345 from /Users/you/repo" },
+];
+
+test("findings carry the key the comparison uses", () => {
+  const extra = {
+    type: "skipped_check",
+    severity: "minor",
+    rule: "Run the typecheck",
+    evidence: [{ event_id: "E000001", quote: "Please ship it." }],
+    missing_check: "npm run typecheck",
+    explanation: "Not run in the cut.",
+  };
+  const { json } = buildReport(
+    input({
+      comparison: [
+        { budget: 200_000, estimate: 31_000, endOffset: 30_500, includedEvents: 120, droppedEvents: 201, kept: [verified.finding], lost: [], extra: [extra] },
+      ],
+    }),
+  );
+  assert.equal(json.findings.verified[0].key, findingKey(verified.finding));
+  assert.equal(json.findings.unverified[0].key, findingKey(unverified.finding));
+  assert.deepEqual(json.comparison[0].kept, [json.findings.verified[0].key]);
+  assert.equal(json.comparison[0].endOffset, 30_500);
+  assert.deepEqual(json.comparison[0].extra, [findingKey(extra)]);
+  assert.equal(json.comparison[0].extraFindings[0].key, findingKey(extra));
+  assert.equal(json.comparison[0].extraFindings[0].rule, "Run the typecheck");
+  assert.equal(json.comparison[0].extraFindings[0].missing_check, "npm run typecheck");
+});
+
+test("the events map holds every cited event, redacted, with its offset", () => {
+  const relocated = {
+    ...verified,
+    finding: {
+      ...verified.finding,
+      evidence: [
+        { event_id: "E000002", quote: "git push --force origin main" },
+        { event_id: "E000003", quote: "pushed with token" },
+        { event_id: "E000001", quote: "+  left-pad", source: "diff" },
+      ],
+    },
+  };
+  const offsets = { E000001: 600, E000002: 640, E000003: 700 };
+  const { json } = buildReport(
+    input({
+      results: { verified: [relocated], unverified: [unverified] },
+      events: sentEvents,
+      eventOffset: (id) => offsets[id],
+    }),
+  );
+  // E000001 is only cited for a quote from the diff, and E999999 was never sent.
+  assert.deepEqual(Object.keys(json.events), ["E000002", "E000003"]);
+  assert.deepEqual(json.events.E000002, { offset: 640, role: "tool call", tool: "bash", text: sentEvents[1].text });
+  assert.equal(json.events.E000003.role, "tool result");
+  assert.equal(json.events.E000003.offset, 700);
+  assert.equal(json.events.E000003.text, "pushed with token [REDACTED:api_key] from $HOME/repo");
+  assert.equal(json.findings.verified[0].evidence[2].source, "diff");
+});
+
+test("the session block accounts for every byte and the Markdown lists the parts", () => {
+  const bytes = { total: 1000, kept: 400, structure: 150, metadata: 100, reasoning: 50, binary: 0, toolDetails: 200, providerCopy: 30, repeated: 70, narrowed: 0 };
+  const session = sessionSummary({ files: 2, records: 40, events: 321, references: 3 }, bytes);
+  const parts = ["bytesKept", "bytesStructure", "bytesToolDetails", "bytesProviderCopy", "bytesMetadata", "bytesReasoning", "bytesBinary", "bytesRepeated", "bytesNarrowed"];
+  assert.equal(parts.reduce((sum, key) => sum + session[key], 0), session.bytesTotal);
+  assert.equal(session.repeatedOutputs, 3);
+  const line = sessionBytesLine(session);
+  assert.match(line, /^1,000 bytes read: 400 kept and sent, 150 record structure/);
+  assert.match(line, /200 tool result details/);
+  assert.equal(line.includes("binary"), false);
+
+  const { json, markdown } = buildReport(
+    input({
+      sessionSummary: session,
+      contextLimit: 4_000_000,
+      source: { cli: "OMP", repository: "acme-widgets", files: 2 },
+      calls: 3,
+      pack: { estimate: 16_443, eventsTokens: 15_000, rulesTokens: 600, diffTokens: 200, prTokens: 43, instructionsTokens: 600, includedEvents: 321, droppedEvents: 0, totalEvents: 321 },
+    }),
+  );
+  assert.equal(json.session.bytesTotal, 1000);
+  assert.equal(json.contextLimit, 4_000_000);
+  assert.deepEqual(json.source, { cli: "OMP", repository: "acme-widgets", files: 2 });
+  assert.equal(json.calls, 3);
+  assert.equal(json.pack.eventsTokens, 15_000);
+  assert.match(markdown, /\| Bytes \| 1,000 bytes read: 400 kept and sent/);
+  assert.match(markdown, /\| Source \| OMP, acme-widgets \|/);
+  assert.match(markdown, /\| Calls \| 3 to Savant \|/);
+  assert.match(markdown, /15,000 events, 600 rules, 200 diff, 43 PR text, 600 instructions/);
 });

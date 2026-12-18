@@ -55,17 +55,49 @@ Dropped, and counted by category:
 - storage metadata records (`session`, `session_init`, `custom`,
   `custom_message`, `model_usage`, `model_change`, `thinking_level_change`,
   `title`, `title_change`, `change`, `compaction`);
-- encrypted or private reasoning (assistant `thinking` blocks);
+- encrypted or private reasoning (assistant `thinking` blocks, Codex
+  `reasoning` items, and the `reasoning` items of OMP's `providerPayload`);
 - binary and base64 payloads (non-text content blocks, and `data:…;base64,`
-  bodies inside text).
+  bodies inside text);
+- tool result details: the structured copy of a tool result a CLI keeps for
+  its own display (OMP `message.details`: execution traces, an edit's old and
+  new text, diffs; Claude Code's record-level `toolUseResult`). The tool output
+  itself is in the message content and is kept;
+- provider replay copies: the rest of OMP's `message.providerPayload`, the
+  provider's second copy of the turn's text and tool calls.
 
 An output byte-for-byte identical to an earlier event's output is replaced by
 `[output identical to E000045]`. The reference is an event, not a copy, so the
 report can say how many bytes that saved. Tool outputs are the only deduped
 text; a repeated user or assistant message stays as written.
 
-The parser reports bytes before and after, event count, dropped counts per
-category and referenced count.
+The parser reports the event count, the referenced count and where every
+byte of the transcript files went.
+
+### Byte accounting
+
+`bytesTotal` is the UTF-8 size of the transcript files as read (decompressed
+for `.jsonl.zst`). It splits into parts that add up to it exactly:
+
+| Field | What it counts |
+| --- | --- |
+| `bytesKept` | the text of the events that are sent, before redaction (it includes the short `[output identical to …]` and `[base64 data dropped]` markers) |
+| `bytesStructure` | everything else in conversation records: JSON syntax and escaping, field names, ids, timestamps, roles, model names, usage counters, line breaks. It is the remainder, so the parts always add up; tests check that it is never negative |
+| `bytesToolDetails` | tool result details (see above) |
+| `bytesProviderCopy` | provider replay copies (see above) |
+| `bytesMetadata` | storage metadata records |
+| `bytesReasoning` | private reasoning |
+| `bytesBinary` | binary and base64 payloads |
+| `bytesRepeated` | outputs replaced by a reference to an identical earlier output, less the reference text that replaces them |
+| `bytesNarrowed` | event text that `--window` left out |
+
+Files `--lead-only` never read and non-transcript files skipped in a child
+folder are not part of `bytesTotal`; the narrowing and the skipped list report
+them. Before this accounting the summary listed only metadata, reasoning and
+binary bytes, so most of an OMP session went unexplained: the tool result
+details are often the largest part of the file, followed by the record
+structure and the provider replay copies (whose encrypted reasoning is now
+counted as reasoning).
 
 ### Transcript formats
 
@@ -176,12 +208,46 @@ it is part of the product, not an extra.
 
 ## HTML report
 
-`--html [path]` writes one self-contained page (inline CSS only, no network
-requests and no external assets), by default to a timestamped file in the OS
-temp directory, outside any repository. `--open` opens it in the browser.
-`buildHtml({ report, events, generatedAt })` in `src/html.mjs` is the page
-builder, so a local server can reuse it later. Every string from a transcript
-is HTML-escaped: transcripts are untrusted input.
+`--html [path]` writes one self-contained page, by default to a timestamped
+file in the OS temp directory, outside any repository. `--open` opens it in
+the browser. The page is `src/report-template.html`, shipped in the package:
+inline CSS, one inline script, a strict Content-Security-Policy
+(`default-src 'none'`; inline style and script only), no network requests and
+no external assets. `buildHtml({ report })` in `src/html.mjs` replaces the
+template's sample JSON in `<script type="application/json" id="audit-data">`
+with the report JSON below, so a local server can reuse it later.
+
+Transcripts are untrusted input. The JSON is written with `<`, `>`, `&`,
+U+2028 and U+2029 as `\u` escapes, so no value can close the script element,
+and the page script builds every node with `createElement` and `textContent`:
+it never parses a value as HTML (no `innerHTML`, `insertAdjacentHTML`,
+`document.write` or `eval`; a test checks the shipped script).
+
+The page shows the session as a strip from 0 to the context limit with each
+finding's evidence at its token offset, a switch per comparison cut that
+shades what the cut never read and dims the findings it lost, the findings
+and their evidence (the whole cited event on demand), the unverified findings,
+the findings only a cut run reported, and the byte, token and narrowing
+figures. Its headline is built from the data and covers no findings,
+unverified findings only, no comparison, and cuts that lost some or none.
+
+## Report JSON
+
+`audit.json` and the HTML page's data block hold the same object. Every string
+in it is redacted again before it is written. Fields beyond the obvious ones
+(`model`, `usage`, `totalUsage`, `durationMs`, `costUSD`, `pricing`, `runs`):
+
+| Field | Meaning | Computed in |
+| --- | --- | --- |
+| `contextLimit` | the model's context limit, from `--max-context` (default 4,000,000) | `src/audit.mjs` |
+| `source` | `cli` (the lead file's format label: OMP, Claude Code, Codex), `repository` (the `--repo` directory's basename, never a path; null without `--repo`) and `files` (transcript files read) | `src/audit.mjs`, format `label` in `src/transcripts/*` |
+| `session` | `files`, `records`, `events`, `repeatedOutputs` and the byte accounting above | `src/events.mjs` (`buildEvents`, `narrowBytes`), `src/report.mjs` (`sessionSummary`) |
+| `pack` | `estimate` and its split: `eventsTokens`, `rulesTokens`, `diffTokens`, `prTokens` (each section's estimate) and `instructionsTokens` (the system prompt and separators: the remainder, so the split adds up to `estimate`); `includedEvents`, `droppedEvents`, `totalEvents` | `src/pack.mjs` |
+| `calls` | Savant requests made: every run of every arm plus repair calls, failed ones included (the client's automatic retry is not counted) | `src/audit.mjs` |
+| `narrowing` | null, or `{ kind: "window" \| "lead-only", … }` or `{ kind: "window+lead-only", parts }`; a window part has `range` (`base..head`), `droppedEvents`, `droppedBytes`; a lead-only part `droppedFiles`, `droppedBytes` | `src/audit.mjs` |
+| `findings.verified[]`, `findings.unverified[]` | the findings, each with `key` (the comparison key) and evidence items `{ event_id, quote, relocated_from?, repaired_from?, source? }`; `source` is `rules`, `diff` or `pr` when the quote is not in the cited event but in that material | `src/report.mjs`, `src/evidence.mjs` |
+| `events` | `{ [event_id]: { offset, role, tool?, text } }` for every event a verified, unverified or extra finding cites (evidence with a `source` names none). `offset` is the estimated token position of the event's line in the full request; `role` is `user`, `assistant`, `developer`, `system`, `tool call` or `tool result`; `text` is the redacted text that was sent | `src/report.mjs` (`citedEvents`), `src/pack.mjs` (`eventTokenOffset`) |
+| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost`, `extra` (finding keys) and `extraFindings` (the extra findings in full) | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
 
 ## Output and exit codes
 

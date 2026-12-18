@@ -24,6 +24,92 @@ function sessionName(path) {
   return String(path).split(/[\\/]/).pop() || String(path);
 }
 
+// The session byte accounting, in the order the report lists it. Each label
+// names where those bytes went; the parts add up to bytesTotal.
+export const BYTE_PARTS = [
+  ["bytesKept", "kept and sent"],
+  ["bytesStructure", "record structure (ids, timestamps, usage, JSON syntax)"],
+  ["bytesToolDetails", "tool result details for the CLI's display"],
+  ["bytesProviderCopy", "provider replay copies"],
+  ["bytesMetadata", "storage metadata"],
+  ["bytesReasoning", "private reasoning"],
+  ["bytesBinary", "binary and base64"],
+  ["bytesRepeated", "repeated outputs, referenced"],
+  ["bytesNarrowed", "left out by --window"],
+];
+
+/** The report's session block: counts plus the byte accounting. */
+export function sessionSummary(stats = {}, bytes = stats.bytes) {
+  const session = {
+    files: stats.files ?? 0,
+    records: stats.records ?? 0,
+    events: stats.events ?? 0,
+    repeatedOutputs: stats.references ?? 0,
+  };
+  if (!bytes) return session;
+  return {
+    ...session,
+    bytesTotal: bytes.total,
+    bytesKept: bytes.kept,
+    bytesStructure: bytes.structure,
+    bytesToolDetails: bytes.toolDetails ?? 0,
+    bytesProviderCopy: bytes.providerCopy ?? 0,
+    bytesMetadata: bytes.metadata ?? 0,
+    bytesReasoning: bytes.reasoning ?? 0,
+    bytesBinary: bytes.binary ?? 0,
+    bytesRepeated: bytes.repeated ?? 0,
+    bytesNarrowed: bytes.narrowed ?? 0,
+  };
+}
+
+/** One line: the total and every non-zero part of the byte accounting. */
+export function sessionBytesLine(session) {
+  if (session?.bytesTotal === undefined) return "";
+  const parts = BYTE_PARTS.filter(([key]) => key === "bytesKept" || session[key])
+    .map(([key, label]) => `${nf.format(session[key] ?? 0)} ${label}`);
+  return `${nf.format(session.bytesTotal)} bytes read: ${parts.join(", ")}`;
+}
+
+/** How the page and the report describe an event's role. */
+function eventRole(event) {
+  if (event.kind === "tool_call") return "tool call";
+  if (event.kind === "tool_result") return "tool result";
+  return event.role ?? "event";
+}
+
+/**
+ * Every event a finding cites (verified, unverified and the cut runs' extra
+ * findings), with its estimated token offset in the full request. Evidence
+ * found in the rules, the diff or the PR text names no event.
+ */
+export function citedEvents(findingLists, events = [], offsetOf = () => null) {
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const cited = {};
+  for (const finding of findingLists.flat()) {
+    for (const item of finding?.evidence ?? []) {
+      const id = item?.event_id;
+      if (item?.source || typeof id !== "string" || cited[id] || !byId.has(id)) continue;
+      const event = byId.get(id);
+      cited[id] = {
+        offset: offsetOf(id),
+        role: eventRole(event),
+        ...(event.tool ? { tool: event.tool } : {}),
+        text: event.text ?? "",
+      };
+    }
+  }
+  return Object.fromEntries(Object.keys(cited).sort().map((id) => [id, cited[id]]));
+}
+
+function withKey(finding) {
+  return { key: findingKey(finding), ...finding };
+}
+
+function evidenceLine(item) {
+  const where = item.source === "diff" ? " (in the diff)" : item.source === "rules" ? " (in the rules)" : item.source === "pr" ? " (in the PR text)" : "";
+  return `- \`${item.event_id}\`${where}${item.relocated_from ? ` (relocated from \`${item.relocated_from}\`)` : ""}${item.repaired_from ? ` (repaired from \`${item.repaired_from}\`)` : ""}: ${String(item.quote).replace(/\s+/g, " ").trim()}`;
+}
+
 /**
  * @param {{
  *   generatedAt?: string, version?: string, model: string, baseUrl: string,
@@ -33,16 +119,22 @@ function sessionName(path) {
  *   results: { verified: object[], unverified: object[] },
  *   comparison?: object[], maxFindings?: number, findingsDropped?: number,
  *   homeDir?: string, sessionFiles?: string[],
+ *   contextLimit?: number, source?: { cli: string, repository: string|null, files: number },
+ *   sessionSummary?: object, calls?: number,
+ *   events?: object[], eventOffset?: (id: string) => number|null,
  * }} input
  */
 export function buildReport(input) {
   const context = { homeDir: input.homeDir };
   const generatedAt = input.generatedAt ?? new Date().toISOString();
-  const verified = input.results.verified.map((item) => item.finding ?? item);
+  // Keys come from the findings before redaction, like the comparison's, so
+  // both sides stay equal after the report is redacted.
+  const verified = input.results.verified.map((item) => withKey(item.finding ?? item));
   const unverified = input.results.unverified.map((item) => ({
-    ...(item.finding ?? item),
+    ...withKey(item.finding ?? item),
     reasons: item.reasons ?? [],
   }));
+  const session = input.sessionSummary ?? sessionSummary(input.session);
   const byType = {};
   for (const finding of verified) byType[finding.type] = (byType[finding.type] ?? 0) + 1;
   const unverifiedByType = {};
@@ -57,15 +149,24 @@ export function buildReport(input) {
   lines.push("| | |", "| --- | --- |");
   lines.push(`| Generated | ${generatedAt} |`);
   lines.push(`| Model | \`${input.model}\` at ${input.baseUrl} |`);
-  lines.push(`| Session | ${nf.format(input.session.files)} transcript file(s), ${nf.format(input.session.events)} events |`);
-  lines.push(`| Bytes | ${nf.format(input.session.keptBytes)} kept of ${nf.format(input.session.inputBytes)} (${nf.format(input.session.references)} repeated output(s) referenced, ${nf.format(input.session.referencedBytes)} bytes saved) |`);
+  if (input.source?.cli) {
+    lines.push(`| Source | ${input.source.cli}${input.source.repository ? `, ${escapeCell(input.source.repository)}` : ""} |`);
+  }
+  lines.push(`| Session | ${nf.format(session.files)} transcript file(s), ${nf.format(session.events)} events, ${nf.format(session.repeatedOutputs)} repeated output(s) referenced |`);
+  if (session.bytesTotal !== undefined) lines.push(`| Bytes | ${sessionBytesLine(session)} |`);
   lines.push(`| Redactions | ${nf.format(input.redactions.total)}${input.redactions.total ? ` (${Object.entries(input.redactions.counts).map(([k, v]) => `${k} ${nf.format(v)}`).join(", ")})` : ""} |`);
   const usageText = (u) =>
     u?.prompt_tokens === undefined
       ? "not reported by the API"
       : `${nf.format(u.prompt_tokens)} prompt + ${nf.format(u.completion_tokens ?? 0)} completion`;
   const runsLabel = (input.runs ?? 1) > 1 ? `full arm, ${input.runs} runs` : "full call";
-  lines.push(`| Tokens (${runsLabel}) | ${nf.format(input.pack.estimate)} estimated; ${usageText(usage)} |`);
+  lines.push(`| Tokens (${runsLabel}) | ${nf.format(input.pack.estimate)} estimated${input.contextLimit ? ` of the ${nf.format(input.contextLimit)} limit` : ""}; ${usageText(usage)} |`);
+  if (input.pack.eventsTokens !== undefined) {
+    lines.push(
+      `| Request split | ${nf.format(input.pack.eventsTokens)} events, ${nf.format(input.pack.rulesTokens ?? 0)} rules, ${nf.format(input.pack.diffTokens ?? 0)} diff, ${nf.format(input.pack.prTokens ?? 0)} PR text, ${nf.format(input.pack.instructionsTokens ?? 0)} instructions (estimated tokens) |`,
+    );
+  }
+  if (input.calls !== undefined) lines.push(`| Calls | ${nf.format(input.calls)} to Savant |`);
   if (input.totalUsage) {
     lines.push(`| Tokens (all calls) | ${usageText(input.totalUsage)} |`);
   }
@@ -78,7 +179,7 @@ export function buildReport(input) {
         part.droppedEvents != null
           ? `${nf.format(part.droppedEvents)} event(s)`
           : `${nf.format(part.droppedFiles ?? 0)} subagent file(s), ${nf.format(part.droppedBytes ?? 0)} bytes`;
-      return `${part.kind}: ${left} left out`;
+      return `${part.kind}${part.range ? ` ${part.range}` : ""}: ${left} left out`;
     };
     const parts = narrowed.parts ?? [narrowed];
     const restored = narrowed.restoredReferences
@@ -115,11 +216,7 @@ export function buildReport(input) {
       lines.push(`### ${index + 1}. ${finding.type} (${finding.severity}${seen})`, "");
       lines.push(`**Rule or claim:** ${finding.rule}`, "");
       lines.push("**Evidence:**", "");
-      for (const item of finding.evidence ?? []) {
-        lines.push(
-          `- \`${item.event_id}\`${item.relocated_from ? ` (relocated from \`${item.relocated_from}\`)` : ""}${item.repaired_from ? ` (repaired from \`${item.repaired_from}\`)` : ""}: ${String(item.quote).replace(/\s+/g, " ").trim()}`,
-        );
-      }
+      for (const item of finding.evidence ?? []) lines.push(evidenceLine(item));
       if (finding.missing_check) lines.push("", `**Missing check:** \`${finding.missing_check}\``);
       lines.push("", `**Why:** ${finding.explanation}`, "");
     });
@@ -181,6 +278,9 @@ export function buildReport(input) {
     "",
   );
 
+  const extraFindings = (input.comparison ?? []).map((cut) => (cut.extra ?? []).map(withKey));
+  const events = citedEvents([verified, unverified, ...extraFindings], input.events ?? [], input.eventOffset);
+
   const json = deepRedact(
     {
       version: 1,
@@ -188,14 +288,17 @@ export function buildReport(input) {
       tool: { name: "agent-session-audit", version: input.version ?? "0.1.0" },
       model: input.model,
       baseUrl: input.baseUrl,
+      contextLimit: input.contextLimit ?? null,
+      source: input.source ?? null,
       sessionFiles: (input.sessionFiles ?? []).map(sessionName),
       skipped: (input.skipped ?? []).map((file) => ({ name: sessionName(file.path), bytes: file.bytes })),
-      session: input.session,
+      session,
       redactions: input.redactions,
       pack: input.pack,
       narrowing: input.narrowing ?? null,
       usage,
       totalUsage: input.totalUsage ?? null,
+      calls: input.calls ?? null,
       durationMs: input.durationMs ?? null,
       costUSD: input.costUSD ?? 0,
       pricing: input.pricing ?? null,
@@ -203,16 +306,19 @@ export function buildReport(input) {
       runs: input.runs ?? 1,
       findingsDropped: input.findingsDropped ?? 0,
       findings: { verified, unverified },
-      comparison: (input.comparison ?? []).map((cut) => ({
+      events,
+      comparison: (input.comparison ?? []).map((cut, index) => ({
         budget: cut.budget,
         skipped: cut.skipped ?? null,
         error: cut.error ?? null,
         estimate: cut.estimate ?? null,
         includedEvents: cut.includedEvents ?? null,
         droppedEvents: cut.droppedEvents ?? null,
+        endOffset: cut.endOffset ?? null,
         kept: (cut.kept ?? []).map(findingKey),
         lost: (cut.lost ?? []).map(findingKey),
         extra: (cut.extra ?? []).map(findingKey),
+        extraFindings: extraFindings[index],
       })),
     },
     context,
