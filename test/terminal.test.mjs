@@ -8,7 +8,8 @@ import {
   shortTokens,
   stepLabel,
 } from "../src/terminal.mjs";
-import { eventTokenOffsets, evidenceSpread, oneLineSummary, summaryText, TOKEN_LABELS } from "../src/summary.mjs";
+import { eventTokenOffsets, evidenceSpread, oneLineSummary, spreadText, summaryText, TOKEN_LABELS } from "../src/summary.mjs";
+import { planCalls, planLines } from "../src/audit.mjs";
 import { packRequest } from "../src/pack.mjs";
 import { estimateTokens } from "../src/tokens.mjs";
 
@@ -368,4 +369,54 @@ test("a call skipped after its start replaces the ticking line and stops the tim
   const text = out.text.replace(/\x1b\[[0-9;]*m/g, "");
   assert.match(text, /running 0m 00s\r(\x1b\[2K)?.*skipped +the repair prompt is too large\n$/s);
   assert.doesNotMatch(text, /done in/);
+});
+
+test("the distance between cited events shows only from 1K tokens apart", () => {
+  assert.equal(spreadText({ events: 2, positions: [100, 1099], distance: 999 }), "2 events cited");
+  assert.equal(spreadText({ events: 2, positions: [100, 1100], distance: 1000 }), "2 events cited, 1K tokens apart (at 100 and 1.1K)");
+  assert.equal(spreadText({ events: 3, positions: [5000, 5000], distance: 0 }), "3 events cited");
+  assert.equal(spreadText({ events: 1, positions: [1700, 1700], distance: 0 }), "1 event cited, 1.7K tokens into the request");
+  assert.equal(spreadText({ events: 0, positions: [], distance: null }), "cites rules or the diff only");
+});
+
+test("the preview leads with the expected total, then the worst case as up to, in plain words", () => {
+  const packed = { estimate: 3_166_759 };
+  const cuts = [
+    { budget: 1_000_000, pack: { estimate: 1_157_000 } },
+    { budget: 200_000, pack: { estimate: 230_000 } },
+  ];
+  const one = planCalls({ packed, cuts, runs: 1, repair: true });
+  assert.equal(one.expectedTokens, 3_166_759 + 1_157_000 + 230_000);
+  assert.equal(one.worstTokens, one.expectedTokens * 2);
+  const lines = planLines({ plan: one, runs: 1, estimate: packed.estimate, maxContext: 4_000_000 });
+  assert.equal(lines.requests, "Requests: 3 (the whole session, then cut to 1M and 200K), plus up to 3 repair calls");
+  assert.deepEqual(lines.tokens, [
+    "Tokens: about 4.55M across all calls, estimated; up to 9.11M with repair calls",
+    "        3,166,759 (One request, estimated); limit 4,000,000 per request - fits",
+  ]);
+
+  const two = planCalls({ packed, cuts, runs: 2, repair: true });
+  assert.equal(two.expectedTokens, one.expectedTokens * 2);
+  assert.equal(
+    planLines({ plan: two, runs: 2, estimate: packed.estimate, maxContext: 4_000_000 }).requests,
+    "Requests: 6 (2 runs of the whole session, then cut to 1M and 200K), plus up to 6 repair calls",
+  );
+
+  const single = planLines({ plan: planCalls({ packed: { estimate: 19_533 }, runs: 1, repair: true }), runs: 1, estimate: 19_533, maxContext: 4_000_000 });
+  assert.equal(single.requests, "Requests: 1 (the whole session), plus up to 1 repair call");
+  assert.equal(single.tokens[0], "Tokens: about 19.5K across all calls, estimated; up to 39.1K with repair calls");
+
+  // --no-repair: no repair calls, so no worst case beyond the expected total.
+  const noRepair = planLines({ plan: planCalls({ packed, cuts, runs: 1, repair: false }), runs: 1, estimate: packed.estimate, maxContext: 4_000_000 });
+  assert.equal(noRepair.requests, "Requests: 3 (the whole session, then cut to 1M and 200K)");
+  assert.equal(noRepair.tokens[0], "Tokens: about 4.55M across all calls, estimated");
+
+  // A cut at least as large as the session sends nothing and adds no tokens.
+  const skipped = planCalls({ packed: { estimate: 500_000 }, cuts: [{ budget: 1_000_000, skipped: true }, { budget: 200_000, pack: { estimate: 230_000 } }], runs: 1, repair: true });
+  assert.equal(skipped.expectedTokens, 730_000);
+  assert.equal(
+    planLines({ plan: skipped, runs: 1, estimate: 500_000, maxContext: 4_000_000 }).requests,
+    "Requests: 2 (the whole session, then cut to 200K; no cut to 1M, the whole session is smaller), plus up to 2 repair calls",
+  );
+  for (const text of [lines.requests, ...lines.tokens]) assert.doesNotMatch(text, /\(s\)|x \d+ arm/);
 });

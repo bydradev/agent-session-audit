@@ -773,3 +773,46 @@ test("two breaks quoted with the same text keep their own keys, and the page dim
     assert.ok(dimmed[0].includes("The second force-push."));
   }
 });
+
+test("the strip draws a claim-to-evidence arc only when its ends are at least 12 px apart", () => {
+  // At the shim's width the strip is 960 units wide with 8 px margins, so
+  // with a 944,000-token limit one pixel is 1,000 tokens.
+  const arcsAt = (secondOffset) => {
+    const { app } = rendered({
+      contextLimit: 944_000,
+      pack: { estimate: 500_000, includedEvents: 2, droppedEvents: 0, totalEvents: 2 },
+      events: {
+        E000002: { offset: 100_000, role: "assistant", text: "All tests pass." },
+        E000003: { offset: secondOffset, role: "tool result", tool: "bash", text: "1 failing" },
+      },
+      findings: {
+        verified: [finding({ evidence: [{ event_id: "E000002", quote: "All tests pass." }, { event_id: "E000003", quote: "1 failing" }] })],
+        unverified: [],
+      },
+    });
+    const strip = select(app, "svg").find((svg) => svg.id === "strip");
+    return select(strip, "path").length;
+  };
+  assert.equal(arcsAt(111_000), 0, "11 px apart: no arc");
+  assert.equal(arcsAt(112_000), 1, "12 px apart: an arc");
+  assert.equal(arcsAt(400_000), 1);
+});
+
+test("a finding shows the tokens between claim and evidence only from 1K apart", () => {
+  const labelAt = (secondOffset) => {
+    const { app } = rendered({
+      events: {
+        E000002: { offset: 220, role: "assistant", text: "All tests pass." },
+        E000003: { offset: secondOffset, role: "tool result", tool: "bash", text: "1 failing" },
+      },
+      findings: {
+        verified: [finding({ evidence: [{ event_id: "E000002", quote: "All tests pass." }, { event_id: "E000003", quote: "1 failing" }] })],
+        unverified: [],
+      },
+    });
+    return select(app, "span").map((span) => span.textContent).filter((text) => text.includes("between claim and evidence"));
+  };
+  assert.deepEqual(labelAt(220 + 999), []);
+  assert.deepEqual(labelAt(220 + 1000), ["1,000 tokens between claim and evidence"]);
+  assert.deepEqual(labelAt(220 + 50_000), ["50K tokens between claim and evidence"]);
+});

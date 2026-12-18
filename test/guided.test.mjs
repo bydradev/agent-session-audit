@@ -77,7 +77,7 @@ test("no arguments on a terminal opens the guided start; aborting sends nothing 
     assert.match(stdout.text, /Quick: about 20K tokens, about 1 minute/);
     assert.match(stdout.text, /Large: about 3\.2M tokens, with the 1M and 200K comparison, about 4 minutes/);
     assert.match(stdout.text, /About to send/);
-    assert.match(stdout.text, /Tokens: [\d,]+ \(One request, estimated\)/);
+    assert.match(stdout.text, /Tokens: about [\d.]+[KM]? across all calls, estimated; up to [\d.]+[KM]? with repair calls\n +[\d,]+ \(One request, estimated\); limit 4,000,000 per request - fits/);
     assert.match(stdout.text, /Aborted: nothing was sent/);
     assert.deepEqual(asked.map((question) => question.trim().slice(0, 14).trim()), ["Choose 1 or 2", "Choose 1 or 2", "Continue? [Y/n"]);
     assert.deepEqual(readdirSync(root), [], "the demo directory is removed");
@@ -108,7 +108,7 @@ test("a guided demo runs, shows progress and the summary, then asks to open, sav
     });
     assert.equal(code, 0, stdout.text);
     assert.equal(subq.requests.length, 1);
-    assert.match(asked[3], /Open the report in the browser\? \[Y\/n\]/);
+    assert.match(asked[3], /Open the report in your browser\? \[Y\/n\]/);
     assert.match(asked[4], /Save the report as \[m\]arkdown, \[j\]son, \[b\]oth or \[n\]othing\?/);
     assert.match(asked[5], /Keep the demo files/);
     assert.equal(asked.length, 6);
@@ -430,7 +430,7 @@ test("after an interactive run it asks to open the report and what to save", asy
       spawnImpl: (...args) => spawned.push(args),
     });
     assert.equal(code, 0, stdout.text);
-    assert.deepEqual(asked.map((question) => question.split(/[?[]/)[0].trim()), ["Continue", "Open the report in the browser", "Save the report as"]);
+    assert.deepEqual(asked.map((question) => question.split(/[?[]/)[0].trim()), ["Continue", "Open the report in your browser", "Save the report as"]);
     assert.equal(spawned.length, 0);
     assert.doesNotMatch(stdout.text, /HTML report:/);
     assert.ok(existsSync(join(cwd, "audit-report", "audit.md")));
@@ -803,5 +803,76 @@ test("own session: a working directory with no commits yet is reported and the r
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the request preview pluralises properly and says how many calls in plain words", async () => {
+  const { ask } = scripted("n");
+  const stdout = sink();
+  const code = await main([FIXTURE], { isTTY: true, ask, stdout, stderr: sink(), env: KEY_ENV });
+  assert.equal(code, 0, stdout.text);
+  const preview = stdout.text.slice(stdout.text.indexOf("About to send"));
+  assert.match(preview, /\n  Files:  1 transcript file\n/);
+  assert.match(preview, /\n  Requests: 1 \(the whole session\), plus up to 1 repair call\n/);
+  assert.match(preview, /\n  Tokens: about [\d.]+K? across all calls, estimated; up to [\d.]+K? with repair calls\n +[\d,]+ \(One request, estimated\); limit 4,000,000 per request - fits\n/);
+  assert.match(preview, /\n  Rules:  0 bytes from 0 files\n  Diff:   0 bytes over 0 files\n/);
+  assert.doesNotMatch(preview, /\(s\)|arm/);
+});
+
+test("after a run the session, pack and rules lines follow the summary, dimmed on a terminal and plain with NO_COLOR", async () => {
+  const subq = await fakeSubq();
+  try {
+    for (const env of [{}, { NO_COLOR: "1" }]) {
+      const { ask } = scripted("y");
+      const stdout = sink({ tty: true });
+      const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, stdout, stderr: sink(), env: { ...KEY_ENV, ...env } });
+      assert.equal(code, 0, stdout.text);
+      const cost = stdout.text.indexOf("Cost");
+      const session = stdout.text.indexOf("Session: 1 file, ");
+      assert.ok(cost > 0 && session > cost, "the stats block comes after the summary");
+      assert.ok(stdout.text.indexOf("Result") < cost);
+      const tail = stdout.text.slice(session - 4, stdout.text.indexOf("Report not saved"));
+      const lines = tail.split("\n").filter(Boolean);
+      assert.ok(lines.some((line) => line.includes("Pack: ")) && lines.some((line) => line.includes("Redactions: ")));
+      if (env.NO_COLOR) {
+        assert.doesNotMatch(stdout.text.slice(cost), /\x1b\[/);
+      } else {
+        for (const line of lines) assert.match(line, /^\x1b\[2m.*\x1b\[22m$/, JSON.stringify(line));
+      }
+    }
+  } finally {
+    subq.close();
+  }
+});
+
+test("with --html on a terminal it still asks whether to open the report in your browser; --open does not ask", async () => {
+  const subq = await fakeSubq();
+  const dir = mkdtempSync(join(tmpdir(), "guided-html-"));
+  try {
+    for (const [answer, opens] of [["y", 1], ["n", 0]]) {
+      const htmlPath = join(dir, `report-${answer}.html`);
+      const spawned = [];
+      const { ask, asked } = scripted("y", answer, "n");
+      const stdout = sink();
+      const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--html", htmlPath], {
+        isTTY: true, ask, stdout, stderr: sink(), env: KEY_ENV, spawnImpl: (...args) => (spawned.push(args), { on() {}, unref() {} }),
+      });
+      assert.equal(code, 0, stdout.text);
+      assert.deepEqual(asked.map((question) => question.split(/[?[]/)[0].trim()), ["Continue", "Open the report in your browser", "Save the report as"]);
+      assert.ok(existsSync(htmlPath), "--html writes the file whatever the answer");
+      assert.equal(spawned.length, opens);
+      assert.match(stdout.text, new RegExp(`HTML report: ${htmlPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    }
+    const spawned = [];
+    const { ask, asked } = scripted("y", "n");
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--html", join(dir, "open.html"), "--open"], {
+      isTTY: true, ask, stdout: sink(), stderr: sink(), env: KEY_ENV, spawnImpl: (...args) => (spawned.push(args), { on() {}, unref() {} }),
+    });
+    assert.equal(code, 0);
+    assert.deepEqual(asked.map((question) => question.split(/[?[]/)[0].trim()), ["Continue", "Save the report as"]);
+    assert.equal(spawned.length, 1);
+  } finally {
+    subq.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

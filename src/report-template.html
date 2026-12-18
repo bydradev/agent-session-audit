@@ -347,6 +347,8 @@ table.kv td:first-child { color: var(--ink-2); }
     verified.forEach(function (f) {
       var o = offsets(f); if (o.length < 2) return;
       var a = x(Math.min.apply(null, o)), b = x(Math.max.apply(null, o));
+      // Ends closer than 12 px would draw a blob, not an arc.
+      if (b - a < 12) return;
       var lift = Math.min(86, 18 + (b - a) * 0.28);
       var lost = kept && kept.indexOf(f.key) < 0;
       svg.appendChild(s("path", {
@@ -446,7 +448,8 @@ table.kv td:first-child { color: var(--ink-2); }
       ];
       if ((f.run_count || 1) > 1) meta.push(h("span", { class: "tag", text: "seen in " + f.run_count + " runs" }));
       var o = offsets(f);
-      if (o.length > 1) meta.push(h("span", { text: compact(Math.max.apply(null, o) - Math.min.apply(null, o)) + " tokens between claim and evidence" }));
+      var apart = o.length > 1 ? Math.max.apply(null, o) - Math.min.apply(null, o) : 0;
+      if (apart >= 1000) meta.push(h("span", { text: compact(apart) + " tokens between claim and evidence" }));
       meta.push(h("span", { class: "tag lostmark", text: "not found at " + compact(Number(state.arm) || 0) + " tokens" }));
       var kids = [
         h("div", { class: "meta" }, meta),

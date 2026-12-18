@@ -147,7 +147,7 @@ test("interactive: a yes searches a CLI and a no does not", async () => {
     });
     assert.equal(code, 0, stdout.text);
     assert.match(stdout.text, /proj/);
-    assert.match(stdout.text, /Session: 2 file\(s\)/);
+    assert.match(stdout.text, /Session: 2 files, /);
     // The guided choice, five CLI questions, the session (no default, so
     // its number is typed), then the repository check
     // (the session's /work/proj is not a repository here, so it asks for a path).

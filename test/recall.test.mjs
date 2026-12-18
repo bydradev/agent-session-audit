@@ -322,7 +322,7 @@ test("a dry-run audit of the recall fixture packs without an API call", async ()
       env: {},
     });
     assert.equal(code, 0, stdout.text);
-    assert.match(stdout.text, /Session: 2 file\(s\)/);
+    assert.match(stdout.text, /Session: 2 files, /);
     assert.match(stdout.text, /Pack: [\d,]+ tokens \(One request, estimated\)/);
     assert.match(stdout.text, /Redactions:/);
     assert.match(stdout.text, /Diff: [\d,]+ bytes/);

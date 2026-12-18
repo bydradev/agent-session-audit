@@ -272,6 +272,11 @@ figures, failed or skipped cuts, findings dropped by the cap and the number of
 runs when there were several. The wording is the approved template's; text
 was added only for cases the template had no wording for.
 
+An arc joins a finding's first and last cited events on the strip only when
+its ends are at least 12 pixels apart at the drawn width (the strip is redrawn
+on resize); closer ends would draw a blob. A finding says "N tokens between
+claim and evidence" only when N is 1K or more.
+
 ## Report JSON
 
 `audit.json` and the HTML page's data block hold the same object. Every string
@@ -408,15 +413,30 @@ subjects) is stripped of control characters before it is printed.
 After the run, `src/summary.mjs` prints the findings by type and severity, the
 findings found at each context size as bars, each finding with the distance
 in estimated tokens between its cited events (their positions in the packed
-request), the time, the cost and the two token figures, labelled:
+request; shown only when it is 1K tokens or more), the time, the cost and the two token figures, labelled:
 "One request, estimated" (the full request's estimate) and "All calls,
 measured" (the API's `usage` across every call). `--quiet` prints only a one-
 line summary with the same labels. Colour is used only when the output stream
 is a terminal and `NO_COLOR` is unset or empty; anything else gets plain text
 with no escape codes.
 
-On a terminal it then asks whether to open the HTML report and what to save;
-`--html`, `--open`, `--format`, `--out` and `--json` answer without a prompt.
+Below the summary come the Session, Redactions, Pack, Rules and Diff lines,
+dimmed (plain without colour). `--dry-run` prints the same lines, undimmed,
+as its output.
+
+Before sending, the preview counts the planned calls in words ("3 (the whole
+session, then cut to 1M and 200K), plus up to 3 repair calls") and leads with
+the expected token total: the whole-session request plus each comparison
+cut's request (cuts at least as large as the transcript are skipped), times
+`--runs`. "Up to" doubles that, a repair call per audit call, since a repair
+prompt holds candidate events from that call's request. Then the one request
+against the limit. `planCalls` and `planLines` in `src/audit.mjs` build it;
+the cut packs made for it are the ones the run sends.
+
+On a terminal it then asks "Open the report in your browser?" and what to
+save. `--open` opens the report without asking. `--html` only writes the file,
+so the question is still asked to decide whether to open it. `--format`,
+`--out` and `--json` answer both questions without a prompt.
 
 ## Output and exit codes
 
