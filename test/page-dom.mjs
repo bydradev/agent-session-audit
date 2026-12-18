@@ -98,7 +98,7 @@ export function elements(root) {
 /** The `<script>` elements in an HTML string, as { attributes, body }. */
 export function scriptElements(html) {
   const found = [];
-  const pattern = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+  const pattern = /<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi;
   let match;
   while ((match = pattern.exec(html))) found.push({ attributes: match[1].trim(), body: match[2] });
   return found;

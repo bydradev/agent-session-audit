@@ -14,9 +14,11 @@ import path from "node:path";
 
 const TEMPLATE_URL = new URL("./report-template.html", import.meta.url);
 const DATA_OPEN = '<script type="application/json" id="audit-data">';
-const DATA_BLOCK = /(<script type="application\/json" id="audit-data">)[\s\S]*?(<\/script>)/g;
+// These read only the trusted template shipped in the package, never input.
+// End tags are matched in any case and with anything up to ">", as HTML does.
+const DATA_BLOCK = /(<script type="application\/json" id="audit-data">)[\s\S]*?(<\/script[^>]*>)/gi;
 // The page script is the only <script> element without attributes.
-const PAGE_SCRIPT = /<script>([\s\S]*?)<\/script>/g;
+const PAGE_SCRIPT = /<script>([\s\S]*?)<\/script[^>]*>/gi;
 // The template allows inline scripts so it can be previewed on its own; the
 // report replaces that with the page script's hash.
 const TEMPLATE_SCRIPT_SRC = "script-src 'unsafe-inline'";
