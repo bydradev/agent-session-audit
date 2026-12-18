@@ -1,5 +1,5 @@
 // Transcript formats and session-file discovery. A format module exports
-// { name, detect(filePath, records), parseRecord(record, context),
+// { name, label, detect(filePath, records), parseRecord(record, context),
 //   droppedForRecord(record), metadata(records) }.
 
 import { closeSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
@@ -43,6 +43,16 @@ export function readTranscriptText(filePath) {
  */
 export function readJsonl(filePath) {
   return parseJsonl(readTranscriptText(filePath), filePath);
+}
+
+/**
+ * Read a JSONL file into records plus `bytes`, the UTF-8 size of its text
+ * (decompressed for a .zst rollout): the total the session byte accounting
+ * starts from.
+ */
+export function readTranscript(filePath) {
+  const text = readTranscriptText(filePath);
+  return { records: parseJsonl(text, filePath), bytes: Buffer.byteLength(text, "utf8") };
 }
 
 /**

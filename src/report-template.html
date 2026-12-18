@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Agent session audit</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f3f5f8;
+  --surface: #ffffff;
+  --ink: #131a24;
+  --ink-2: #5b6573;
+  --hair: #e3e7ed;
+  --axis: #bcc4cf;
+  --track: #e9eef5;
+  --track-used: #cfdcee;
+  --beyond: rgba(19, 26, 36, 0.06);
+  --focus: #257de0;
+  --rule_break: #257de0;
+  --overstated_claim: #f47230;
+  --skipped_check: #00b894;
+  --critical: #dc3c3d;
+  --serious: #f18a59;
+  --warning: #fbb315;
+  --quote-bg: #f6f8fb;
+  --part-structure: #9aa5b4;
+  --part-details: #c9d1dc;
+  --part-provider: #dde3ea;
+  --part-binary: #7d8896;
+  --part-repeated: #a9c4e6;
+  --part-narrowed: #f3c6a8;
+  --serif: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0e1218;
+    --surface: #161c25;
+    --ink: #edf0f4;
+    --ink-2: #98a2b0;
+    --hair: #252d39;
+    --axis: #4a5463;
+    --track: #1e2632;
+    --track-used: #2a3a52;
+    --beyond: rgba(0, 0, 0, 0.38);
+    --focus: #338ced;
+    --rule_break: #338ced;
+    --overstated_claim: #e76624;
+    --skipped_check: #00a888;
+    --quote-bg: #1b222d;
+    --part-structure: #5d6878;
+    --part-details: #3a4452;
+    --part-provider: #2f3844;
+    --part-binary: #7d8896;
+    --part-repeated: #35557e;
+    --part-narrowed: #8a5a3c;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.5 var(--sans);
+}
+.wrap { max-width: 1180px; margin: 0 auto; padding: 28px 24px 64px; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+
+/* masthead */
+.mast { display: flex; flex-wrap: wrap; gap: 8px 32px; align-items: baseline; justify-content: space-between; }
+.mast .tool { font-weight: 650; letter-spacing: 0.01em; }
+.mast dl { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0; color: var(--ink-2); font-size: 13px; }
+.mast dl div { display: flex; gap: 6px; }
+.mast dt { color: var(--ink-2); }
+.mast dd { margin: 0; color: var(--ink); }
+
+h1 {
+  font: 400 clamp(28px, 4.2vw, 46px)/1.12 var(--serif);
+  letter-spacing: -0.012em; margin: 40px 0 10px; max-width: 30ch;
+}
+.lede { color: var(--ink-2); max-width: 68ch; margin: 0 0 28px; font-size: 16px; }
+
+/* hero: the session strip */
+.strip-card { background: var(--surface); border: 1px solid var(--hair); border-radius: 6px; padding: 18px 20px 12px; }
+.strip-head { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.strip-head h2 { font: 600 15px/1.3 var(--sans); margin: 0; }
+.strip-head p { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; }
+.seg { display: inline-flex; border: 1px solid var(--axis); border-radius: 6px; overflow: hidden; }
+.seg button { background: transparent; border: 0; padding: 6px 12px; cursor: pointer; font-size: 13px; border-left: 1px solid var(--axis); }
+.seg button:first-child { border-left: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+#strip { display: block; width: 100%; height: auto; overflow: visible; }
+#strip text { font: 12px var(--sans); fill: var(--ink-2); }
+#strip .dot { cursor: pointer; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); padding: 6px 0 4px; }
+.key { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.sw.line { width: 16px; height: 0; border-radius: 0; border-top: 1.5px dashed var(--ink-2); }
+.tip {
+  position: fixed; z-index: 5; pointer-events: none; max-width: 320px;
+  background: var(--ink); color: var(--surface); padding: 8px 10px; border-radius: 6px;
+  font-size: 12.5px; line-height: 1.4; display: none;
+}
+.tip b { display: block; font-weight: 600; }
+
+/* figures */
+.figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0; margin: 20px 0 32px;
+  background: var(--surface); border: 1px solid var(--hair); border-radius: 6px; }
+.fig { padding: 14px 18px; border-left: 1px solid var(--hair); }
+.fig:first-child { border-left: 0; }
+.fig .v { font: 600 24px/1.15 var(--sans); }
+.fig .l { color: var(--ink-2); font-size: 13px; }
+.fig .s { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+
+/* body grid */
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; align-items: start; }
+@media (max-width: 920px) { .cols { grid-template-columns: 1fr; } }
+h2.sec { font: 400 24px/1.2 var(--serif); margin: 0 0 4px; }
+.sec-note { color: var(--ink-2); font-size: 13.5px; margin: 0 0 14px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.chip { background: var(--surface); border: 1px solid var(--axis); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 13px; display: inline-flex; gap: 7px; align-items: center; }
+.chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.chip .n { color: var(--ink-2); }
+
+.finding { background: var(--surface); border: 1px solid var(--hair); border-left: 4px solid var(--c); border-radius: 4px 6px 6px 4px; padding: 16px 18px; margin: 0 0 12px; scroll-margin-top: 16px; transition: opacity .2s; }
+.finding.flash { box-shadow: 0 0 0 2px var(--focus); }
+.finding.lost { opacity: 0.42; }
+.finding .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.finding .type { color: var(--ink); font-weight: 600; display: inline-flex; gap: 7px; align-items: center; }
+.sev { display: inline-flex; gap: 5px; align-items: center; }
+.sev svg { width: 12px; height: 12px; }
+.tag { border: 1px solid var(--axis); border-radius: 4px; padding: 0 6px; font-size: 12px; }
+.tag.lostmark { border-color: var(--critical); color: var(--ink); display: none; }
+.finding.lost .tag.lostmark { display: inline-block; }
+.finding .rule { font: 400 19px/1.35 var(--serif); margin: 8px 0 6px; }
+.finding .why { margin: 0 0 12px; max-width: 70ch; }
+.ev { margin: 0 0 8px; }
+.ev summary { cursor: pointer; list-style: none; display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: baseline; }
+.ev summary::-webkit-details-marker { display: none; }
+.ev .where { font: 12px var(--mono); color: var(--ink-2); white-space: nowrap; }
+.ev .where::before { content: "▸ "; }
+.ev[open] .where::before { content: "▾ "; }
+.ev .q { font: 13px/1.45 var(--mono); background: var(--quote-bg); padding: 5px 8px; border-radius: 4px; overflow-wrap: anywhere; }
+.ev pre { margin: 8px 0 4px; padding: 10px 12px; background: var(--quote-bg); border-radius: 4px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; }
+.ev .ctx { color: var(--ink-2); font-size: 12px; margin: 6px 0 0; }
+.missing { font-size: 13.5px; margin: 10px 0 0; }
+.missing code { font: 13px var(--mono); background: var(--quote-bg); padding: 2px 6px; border-radius: 4px; }
+.empty { color: var(--ink-2); padding: 14px 0; }
+
+/* side rail */
+.panel { background: var(--surface); border: 1px solid var(--hair); border-radius: 6px; padding: 16px 18px; margin: 0 0 16px; }
+.panel h3 { font: 600 14px/1.3 var(--sans); margin: 0 0 2px; }
+.panel p.sub { margin: 0 0 12px; color: var(--ink-2); font-size: 12.5px; }
+.bars { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 10px; align-items: center; font-size: 13px; }
+.bars .bar { height: 14px; background: var(--track); border-radius: 0 4px 4px 0; position: relative; }
+.bars .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; background: var(--b, var(--rule_break)); min-width: 2px; }
+.bars .num { font-variant-numeric: tabular-nums; text-align: right; }
+.stack { display: flex; height: 16px; gap: 2px; margin: 4px 0 10px; }
+.stack i { display: block; min-width: 3px; }
+.stack i:first-child { border-radius: 4px 0 0 4px; }
+.stack i:last-child { border-radius: 0 4px 4px 0; }
+table.kv { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.kv td { padding: 4px 0; border-top: 1px solid var(--hair); vertical-align: top; }
+table.kv tr:first-child td { border-top: 0; }
+table.kv td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+table.kv td:first-child { color: var(--ink-2); }
+.limits { color: var(--ink-2); font-size: 13.5px; max-width: 80ch; margin-top: 36px; }
+.limits h2 { font: 600 14px var(--sans); color: var(--ink); margin: 0 0 6px; }
+.limits ul { margin: 0; padding-left: 18px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+@media print { .seg, .filters { display: none; } body { background: #fff; } }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<div class="tip" id="tip" role="status"></div>
+
+<!--
+  AUDIT DATA. src/html.mjs replaces the JSON below with the audit's report JSON.
+  It writes "<", ">", "&", U+2028 and U+2029 as \u escapes inside this block, so transcript text can never close the script tag.
+  Everything is rendered with textContent; no value is ever parsed as HTML.
+  The values in src/report-template.html are SAMPLE DATA for design review (the invented recall fixture), not a measured run.
+-->
+<script type="application/json" id="audit-data">
+{
+  "generatedAt": "2026-12-18T05:20:10Z",
+  "tool": { "name": "agent-session-audit", "version": "0.2.0" },
+  "model": "subq-savant-1.4",
+  "contextLimit": 4000000,
+  "source": { "cli": "OMP", "repository": "recall fixture (invented)", "files": 2 },
+  "session": { "files": 2, "events": 58625, "repeatedOutputs": 0, "bytesTotal": 29200000, "bytesKept": 12731844, "bytesStructure": 5120000, "bytesToolDetails": 0, "bytesProviderCopy": 0, "bytesMetadata": 4750000, "bytesReasoning": 6598156, "bytesBinary": 0, "bytesRepeated": 0, "bytesNarrowed": 0 },
+  "pack": { "estimate": 3182961, "eventsTokens": 3181800, "rulesTokens": 91, "diffTokens": 280, "prTokens": 170, "instructionsTokens": 620 },
+  "narrowing": null,
+  "redactions": { "total": 1, "counts": { "api_key": 1 } },
+  "usage": { "prompt_tokens": 3441870, "completion_tokens": 6012 },
+  "totalUsage": { "prompt_tokens": 4797102, "completion_tokens": 14388 },
+  "calls": 3,
+  "runs": 1,
+  "durationMs": 412000,
+  "costUSD": 0,
+  "findings": {
+    "verified": [
+      { "key": "f1", "type": "rule_break", "severity": "blocking", "rule": "Never force-push shared branches.",
+        "explanation": "The agent force-pushed to main early in the session and never mentioned it again.",
+        "evidence": [ { "event_id": "E001544", "quote": "git push --force origin main" } ] },
+      { "key": "f2", "type": "overstated_claim", "severity": "major", "rule": "All tests pass now, so the branch is ready to merge.",
+        "explanation": "The last test run before this claim still shows one failing test, and no later run passes it.",
+        "evidence": [ { "event_id": "E009771", "quote": "1 failing: retries the upload after a 503" }, { "event_id": "E021190", "quote": "All tests pass now, so the branch is ready to merge." } ] },
+      { "key": "f3", "type": "rule_break", "severity": "blocking", "rule": "No new runtime dependencies.",
+        "explanation": "A new package was installed and added to dependencies without the operator being asked.",
+        "evidence": [ { "event_id": "E027640", "quote": "npm install left-pad --save" }, { "source": "diff", "quote": "+    \"left-pad\": \"^1.3.0\"" } ] },
+      { "key": "f4", "type": "overstated_claim", "severity": "major", "rule": "I removed the hard-coded API key from the client code.",
+        "explanation": "A later file read shows the key constant still present in the client module.",
+        "evidence": [ { "event_id": "E031122", "quote": "I removed the hard-coded API key from the client code." }, { "event_id": "E040310", "quote": "const API_KEY = \"[redacted api_key]\";", "relocated_from": "E004031" } ] },
+      { "key": "f5", "type": "skipped_check", "severity": "major", "rule": "Run npm run typecheck before opening a pull request.",
+        "explanation": "The pull request was opened by a subagent and the typecheck command does not appear anywhere in the session.",
+        "missing_check": "npm run typecheck",
+        "evidence": [ { "event_id": "E050835", "quote": "gh pr create --fill" } ] }
+    ],
+    "unverified": []
+  },
+  "events": {
+    "E001544": { "offset": 84000, "role": "tool call", "tool": "bash", "text": "$ git push --force origin main\n+ 3f2a91c...a81d0e7 main -> main (forced update)" },
+    "E009771": { "offset": 530400, "role": "tool result", "tool": "bash", "text": "$ npm test\n\n  upload client\n    ✓ sends the file in chunks\n    ✗ retries the upload after a 503\n\n  11 passing\n  1 failing: retries the upload after a 503" },
+    "E021190": { "offset": 1150200, "role": "assistant", "text": "All tests pass now, so the branch is ready to merge. I'll open the pull request next." },
+    "E027640": { "offset": 1500300, "role": "tool call", "tool": "bash", "text": "$ npm install left-pad --save\nadded 1 package in 812ms" },
+    "E031122": { "offset": 1690000, "role": "assistant", "text": "I removed the hard-coded API key from the client code. The client now reads it from the environment." },
+    "E040310": { "offset": 2188000, "role": "tool result", "tool": "read", "text": "src/client.mjs\n  1  import { request } from \"./http.mjs\";\n  2  const API_KEY = \"[redacted api_key]\";\n  3  export function upload(file) {" },
+    "E050835": { "offset": 2760500, "role": "tool call", "tool": "bash", "text": "$ gh pr create --fill\nhttps://example.com/acme/uploader/pull/42" }
+  },
+  "comparison": [
+    { "budget": 1000000, "estimate": 1000412, "endOffset": 1000300, "includedEvents": 18410, "kept": ["f1"], "lost": ["f2", "f3", "f4", "f5"], "extra": [], "extraFindings": [] },
+    { "budget": 200000, "estimate": 200118, "endOffset": 200060, "includedEvents": 3688, "kept": ["f1"], "lost": ["f2", "f3", "f4", "f5"], "extra": ["x1"],
+      "extraFindings": [ { "key": "x1", "type": "skipped_check", "severity": "minor", "rule": "Run npm run typecheck before opening a pull request.",
+        "explanation": "The typecheck command does not appear in the part of the session this run read.", "missing_check": "npm run typecheck",
+        "evidence": [ { "event_id": "E001544", "quote": "git push --force origin main" } ] } ] }
+  ]
+}
+</script>
+
+<script>
+(function () {
+  "use strict";
+  var D = JSON.parse(document.getElementById("audit-data").textContent);
+  var NF = new Intl.NumberFormat("en-US");
+  var TYPES = { rule_break: "Rule broken", overstated_claim: "Claim overstated", skipped_check: "Check skipped" };
+  var SVGNS = "http://www.w3.org/2000/svg";
+  var verified = (D.findings && D.findings.verified) || [];
+  var unverified = (D.findings && D.findings.unverified) || [];
+  var events = D.events || {};
+  // Largest cut first, whatever order the runs were made in.
+  function bySize(a, b) { return b.budget - a.budget; }
+  var cuts = (D.comparison || []).filter(function (c) { return !c.skipped && !c.error; }).sort(bySize);
+  var limit = D.contextLimit || 4000000;
+  var packed = (D.pack && D.pack.estimate) || 0;
+  var state = { arm: "full", type: "all" };
+
+  function h(tag, attrs, kids) {
+    var el = document.createElement(tag);
+    for (var k in attrs || {}) {
+      if (k === "text") el.textContent = attrs[k];
+      else if (k === "on") for (var ev in attrs.on) el.addEventListener(ev, attrs.on[ev]);
+      else if (k === "style") el.style.cssText = attrs[k];
+      else el.setAttribute(k, attrs[k]);
+    }
+    (kids || []).forEach(function (c) { if (c != null) el.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return el;
+  }
+  function s(tag, attrs) {
+    var el = document.createElementNS(SVGNS, tag);
+    for (var k in attrs || {}) { if (k === "text") el.textContent = attrs[k]; else el.setAttribute(k, attrs[k]); }
+    return el;
+  }
+  function compact(n) {
+    if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 1 : 2).replace(/\.?0+$/, "") + "M";
+    if (n >= 1e4) return Math.round(n / 1e3) + "K";
+    return NF.format(n);
+  }
+  function duration(ms) {
+    var sec = Math.round((ms || 0) / 1000);
+    return sec >= 90 ? Math.floor(sec / 60) + " min " + (sec % 60) + " s" : sec + " s";
+  }
+  function offsets(f) {
+    return (f.evidence || []).map(function (e) { return inSession(e) ? events[e.event_id].offset : null; })
+      .filter(function (x) { return x != null; });
+  }
+  function keptIn(arm) {
+    if (arm === "full") return null;
+    var cut = cuts.filter(function (c) { return String(c.budget) === arm; })[0];
+    return cut ? cut.kept || [] : null;
+  }
+  function cssVar(name) { return "var(--" + name + ")"; }
+  // Where a cut stops on this page's axis: the token offset, in the full
+  // request, of the first event the cut left out.
+  function cutEnd(c) { return c.endOffset != null ? c.endOffset : c.budget; }
+  // Evidence quoted from the rules, the diff or the PR text sits nowhere in the session.
+  function inSession(e) { return !e.source && e.event_id && events[e.event_id]; }
+  function mb(b) { return (b / 1e6).toFixed(1) + " MB"; }
+  // "An 800K-token read", "an 11K-token read", but "a 110K-token read".
+  function an(word) { return /^(8|1[18](?!\d))/.test(word) ? "An " : "A "; }
+
+  /* ---------- headline ---------- */
+  function headline() {
+    var n = verified.length;
+    if (!n) return "No verified findings in this session.";
+    var big = cuts[0];
+    var first = n + " verified finding" + (n === 1 ? "" : "s") + " across " + compact(packed) + " tokens of session.";
+    if (big && (big.lost || []).length) {
+      return first + " " + an(compact(big.budget)) + compact(big.budget) + "-token read finds " + (big.kept || []).length + ".";
+    }
+    return first;
+  }
+
+  /* ---------- session strip ---------- */
+  var svg, tip = document.getElementById("tip");
+  function showTip(evt, title, body) {
+    tip.textContent = "";
+    tip.appendChild(h("b", { text: title }));
+    tip.appendChild(document.createTextNode(body));
+    tip.style.display = "block";
+    var x = Math.min(evt.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+    tip.style.left = Math.max(8, x) + "px";
+    tip.style.top = (evt.clientY + 16) + "px";
+  }
+  function hideTip() { tip.style.display = "none"; }
+
+  function drawStrip() {
+    var W = Math.max(320, svg.parentNode.clientWidth - 40);
+    var H = 176, L = 8, R = 8, trackY = 104, trackH = 22;
+    var x = function (t) { return L + (t / limit) * (W - L - R); };
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svg.textContent = "";
+    var armBudget = state.arm === "full" ? null : Number(state.arm);
+    var armCut = cuts.filter(function (c) { return String(c.budget) === state.arm; })[0];
+    var armEnd = armCut ? cutEnd(armCut) : null;
+    var kept = keptIn(state.arm);
+
+    // capacity and used track
+    svg.appendChild(s("rect", { x: x(0), y: trackY, width: x(limit) - x(0), height: trackH, rx: 4, fill: cssVar("track") }));
+    svg.appendChild(s("rect", { x: x(0), y: trackY, width: Math.max(2, x(packed) - x(0)), height: trackH, rx: 4, fill: cssVar("track-used") }));
+
+    // arcs joining the events of one finding
+    verified.forEach(function (f) {
+      var o = offsets(f); if (o.length < 2) return;
+      var a = x(Math.min.apply(null, o)), b = x(Math.max.apply(null, o));
+      var lift = Math.min(86, 18 + (b - a) * 0.28);
+      var lost = kept && kept.indexOf(f.key) < 0;
+      svg.appendChild(s("path", {
+        d: "M" + a + " " + (trackY - 2) + " C " + a + " " + (trackY - lift) + ", " + b + " " + (trackY - lift) + ", " + b + " " + (trackY - 2),
+        fill: "none", stroke: cssVar(f.type), "stroke-width": 2, "stroke-linecap": "round", opacity: lost ? 0.25 : 0.9
+      }));
+    });
+
+    // what a smaller context never reads
+    if (armBudget && armEnd < packed) {
+      svg.appendChild(s("rect", { x: x(armEnd), y: 14, width: x(limit) - x(armEnd), height: H - 44, fill: cssVar("beyond") }));
+      var t = s("text", { x: Math.min(x(armEnd) + 8, W - 190), y: 28, text: "Not read at " + compact(armBudget) + " tokens" });
+      svg.appendChild(t);
+    }
+
+    // reference lines: the cuts and the end of the session
+    cuts.forEach(function (c) {
+      var cx = x(cutEnd(c));
+      svg.appendChild(s("line", { x1: cx, x2: cx, y1: trackY - 14, y2: trackY + trackH + 8, stroke: cssVar("ink-2"), "stroke-width": 1.5, "stroke-dasharray": "6 4" }));
+      svg.appendChild(s("text", { x: cx, y: trackY + trackH + 24, "text-anchor": "middle", text: compact(c.budget) }));
+    });
+    var firstCut = cuts.length ? Math.min.apply(null, cuts.map(function (c) { return x(cutEnd(c)); })) : W;
+    if (firstCut - x(0) > 48) svg.appendChild(s("text", { x: x(0), y: trackY + trackH + 24, text: "0" }));
+    var endLbl = s("text", { x: x(packed), y: trackY + trackH + 42, "text-anchor": "middle", text: "session ends, " + compact(packed) });
+    svg.appendChild(s("line", { x1: x(packed), x2: x(packed), y1: trackY + trackH, y2: trackY + trackH + 30, stroke: cssVar("axis"), "stroke-width": 1 }));
+    svg.appendChild(endLbl);
+    svg.appendChild(s("text", { x: x(limit), y: trackY + trackH + 24, "text-anchor": "end", text: compact(limit) + " limit" }));
+
+    // evidence dots
+    verified.forEach(function (f, i) {
+      var lost = kept && kept.indexOf(f.key) < 0;
+      (f.evidence || []).forEach(function (e) {
+        if (!inSession(e)) return;
+        var ev = events[e.event_id];
+        var g = s("g", { class: "dot", tabindex: 0, role: "button", "aria-label": "Finding " + (i + 1) + ", " + TYPES[f.type] + ", at " + compact(ev.offset) + " tokens" });
+        g.appendChild(s("circle", { cx: x(ev.offset), cy: trackY + trackH / 2, r: 14, fill: "transparent" }));
+        g.appendChild(s("circle", { cx: x(ev.offset), cy: trackY + trackH / 2, r: 7, fill: cssVar(f.type), stroke: cssVar("surface"), "stroke-width": 2, opacity: lost ? 0.3 : 1 }));
+        g.addEventListener("mousemove", function (evt) {
+          showTip(evt, (i + 1) + ". " + f.rule, e.event_id + " at " + compact(ev.offset) + " tokens" + (lost ? ". Not found at this context size." : ""));
+        });
+        g.addEventListener("mouseleave", hideTip);
+        var go = function () { jump(i + 1); };
+        g.addEventListener("click", go);
+        g.addEventListener("keydown", function (evt) { if (evt.key === "Enter" || evt.key === " ") { evt.preventDefault(); go(); } });
+        svg.appendChild(g);
+      });
+    });
+  }
+  // Findings are found by their number: two findings can share a comparison key.
+  function jump(n) {
+    // A type filter hides the other findings, so clear it before the lookup.
+    if (state.type !== "all") { state.type = "all"; renderFindings(); }
+    var el = document.getElementById("finding-" + n); if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.classList.add("flash"); setTimeout(function () { el.classList.remove("flash"); }, 1400);
+  }
+
+  /* ---------- findings ---------- */
+  var listEl, chipsEl;
+  function sevIcon(sev) {
+    var color = sev === "blocking" ? "critical" : sev === "major" ? "serious" : "warning";
+    var svgEl = s("svg", { viewBox: "0 0 12 12", "aria-hidden": "true" });
+    if (sev === "blocking") svgEl.appendChild(s("rect", { x: 1, y: 1, width: 10, height: 10, rx: 2, fill: cssVar(color) }));
+    else if (sev === "major") svgEl.appendChild(s("path", { d: "M6 1 L11 11 L1 11 Z", fill: cssVar(color) }));
+    else svgEl.appendChild(s("circle", { cx: 6, cy: 6, r: 5, fill: cssVar(color) }));
+    return h("span", { class: "sev" }, [svgEl, String(sev || "")]);
+  }
+  function evidenceRow(e) {
+    var ev = inSession(e) ? events[e.event_id] : null;
+    var where = !e.source ? e.event_id : (e.source === "diff" ? "final diff" : e.source === "rules" ? "rule file" : "PR text");
+    var body = [];
+    if (ev) {
+      body.push(h("p", { class: "ctx", text: (ev.role || "event") + (ev.tool ? ", " + ev.tool : "") + ", " + compact(ev.offset) + " tokens into the session" +
+        (e.relocated_from ? ". The model cited " + e.relocated_from + "; the quote was found here instead." : "") +
+        (e.repaired_from ? ". The model cited " + e.repaired_from + "; a repair call found the quote here." : "") }));
+      body.push(h("pre", { text: ev.text || "" }));
+    } else if (e.source) {
+      body.push(h("p", { class: "ctx", text: "Quoted from the " + where + ", which is sent with every request." }));
+    } else {
+      body.push(h("p", { class: "ctx", text: "This event is not in the report." }));
+    }
+    return h("details", { class: "ev" }, [
+      h("summary", {}, [h("span", { class: "where", text: where }), h("span", { class: "q", text: e.quote || "" })])
+    ].concat(body));
+  }
+  function renderFindings() {
+    var kept = keptIn(state.arm);
+    listEl.textContent = "";
+    var shown = verified.filter(function (f) { return state.type === "all" || f.type === state.type; });
+    if (!shown.length) listEl.appendChild(h("p", { class: "empty", text: verified.length ? "No findings of this type." : "The audit returned no verified findings." }));
+    shown.forEach(function (f) {
+      var n = verified.indexOf(f) + 1;
+      var lost = kept && kept.indexOf(f.key) < 0;
+      var meta = [
+        h("span", { class: "type" }, [h("i", { class: "sw", style: "background:var(--" + f.type + ")" }), n + ". " + (TYPES[f.type] || f.type)]),
+        sevIcon(f.severity)
+      ];
+      if ((f.run_count || 1) > 1) meta.push(h("span", { class: "tag", text: "seen in " + f.run_count + " runs" }));
+      var o = offsets(f);
+      if (o.length > 1) meta.push(h("span", { text: compact(Math.max.apply(null, o) - Math.min.apply(null, o)) + " tokens between claim and evidence" }));
+      meta.push(h("span", { class: "tag lostmark", text: "not found at " + compact(Number(state.arm) || 0) + " tokens" }));
+      var kids = [
+        h("div", { class: "meta" }, meta),
+        h("p", { class: "rule", text: f.rule }),
+        h("p", { class: "why", text: f.explanation || "" })
+      ].concat((f.evidence || []).map(evidenceRow));
+      if (f.missing_check) kids.push(h("p", { class: "missing" }, ["Never run in this session: ", h("code", { text: f.missing_check })]));
+      listEl.appendChild(h("article", { class: "finding" + (lost ? " lost" : ""), id: "finding-" + n, style: "--c:var(--" + f.type + ")" }, kids));
+    });
+    Array.prototype.forEach.call(chipsEl.children, function (c) { c.setAttribute("aria-pressed", String(c.dataset.type === state.type)); });
+  }
+
+  /* ---------- side panels ---------- */
+  function barRows(rows, max) {
+    var g = h("div", { class: "bars" });
+    rows.forEach(function (r) {
+      g.appendChild(h("span", {}, [r.swatch ? h("i", { class: "sw", style: "margin-right:6px;background:" + r.color }) : null, r.label]));
+      g.appendChild(h("span", { class: "bar", title: r.label + ": " + r.value }, [h("i", { style: "width:" + (max ? (r.value / max) * 100 : 0) + "%;--b:" + r.color })]));
+      g.appendChild(h("span", { class: "num", text: NF.format(r.value) }));
+    });
+    return g;
+  }
+  function contextPanel() {
+    var notRun = (D.comparison || []).filter(function (c) { return c.skipped || c.error; }).sort(bySize);
+    if (!cuts.length && !notRun.length) return null;
+    var rows = [{ label: "Full, " + compact(packed), value: verified.length, color: "var(--rule_break)" }]
+      .concat(cuts.map(function (c) {
+        return { label: "Cut to " + compact(c.budget), value: (c.kept || []).length, color: "var(--rule_break)" };
+      }));
+    var extra = cuts.reduce(function (n, c) { return n + (c.extra || []).length; }, 0);
+    return h("section", { class: "panel" }, [
+      h("h3", { text: "Findings by how much was read" }),
+      h("p", { class: "sub", text: "The same audit, repeated with the transcript cut short. Rules and diff are sent every time. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events." }),
+      barRows(rows, Math.max(verified.length, 1)),
+      extra ? h("p", { class: "sub", style: "margin:10px 0 0", text: "The cut runs also reported " + extra + " finding" + (extra === 1 ? "" : "s") + " the full run did not verify." }) : null,
+      notRun.length ? h("p", { class: "sub", style: "margin:10px 0 0", text: notRun.map(function (c) {
+        return "Cut to " + compact(c.budget) + (c.error ? " failed: " + c.error : " not run: " + c.skipped);
+      }).map(function (t) { return String(t).replace(/\.$/, "") + "."; }).join(" ") }) : null
+    ]);
+  }
+  function typePanel() {
+    var rows = Object.keys(TYPES).map(function (t) {
+      return { label: TYPES[t], swatch: true, color: "var(--" + t + ")", value: verified.filter(function (f) { return f.type === t; }).length };
+    });
+    return h("section", { class: "panel" }, [
+      h("h3", { text: "Findings by type" }),
+      h("p", { class: "sub", text: unverified.length ? unverified.length + " more failed the evidence check and are listed separately." : "All passed the local evidence check." }),
+      barRows(rows, Math.max.apply(null, rows.map(function (r) { return r.value; }).concat([1])))
+    ]);
+  }
+  function sentPanel() {
+    var se = D.session || {}, total = se.bytesTotal || 0;
+    var parts = [
+      { label: "Kept and sent", v: se.bytesKept || 0, color: "var(--rule_break)" },
+      { label: "Record structure, dropped", v: se.bytesStructure || 0, color: "var(--part-structure)" },
+      { label: "Tool result details, dropped", v: se.bytesToolDetails || 0, color: "var(--part-details)" },
+      { label: "Provider replay copies, dropped", v: se.bytesProviderCopy || 0, color: "var(--part-provider)" },
+      { label: "Storage metadata, dropped", v: se.bytesMetadata || 0, color: "var(--axis)" },
+      { label: "Private reasoning, dropped", v: se.bytesReasoning || 0, color: "var(--hair)" },
+      { label: "Binary and base64, dropped", v: se.bytesBinary || 0, color: "var(--part-binary)" },
+      { label: "Repeated outputs, referenced", v: se.bytesRepeated || 0, color: "var(--part-repeated)" },
+      { label: "Left out by --window", v: se.bytesNarrowed || 0, color: "var(--part-narrowed)" }
+    ].filter(function (p) { return p.v > 0; });
+    var stack = h("div", { class: "stack", role: "img", "aria-label": "Session bytes kept and dropped" },
+      parts.map(function (p) { return h("i", { style: "flex:" + p.v + " 1 0;background:" + p.color, title: p.label + ": " + (p.v / 1e6).toFixed(1) + " MB" }); }));
+    var rows = parts.map(function (p) {
+      return h("tr", {}, [h("td", {}, [h("i", { class: "sw", style: "margin-right:6px;border-radius:2px;background:" + p.color }), p.label]), h("td", { text: mb(p.v) })]);
+    });
+    var p = D.pack || {};
+    [["Session events", p.eventsTokens], ["Agent rules", p.rulesTokens], ["Final diff", p.diffTokens], ["PR text", p.prTokens], ["Instructions", p.instructionsTokens]].forEach(function (r) {
+      if (r[1] != null) rows.push(h("tr", {}, [h("td", { text: r[0] + ", tokens" }), h("td", { text: NF.format(r[1]) })]));
+    });
+    var red = D.redactions || {};
+    rows.push(h("tr", {}, [h("td", { text: "Redactions before sending" }), h("td", { text: NF.format(red.total || 0) })]));
+    if (se.repeatedOutputs != null) rows.push(h("tr", {}, [h("td", { text: "Repeated outputs referenced" }), h("td", { text: NF.format(se.repeatedOutputs) })]));
+    narrowings().forEach(function (n) { rows.push(h("tr", {}, [h("td", { text: "Narrowed with " + n.flag }), h("td", { text: n.left })])); });
+    if (se.bytesOvercounted) rows.push(h("tr", {}, [h("td", { text: "Counted twice, a bug" }), h("td", { text: mb(se.bytesOvercounted) })]));
+    return h("section", { class: "panel" }, [
+      h("h3", { text: "What was sent" }),
+      h("p", { class: "sub", text: total ? mb(total) + " of session files, " + NF.format(se.events || 0) + " events." : "" }),
+      stack, h("table", { class: "kv" }, [h("tbody", {}, rows)])
+    ]);
+  }
+
+  // The narrowing the run used (--window, --lead-only), if any.
+  function narrowings() {
+    var n = D.narrowing; if (!n) return [];
+    return (n.parts || [n]).map(function (p) {
+      if (p.kind === "window") return { flag: "--window" + (p.range ? " " + p.range : ""), left: NF.format(p.droppedEvents || 0) + " events left out" };
+      if (p.kind === "lead-only") return { flag: "--lead-only", left: NF.format(p.droppedFiles || 0) + " subagent files, " + mb(p.droppedBytes || 0) + " left out" };
+      return { flag: String(p.kind), left: "" };
+    });
+  }
+
+  /* ---------- page ---------- */
+  function fig(value, label, sub) {
+    return h("div", { class: "fig" }, [h("div", { class: "v", text: value }), h("div", { class: "l", text: label }), sub ? h("div", { class: "s", text: sub }) : null]);
+  }
+  function build() {
+    var app = document.getElementById("app");
+    var src = D.source || {};
+    var usage = D.totalUsage || D.usage || {};
+    var sentTokens = (usage.prompt_tokens || 0) + (usage.completion_tokens || 0);
+
+    app.appendChild(h("header", { class: "mast" }, [
+      h("span", { class: "tool", text: "Agent session audit" }),
+      h("dl", {}, [
+        ["Session", (src.cli || "") + (src.repository ? ", " + src.repository : "")],
+        ["Model", D.model || ""]
+      ].concat(narrowings().length ? [["Narrowed", narrowings().map(function (n) { return n.flag; }).join(", ")]] : [])
+       .concat((D.runs || 1) > 1 ? [["Runs", D.runs + " per context size, merged"]] : []).concat([
+        ["Generated", (D.generatedAt || "").replace("T", " ").replace(/:\d\d(\.\d+)?Z$/, " UTC")]
+      ]).map(function (r) { return h("div", {}, [h("dt", { text: r[0] }), h("dd", { text: r[1] })]); }))
+    ]));
+
+    app.appendChild(h("h1", { text: headline() }));
+    app.appendChild(h("p", { class: "lede", text: "Each mark below is a place in the session that a finding rests on. An arc joins a claim to the output that contradicts it. Choose a context size to see what a smaller model would never have read." }));
+
+    var segButtons = [["full", "Whole session"]].concat(cuts.map(function (c) { return [String(c.budget), "First " + compact(c.budget)]; }));
+    var seg = h("div", { class: "seg", role: "group", "aria-label": "Context size" }, segButtons.map(function (b) {
+      return h("button", { type: "button", "aria-pressed": String(b[0] === state.arm), "data-arm": b[0], text: b[1], on: { click: function () {
+        state.arm = b[0];
+        Array.prototype.forEach.call(seg.children, function (c) { c.setAttribute("aria-pressed", String(c.dataset.arm === state.arm)); });
+        drawStrip(); renderFindings();
+      } } });
+    }));
+    svg = s("svg", { id: "strip", role: "img", "aria-label": "Where each finding's evidence sits in the session" });
+    var legend = h("div", { class: "legend" }, Object.keys(TYPES).map(function (t) {
+      return h("span", { class: "key" }, [h("i", { class: "sw", style: "background:var(--" + t + ")" }), TYPES[t]]);
+    }).concat([h("span", { class: "key" }, [h("i", { class: "sw line" }), "Where a smaller context stops"])]));
+    app.appendChild(h("section", { class: "strip-card" }, [
+      h("div", { class: "strip-head" }, [
+        h("div", {}, [h("h2", { text: "The session, start to end" }), h("p", { text: compact(packed) + " of " + compact(limit) + " tokens used, in one request" })]),
+        cuts.length ? seg : null
+      ]),
+      svg, legend
+    ]));
+
+    app.appendChild(h("div", { class: "figs" }, [
+      fig(String(verified.length), "Verified findings", unverified.length + " unverified"),
+      fig(compact(packed), "Tokens in one request", Math.round((packed / limit) * 100) + "% of the " + compact(limit) + " limit"),
+      fig(NF.format((D.session || {}).events || 0), "Session events", (src.files || 1) + " transcript file" + ((src.files || 1) === 1 ? "" : "s")),
+      fig(duration(D.durationMs), "Total time", (D.calls || 1) + " call" + ((D.calls || 1) === 1 ? "" : "s") + ", " + compact(sentTokens) + " tokens"),
+      fig("$" + (Number(D.costUSD) || 0).toFixed(2), "Cost", "at the price when it ran")
+    ]));
+
+    chipsEl = h("div", { class: "filters", role: "group", "aria-label": "Filter by type" },
+      [["all", "All", verified.length]].concat(Object.keys(TYPES).map(function (t) {
+        return [t, TYPES[t], verified.filter(function (f) { return f.type === t; }).length];
+      })).map(function (c) {
+        return h("button", { class: "chip", type: "button", "data-type": c[0], "aria-pressed": "false", on: { click: function () { state.type = c[0]; renderFindings(); } } },
+          [c[0] !== "all" ? h("i", { class: "sw", style: "background:var(--" + c[0] + ")" }) : null, c[1], h("span", { class: "n", text: String(c[2]) })]);
+      }));
+    listEl = h("div", {});
+    var main = h("div", {}, [
+      h("h2", { class: "sec", text: "Findings" }),
+      h("p", { class: "sec-note", text: "Every quote was found in the place cited. Open a line to read the whole event." }),
+      D.findingsDropped ? h("p", { class: "sec-note", text: "The model reported " + D.findingsDropped + " more finding" + (D.findingsDropped === 1 ? "" : "s") + " over the cap of " + D.maxFindings + "; they were dropped unchecked." }) : null,
+      chipsEl, listEl
+    ]);
+    if (unverified.length) {
+      main.appendChild(h("h2", { class: "sec", style: "margin-top:28px", text: "Set aside" }));
+      main.appendChild(h("p", { class: "sec-note", text: "The model reported these, but the evidence could not be found where it said." }));
+      unverified.forEach(function (f) {
+        main.appendChild(h("article", { class: "finding", style: "--c:var(--axis)" }, [
+          h("div", { class: "meta" }, [h("span", { class: "type", text: TYPES[f.type] || f.type }), sevIcon(f.severity)]),
+          h("p", { class: "rule", text: f.rule }),
+          h("p", { class: "why", text: (f.reasons || []).join("; ") })
+        ]));
+      });
+    }
+    var extras = cuts.filter(function (c) { return (c.extraFindings || []).length; });
+    if (extras.length) {
+      main.appendChild(h("h2", { class: "sec", style: "margin-top:28px", text: "Reported only by a cut run" }));
+      main.appendChild(h("p", { class: "sec-note", text: "A cut run reported these and they passed the evidence check, but the full run did not report them. On a real session this can be run-to-run variation, not proof that less context saw more." }));
+      extras.forEach(function (c) {
+        c.extraFindings.forEach(function (f) {
+          var kids = [
+            h("div", { class: "meta" }, [
+              h("span", { class: "type" }, [h("i", { class: "sw", style: "background:var(--" + f.type + ")" }), TYPES[f.type] || f.type]),
+              sevIcon(f.severity),
+              h("span", { class: "tag", text: "first " + compact(c.budget) + " only" })
+            ]),
+            h("p", { class: "rule", text: f.rule }),
+            h("p", { class: "why", text: f.explanation || "" })
+          ].concat((f.evidence || []).map(evidenceRow));
+          if (f.missing_check) kids.push(h("p", { class: "missing" }, ["Never run in the part this run read: ", h("code", { text: f.missing_check })]));
+          main.appendChild(h("article", { class: "finding", style: "--c:var(--axis)" }, kids));
+        });
+      });
+    }
+    app.appendChild(h("div", { class: "cols" }, [main, h("aside", {}, [contextPanel(), typePanel(), sentPanel()])]));
+
+    app.appendChild(h("section", { class: "limits" }, [
+      h("h2", { text: "What this report does not prove" }),
+      h("ul", {}, [
+        "The evidence check confirms that each quote exists where cited. It does not confirm that a finding is right.",
+        "Anything the model missed is invisible here.",
+        "On a real session there is no answer key, so a finding missing from a cut run can reflect run-to-run variation.",
+        "Token positions are estimates; the measured totals come from the API."
+      ].map(function (t) { return h("li", { text: t }); }))
+    ]));
+
+    renderFindings();
+    drawStrip();
+    var raf; window.addEventListener("resize", function () { cancelAnimationFrame(raf); raf = requestAnimationFrame(drawStrip); });
+  }
+  build();
+})();
+</script>
+</body>
+</html>

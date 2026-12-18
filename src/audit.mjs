@@ -1,10 +1,10 @@
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, fchmodSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
 import { AuditError } from "./errors.mjs";
-import { detectFormat, discoverSessionFiles, readJsonl } from "./transcripts/index.mjs";
-import { buildEvents, restoreMissingReferences } from "./events.mjs";
+import { detectFormat, discoverSessionFiles, readTranscript } from "./transcripts/index.mjs";
+import { buildEvents, narrowBytes, restoreMissingReferences } from "./events.mjs";
 import {
   collectDiff,
   collectRules,
@@ -14,18 +14,39 @@ import {
   resolveWindow,
 } from "./repo.mjs";
 import { redactEvents, redactText } from "./redact.mjs";
-import { buildNarrowingError, packRequest } from "./pack.mjs";
+import { buildNarrowingError, eventTokenOffset, packRequest } from "./pack.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
 import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkEvidence, checkFindings } from "./evidence.mjs";
 import { repairAmbiguous } from "./repair.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
-import { buildReport } from "./report.mjs";
+import { buildReport, sessionBytesLine, sessionSummary } from "./report.mjs";
 import { askChoice, askYesNo } from "./interactive.mjs";
 import { buildHtml, defaultHtmlPath } from "./html.mjs";
 import { oneLineSummary, summaryText, TOKEN_LABELS } from "./summary.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
+
+// Reports hold redacted excerpts of the session, so only the owner may read
+// them. `mode` applies only when the file is created, so an existing file is
+// tightened before anything is written to it. A file that cannot be
+// tightened (another user's, or on a filesystem without permissions): warn
+// and still write it, so a finished audit is never lost over a permission.
+function writePrivate(file, data, io) {
+  const fd = openSync(file, "w", 0o600);
+  try {
+    try {
+      fchmodSync(fd, 0o600);
+    } catch (error) {
+      // EPERM: owned by another user; ENOTSUP and the like: a filesystem
+      // without permissions. Either way the content still gets written.
+      io?.stderr?.write(`warning: could not make ${file} private (${error?.code ?? error}); check its permissions\n`);
+    }
+    writeFileSync(fd, data);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 function sourceLabel(file, index, isLead) {
   if (isLead) return index === 0 ? "lead" : `lead:${path.basename(file)}`;
@@ -62,15 +83,18 @@ export async function loadEvents(sessions, options) {
   const inputs = collectInputFiles(sessions, { leadOnly: options.leadOnly });
   const parsed = [];
   const skipped = [];
+  let format = null;
   for (const { path: file, source, isLead } of inputs) {
     try {
-      const records = readJsonl(file);
-      if (!detectFormat(file, records)) {
+      const { records, bytes } = readTranscript(file);
+      const detected = detectFormat(file, records);
+      if (!detected) {
         const error = new Error(`Unrecognized transcript format: ${file}`);
         error.code = "UNRECOGNIZED_TRANSCRIPT";
         throw error;
       }
-      parsed.push({ path: file, source, records });
+      format ??= detected.label ?? detected.name;
+      parsed.push({ path: file, source, records, bytes });
     } catch (error) {
       // A child session folder can hold storage files such as changes.jsonl.
       // They are not conversation, so skip them; a bad lead file is fatal.
@@ -89,7 +113,7 @@ export async function loadEvents(sessions, options) {
       }
     }
   }
-  return { events, stats, files: inputs, excluded, skipped };
+  return { events, stats, files: inputs, excluded, skipped, format };
 }
 
 export async function loadRepositoryContext(options) {
@@ -121,15 +145,11 @@ export function assertDiffComplete(diff) {
   return diff;
 }
 
-function printStats(io, { stats, redactions, packed, context, skipped = [] }) {
+function printStats(io, { stats, session, redactions, packed, context, skipped = [] }) {
   const out = io.stdout;
-  const dropped = stats.dropped;
   out.write(
     `Session: ${nf.format(stats.files)} file(s), ${nf.format(stats.events)} events, ` +
-      `${nf.format(stats.keptBytes)} of ${nf.format(stats.inputBytes)} bytes kept ` +
-      `(dropped ${nf.format(dropped.metadata)} metadata, ${nf.format(dropped.reasoning)} reasoning, ` +
-      `${nf.format(dropped.binary)} binary/base64 bytes; ${nf.format(stats.references)} repeated output(s) referenced, ` +
-      `${nf.format(stats.referencedBytes)} bytes saved)\n`,
+      `${nf.format(stats.references)} repeated output(s) referenced; ${sessionBytesLine(session)}\n`,
   );
   out.write(
     `Redactions: ${nf.format(redactions.total)}` +
@@ -289,11 +309,11 @@ function mergeRuns(results, runs) {
 
 // progress: an optional callback for each Savant call (start, done, fail);
 // arm is null for the whole session or the token budget of a comparison cut.
-async function runMany({ packed, options, apiKey, evidenceContext, progress, arm = null }) {
+async function runMany({ packed, options, apiKey, evidenceContext, progress, arm = null, counter }) {
   const results = [];
   for (let index = 0; index < options.runs; index += 1) {
     const step = { arm, run: index + 1, runs: options.runs, estimate: packed.estimate };
-    results.push(await runOne({ packed, options, apiKey, evidenceContext, progress, step }));
+    results.push(await runOne({ packed, options, apiKey, evidenceContext, progress, step, counter }));
   }
   return mergeRuns(results, options.runs);
 }
@@ -328,8 +348,19 @@ async function tracked(progress, step, call) {
   }
 }
 
-async function runOne({ packed, options, apiKey, evidenceContext, progress, step = { arm: null, run: 1, runs: 1 } }) {
+// `counter.calls` counts the Savant requests made (audit and repair calls,
+// failed ones included; the client's automatic retry is not a new call).
+async function runOne({
+  packed,
+  options,
+  apiKey,
+  evidenceContext,
+  progress,
+  step = { arm: null, run: 1, runs: 1 },
+  counter = { calls: 0 },
+}) {
   const auditStep = { kind: "audit", ...step, estimate: packed.estimate };
+  counter.calls += 1;
   const response = await tracked(progress, auditStep, () =>
     callSavant({
       apiKey,
@@ -371,6 +402,7 @@ async function runOne({ packed, options, apiKey, evidenceContext, progress, step
       // The audit itself succeeded: a failed optional repair leaves the
       // findings unverified instead of discarding the run. Only the items that
       // were sent for repair get the extra reason.
+      counter.calls += 1;
       usage = addUsage(usage, error?.usage ?? {});
       unverified = unverified.map((item) =>
         item.ambiguities?.length > 0
@@ -385,6 +417,7 @@ async function runOne({ packed, options, apiKey, evidenceContext, progress, step
           : item,
       );
     }
+    if (repair && !repair.skipped) counter.calls += 1;
     if (repair) {
       usage = addUsage(usage, repair.usage);
       const originals = new Set(repair.results.map((result) => result.original));
@@ -404,7 +437,7 @@ export async function runAudit(options, io) {
   if ((options.base || options.head) && !options.repo) {
     throw new AuditError("--base/--head need --repo: the diff is read from the repository");
   }
-  const { events, stats, files, excluded, skipped } = await loadEvents(options.sessions, options);
+  const { events, stats, files, excluded, skipped, format: cli } = await loadEvents(options.sessions, options);
 
   let base = options.base;
   let head = options.head;
@@ -436,6 +469,14 @@ export async function runAudit(options, io) {
   const redacted = redactEvents(restored.events, { homeDir });
   const contextRedacted = redactContext(context, homeDir);
   const redactionCounts = mergeCounts(mergeCounts({}, redacted.counts), contextRedacted.counts);
+  // Bytes are counted before redaction: the kept text is the transcript's.
+  const session = sessionSummary(
+    stats,
+    narrowBytes(stats.bytes, {
+      keptBytes: restored.events.reduce((sum, event) => sum + Buffer.byteLength(event.text ?? "", "utf8"), 0),
+      narrowedBytes: windowed.droppedBytes ?? 0,
+    }),
+  );
   const redactions = {
     counts: redactionCounts,
     total: Object.values(redactionCounts).reduce((sum, count) => sum + count, 0),
@@ -444,6 +485,7 @@ export async function runAudit(options, io) {
   if (options.window) {
     narrowingParts.push({
       kind: "window",
+      range: `${options.window.base}..${options.window.head}`,
       droppedEvents: windowed.dropped ?? 0,
       droppedBytes: windowed.droppedBytes ?? 0,
     });
@@ -484,6 +526,7 @@ export async function runAudit(options, io) {
   if (options.dryRun) {
     printStats(io, {
       stats,
+      session,
       redactions,
       packed,
       skipped,
@@ -521,7 +564,8 @@ export async function runAudit(options, io) {
     prText: prText(contextRedacted.pr),
   };
   const progress = io.onProgress;
-  const full = await runMany({ packed, options, apiKey, evidenceContext, progress });
+  const counter = { calls: 0 };
+  const full = await runMany({ packed, options, apiKey, evidenceContext, progress, counter });
 
   const cuts = [];
   if (options.compare) {
@@ -554,9 +598,13 @@ export async function runAudit(options, io) {
           evidenceContext: { ...evidenceContext, events: redacted.events.slice(0, cutPack.includedEvents) },
           progress,
           arm: budget,
+          counter,
         });
+        // Where the cut stops on the full request's token axis.
+        const firstLeftOut = redacted.events[cutPack.includedEvents];
         cuts.push({
           budget,
+          endOffset: firstLeftOut ? eventTokenOffset(packed, firstLeftOut.id) : packed.estimate,
           estimate: cutPack.estimate,
           includedEvents: cutPack.includedEvents,
           droppedEvents: cutPack.droppedEvents,
@@ -584,12 +632,29 @@ export async function runAudit(options, io) {
   const report = buildReport({
     model: full.model,
     baseUrl: options.baseUrl,
+    contextLimit: options.maxContext,
+    source: {
+      cli,
+      // A display name, never a local path.
+      repository: options.repoName ?? (options.repo ? path.basename(path.resolve(options.repo)) : null),
+      // The transcript files read, not skipped non-transcript files.
+      files: stats.files,
+    },
     session: stats,
+    sessionSummary: session,
+    calls: counter.calls,
+    events: redacted.events,
+    eventOffset: (id) => eventTokenOffset(packed, id),
     sessionFiles: files.map((file) => file.path),
     skipped,
     redactions,
     pack: {
       estimate: packed.estimate,
+      eventsTokens: packed.eventsTokens,
+      rulesTokens: packed.rulesTokens,
+      diffTokens: packed.diffTokens,
+      prTokens: packed.prTokens,
+      instructionsTokens: packed.instructionsTokens,
       includedEvents: packed.includedEvents,
       droppedEvents: packed.droppedEvents,
       totalEvents: packed.totalEvents,
@@ -610,6 +675,7 @@ export async function runAudit(options, io) {
   if (!options.quiet) {
     printStats(io, {
       stats,
+      session,
       redactions,
       packed,
       skipped,
@@ -641,7 +707,7 @@ export async function runAudit(options, io) {
   if (options.html || options.open || openAnswer) {
     htmlPath = options.htmlPath ?? defaultHtmlPath();
     mkdirSync(path.dirname(htmlPath), { recursive: true });
-    writeFileSync(htmlPath, buildHtml({ report: report.json, events: redacted.events }), { mode: 0o600 });
+    writePrivate(htmlPath, buildHtml({ report: report.json }), io);
     if (options.open || openAnswer) openHtmlReport(htmlPath, io, { spawnImpl: io.spawnImpl });
   }
   const format = await resolveOutputFormat({ options, io });
@@ -649,12 +715,12 @@ export async function runAudit(options, io) {
   if (format === "md" || format === "both") {
     mkdirSync(outDir, { recursive: true });
     const markdownPath = path.join(outDir, "audit.md");
-    writeFileSync(markdownPath, report.markdown);
+    writePrivate(markdownPath, report.markdown, io);
     saved.push(markdownPath);
   }
   if (format === "json" || format === "both") {
     mkdirSync(path.dirname(jsonPath), { recursive: true });
-    writeFileSync(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`);
+    writePrivate(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`, io);
     saved.push(jsonPath);
   }
   if (saved.length) io.stdout.write(`Report: ${saved.join(" and ")}\n`);
