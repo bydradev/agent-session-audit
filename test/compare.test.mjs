@@ -149,3 +149,9 @@ test("pairing finds the largest one-to-one match, the same way every time", () =
   assert.deepEqual(tie.kept, [C]);
   assert.deepEqual(tie.lost, [D]);
 });
+
+test("uniqueKeys skips keys already taken elsewhere", () => {
+  const push = { type: "rule_break", rule: "Never force-push", evidence: [{ event_id: "E000005", quote: "git push --force" }] };
+  const base = findingKey(push);
+  assert.deepEqual(uniqueKeys([push, push], [base]), [`${base}#2`, `${base}#3`]);
+});

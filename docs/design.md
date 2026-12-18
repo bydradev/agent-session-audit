@@ -233,8 +233,9 @@ cut that quotes another line of the same break first still keeps the finding,
 and two separate breaks of one rule, which cite different events, stay two
 findings even when their first quotes read the same.
 
-Keys are unique within `findings.verified` and within each cut's extra
-findings: a repeated key gets `#2`, `#3` in report order (`uniqueKeys`).
+Keys are unique within `findings.verified`, and a cut's extra findings never
+reuse a verified key or each other's: a repeated key gets `#2`, `#3` in report
+order (`uniqueKeys`).
 `kept` and `lost` hold the full-run findings' keys from `findings.verified`;
 `extra` holds the cut findings' keys. The page lists cuts largest first
 whatever their order in `comparison`.

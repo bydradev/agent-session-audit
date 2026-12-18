@@ -282,3 +282,18 @@ test("markdown labels the all-calls token total as measured", () => {
   assert.match(markdown, /\| All calls, measured \| 12 prompt \+ 3 completion \|/);
   assert.doesNotMatch(markdown, /Tokens \(/);
 });
+
+test("a cut's extra finding never reuses a verified finding's key", () => {
+  const late = { type: "rule_break", severity: "major", rule: "Never force-push", explanation: "x", evidence: [{ event_id: "E000900", quote: "git push --force" }] };
+  const early = { ...late, evidence: [{ event_id: "E000005", quote: "git push --force" }] };
+  const { json } = buildReport(
+    input({
+      results: { verified: [late], unverified: [] },
+      comparison: [{ budget: 1000, kept: [], lost: [late], extra: [early] }],
+    }),
+  );
+  const verifiedKey = json.findings.verified[0].key;
+  assert.deepEqual(json.comparison[0].lost, [verifiedKey]);
+  assert.notEqual(json.comparison[0].extra[0], verifiedKey);
+  assert.equal(json.comparison[0].extraFindings[0].key, json.comparison[0].extra[0]);
+});

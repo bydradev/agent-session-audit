@@ -39,8 +39,9 @@ export const MATCHING_RULE =
  * "#3" in report order, so two breaks of one rule quoted with the same text
  * stay two findings in the report and the comparison.
  */
-export function uniqueKeys(findings) {
-  const used = new Set();
+export function uniqueKeys(findings, taken = []) {
+  // `taken`: keys already in use elsewhere (the full run's, for a cut's extras).
+  const used = new Set(taken);
   return findings.map((finding) => {
     const base = findingKey(finding);
     let key = base;

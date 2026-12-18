@@ -126,8 +126,8 @@ function withKey(finding, key = findingKey(finding)) {
 }
 
 /** The findings with keys unique within the list (see uniqueKeys). */
-function withUniqueKeys(findings) {
-  const keys = uniqueKeys(findings);
+function withUniqueKeys(findings, taken = []) {
+  const keys = uniqueKeys(findings, taken);
   return findings.map((finding, index) => withKey(finding, keys[index]));
 }
 
@@ -311,7 +311,11 @@ export function buildReport(input) {
     "",
   );
 
-  const extraFindings = (input.comparison ?? []).map((cut) => withUniqueKeys(cut.extra ?? []));
+  // Extra keys never repeat a verified key, so a JSON reader cannot join a
+  // cut-only finding to the full run's finding by key.
+  const extraFindings = (input.comparison ?? []).map((cut) =>
+    withUniqueKeys(cut.extra ?? [], verified.map((finding) => finding.key)),
+  );
   const events = citedEvents([verified, ...extraFindings], input.events ?? [], input.eventOffset);
 
   const json = deepRedact(
