@@ -39,6 +39,19 @@ function scripted(...answers) {
   };
 }
 
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+// Ask, wait until the prompt is on screen (input before that is type-ahead
+// and is discarded on purpose), then act like the person.
+async function askAndThen(prompter, terminal, question, act, options) {
+  const mark = terminal.text.length;
+  const answer = prompter.ask(question, options);
+  answer.catch(() => {});
+  while (!terminal.text.slice(mark).includes(question)) await tick();
+  act();
+  return answer;
+}
+
 function prompterFor(script) {
   const said = [];
   return { said, prompter: { ask: script.ask, say: (line) => said.push(line) } };
@@ -47,33 +60,23 @@ function prompterFor(script) {
 test("a readline prompt answers, and the terminal is not left in raw mode between questions", async () => {
   const terminal = fakeTerminal();
   const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true });
-  const answer = prompter.ask("Continue? ");
-  setImmediate(() => terminal.input.write("yes\n"));
-  assert.equal(await answer, "yes");
+  assert.equal(await askAndThen(prompter, terminal, "Continue? ", () => terminal.input.write("yes\n")), "yes");
   // Regression: one long-lived interface held raw mode through the Savant
   // call, so Ctrl-C only closed readline instead of stopping the process.
   assert.equal(terminal.input.isRaw, false);
-  const second = prompter.ask("Again? ");
-  setImmediate(() => terminal.input.write("n\n"));
-  assert.equal(await second, "n");
+  assert.equal(await askAndThen(prompter, terminal, "Again? ", () => terminal.input.write("n\n")), "n");
   assert.equal(terminal.input.isRaw, false);
 });
 
 test("Ctrl-C at a prompt cancels, and so does Ctrl-D or ended input", async () => {
   const terminal = fakeTerminal();
   const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true });
-  const interrupted = prompter.ask("Continue? ");
-  setImmediate(() => terminal.input.write("\x03"));
-  await assert.rejects(interrupted, CancelledError);
+  await assert.rejects(askAndThen(prompter, terminal, "Continue? ", () => terminal.input.write("\x03")), CancelledError);
   assert.equal(terminal.input.isRaw, false);
 
-  const eof = prompter.ask("Continue? ");
-  setImmediate(() => terminal.input.write("\x04"));
-  await assert.rejects(eof, CancelledError);
+  await assert.rejects(askAndThen(prompter, terminal, "Continue? ", () => terminal.input.write("\x04")), CancelledError);
 
-  const ended = prompter.ask("Continue? ");
-  setImmediate(() => terminal.input.end());
-  await assert.rejects(ended, CancelledError);
+  await assert.rejects(askAndThen(prompter, terminal, "Continue? ", () => terminal.input.end()), CancelledError);
   // Input that has already ended settles at once instead of leaving a promise
   // that never resolves (Node's exit 13).
   await assert.rejects(prompter.ask("Continue? "), CancelledError);
@@ -126,24 +129,23 @@ test("invalid answers are asked again with what is valid", async () => {
   await assert.rejects(askNumber(stubborn.prompter, "Choose: ", 2), /no valid answer; answer 1 or 2/);
 });
 
-const tick = () => new Promise((resolve) => setImmediate(resolve));
-
 test("type-ahead never answers a question: input from before it was asked is discarded", async () => {
   const terminal = fakeTerminal();
   const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true });
   // Typed before the question, in the same tick (still buffered when it opens).
   terminal.input.write("\n");
-  const first = prompter.ask("Continue? ");
-  setImmediate(() => terminal.input.write("n\n"));
-  assert.equal(await first, "n", "a buffered Enter must not answer Continue? with its default");
+  assert.equal(
+    await askAndThen(prompter, terminal, "Continue? ", () => terminal.input.write("n\n")),
+    "n",
+    "a buffered Enter must not answer Continue? with its default",
+  );
 
   // Typed in the gap between questions (during a run): drained, not kept.
   terminal.input.write("j\n");
   await tick();
   await tick();
-  const second = prompter.ask("Save the report as [m]arkdown, [j]son, [b]oth or [n]othing? ");
-  setImmediate(() => terminal.input.write("m\n"));
-  assert.equal(await second, "m");
+  const save = "Save the report as [m]arkdown, [j]son, [b]oth or [n]othing? ";
+  assert.equal(await askAndThen(prompter, terminal, save, () => terminal.input.write("m\n")), "m");
   // Between questions the terminal is in cooked mode (Ctrl-C raises SIGINT).
   assert.equal(terminal.input.isRaw, false);
   prompter.close();
@@ -172,7 +174,8 @@ test("a stray Enter during the demo set-up does not consent to sending", async (
     [/Choose 1 or 2 \[1\]: $/, "1\n"],
     [/Choose 1 or 2 \[1\]: $/, "1\n"],
     [/Generating the invented demo session/, "\n", { gap: true }],
-    [/Continue\? \[Y\/n\] $/, "n\n"],
+    // Answered after the 200 ms window in which an answer is discarded.
+    [/Continue\? \[Y\/n\] $/, "n\n", { delayMs: 250 }],
   ];
   let seen = 0;
   terminal.output._write = function (chunk, encoding, callback) {
@@ -182,6 +185,7 @@ test("a stray Enter during the demo set-up does not consent to sending", async (
       answers.shift();
       seen += 1;
       if (next[2]?.gap) terminal.input.write(next[1]);
+      else if (next[2]?.delayMs) setTimeout(() => terminal.input.write(next[1]), next[2].delayMs);
       else setImmediate(() => terminal.input.write(next[1]));
     }
     callback();
@@ -205,4 +209,53 @@ test("a stray Enter during the demo set-up does not consent to sending", async (
     server.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("input still on its way when a question opens (typed during synchronous work) is discarded", async () => {
+  const terminal = fakeTerminal();
+  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true });
+  // Keystrokes typed while the event loop was blocked are not in the stream's
+  // buffer yet when ask() is called: they arrive on the next turn, as from the
+  // terminal. Regression: the question's own interface read them as the answer.
+  setImmediate(() => terminal.input.write("y\n"));
+  // The person's real answer comes a moment after the prompt, after the stray line.
+  const answer = await askAndThen(prompter, terminal, "Audit which session? ", () => setTimeout(() => terminal.input.write("3\n"), 20));
+  assert.equal(answer, "3");
+  prompter.close();
+});
+
+test("an answer line within the ignore window of the prompt is discarded and the prompt waits", async () => {
+  const terminal = fakeTerminal();
+  let clock = 1000;
+  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true, now: () => clock });
+  const answer = await askAndThen(
+    prompter,
+    terminal,
+    "Continue? [y/n] ",
+    async () => {
+      clock += 50;
+      terminal.input.write("y\n"); // 50 ms after the prompt: too fast to be an answer
+      await tick();
+      clock += 200;
+      terminal.input.write("n\n");
+    },
+    { ignoreMs: 200 },
+  );
+  assert.equal(answer, "n");
+  // The prompt was drawn again after the discarded line.
+  assert.equal(terminal.text.split("Continue? [y/n] ").length - 1, 2);
+  prompter.close();
+});
+
+test("a question without a default asks again on an empty answer", async () => {
+  const yesNo = prompterFor(scripted("", "", "y"));
+  assert.equal(await askYesNo(yesNo.prompter, "Continue?", { defaultAnswer: null }), true);
+  assert.deepEqual(yesNo.said, ["  Please type y or n, then Enter.", "  Please type y or n, then Enter."]);
+  const empty = scripted("", "", "", "", "");
+  await assert.rejects(askYesNo(prompterFor(empty).prompter, "Continue?", { defaultAnswer: null }), /no valid answer/);
+  assert.match(empty.asked[0], /Continue\? \[y\/n\] $/);
+
+  const number = prompterFor(scripted("", "2"));
+  assert.equal(await askNumber(number.prompter, "Which? ", 3, { defaultValue: null }), 2);
+  assert.deepEqual(number.said, ["  Please answer a number from 1 to 3."]);
 });

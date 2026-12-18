@@ -174,11 +174,14 @@ export function summaryText({
           const label = `First ${shortTokens(cut.budget)}`;
           if (cut.error) return { label, tokens: cut.budget, count: 0, note: "call failed" };
           if (cut.skipped) return { label, tokens: cut.estimate, count: verified.length, note: "skipped: the whole session fits" };
-          const found = (cut.findings ?? []).length;
-          const notes = [];
-          if (cut.lost?.length) notes.push(`${cut.lost.length} lost`);
-          if (cut.extra?.length) notes.push(`${cut.extra.length} not in the whole-session run`);
-          return { label, tokens: cut.estimate, count: found, note: notes.join(", ") };
+          // As on the HTML page: the bar and number are the whole-session
+          // findings this cut also found (kept); then what it lost, and what
+          // only this cut reported. compare.mjs decides what counts as the
+          // same finding.
+          const kept = (cut.kept ?? []).length;
+          const notes = [`${(cut.lost ?? []).length} lost`];
+          if (cut.extra?.length) notes.push(`${cut.extra.length} more reported only by this cut`);
+          return { label, tokens: cut.estimate, count: kept, note: notes.join(", ") };
         }),
     ];
     const max = Math.max(1, ...rows.map((row) => row.count));

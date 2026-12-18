@@ -74,7 +74,7 @@ test("progress on a terminal ticks one line and replaces it when done", () => {
   assert.match(out.text, /\r\x1b\[2K  Reading the whole session +3\.17M tokens +.*running 0m 12s/);
   clock.advance(149_000);
   progress({ phase: "done", kind: "audit", arm: null, run: 1, runs: 1, estimate: 3_166_800, findings: 5, unverified: 0 });
-  assert.match(out.text, /done in 2m 41s.* 5 findings\n$/);
+  assert.match(out.text, /done in 2m 41s.* 5 findings reported\n$/);
   // A header, then no newline until the call is done: the running line is rewritten in place.
   assert.match(out.text, /^\x1b\[2m  Savant calls \(sizes: one request, estimated\)\x1b\[22m\n/);
   assert.equal(out.text.split("\n").length, 3);
@@ -96,7 +96,7 @@ test("progress without a terminal prints plain lines with no escape codes", () =
   const lines = out.text.trimEnd().split("\n").slice(1);
   assert.equal(lines.length, 5);
   assert.match(lines[0], /^  Reading the first 1M +1M tokens +started$/);
-  assert.match(lines[1], /^  Reading the first 1M +1M tokens +done in 48s +1 finding$/);
+  assert.match(lines[1], /^  Reading the first 1M +1M tokens +done in 48s +1 finding reported$/);
   assert.match(lines[3], /failed after 0s/);
   assert.match(lines[4], /Reading the first 2M +skipped +the whole session is 19,533/);
   assert.doesNotMatch(out.text, ESCAPE);
@@ -156,8 +156,8 @@ test("the summary has types, severities, bars, distances, both token labels, tim
     item({ type: "rule_break", severity: "blocking", rule: "Never force-push", evidence: [{ event_id: "E000002", quote: "x" }] }),
   ];
   const comparison = [
-    { budget: 200_000, estimate: 200_000, findings: [verified[1].finding], lost: [verified[0].finding], extra: [] },
-    { budget: 1_000_000, skipped: "fits", estimate: 3000, lost: [], extra: [] },
+    { budget: 200_000, estimate: 200_000, findings: [verified[1].finding], kept: [verified[1].finding], lost: [verified[0].finding], extra: [] },
+    { budget: 1_000_000, skipped: "fits", estimate: 3000, kept: verified.map((entry) => entry.finding), lost: [], extra: [] },
   ];
   const text = summaryText({
     verified,
@@ -191,7 +191,7 @@ test("the summary is coloured on a terminal, plain with NO_COLOR, and redacts wh
   const packed = packRequest({ rules: [], events });
   const leaked = "sk-abcdefghijklmnopqrstuvwxyz012345";
   const verified = [item({ rule: `key ${leaked}` })];
-  const comparison = [{ budget: 200_000, estimate: 200_000, findings: [], lost: [verified[0].finding], extra: [] }];
+  const comparison = [{ budget: 200_000, estimate: 200_000, findings: [], kept: [], lost: [verified[0].finding], extra: [] }];
   const input = { verified, unverified: [], comparison, events, packed, usage: {} };
   const coloured = summaryText({ ...input, stream: stream({ tty: true }), env: {} });
   assert.match(coloured, ESCAPE);
@@ -226,7 +226,7 @@ test("with TERM=dumb progress prints plain lines, never cursor codes", () => {
   progress({ phase: "done", kind: "audit", arm: null, run: 1, runs: 1, estimate: 100, findings: 1 });
   assert.doesNotMatch(out.text, ESCAPE);
   assert.doesNotMatch(out.text, /\r/);
-  assert.match(out.text, /started\n.*done in 3s +1 finding\n$/);
+  assert.match(out.text, /started\n.*done in 3s +1 finding reported\n$/);
 });
 
 test("the ticking line is clipped to the terminal width so it can be redrawn", () => {
@@ -249,7 +249,7 @@ test("findings sent to the repair call are counted on the repair line, so the li
   progress({ phase: "done", kind: "audit", arm: null, run: 1, runs: 1, estimate: 100, findings: 4, unverified: 0, toRepair: 1 });
   progress({ phase: "start", kind: "repair", arm: null, run: 1, runs: 1 });
   progress({ phase: "done", kind: "repair", arm: null, run: 1, runs: 1, repaired: 1 });
-  assert.match(out.text, /Reading the whole session .*done in 0s +4 findings, 1 to repair\n/);
+  assert.match(out.text, /Reading the whole session .*done in 0s +4 findings reported, 1 to repair\n/);
   assert.match(out.text, /Repairing ambiguous quotes .*done in 0s +1 more finding verified\n/);
 });
 
@@ -267,4 +267,28 @@ test("control characters from model output never reach the terminal", () => {
   });
   assert.doesNotMatch(text, /[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
   assert.match(text, /rule \]0;owned\[2Jbad/);
+});
+
+test("each cut's bar counts the whole-session findings it kept, as on the HTML page, then lost and extra", () => {
+  const packed = packRequest({ rules: [], events });
+  const verified = [
+    item({}),
+    item({ type: "rule_break", severity: "blocking", rule: "Never force-push", evidence: [{ event_id: "E000002", quote: "x" }] }),
+    item({ type: "rule_break", severity: "minor", rule: "Run the tests", evidence: [{ event_id: "E000001", quote: "y" }] }),
+  ];
+  const other = item({ type: "unverified_claim", severity: "minor", rule: "Something else" }).finding;
+  // The 1M cut reported three findings: two the whole session also found
+  // (compare.mjs counted one cited from a neighbouring event as kept) and one
+  // only it found. The 200K cut reported two and kept none of them.
+  const comparison = [
+    { budget: 200_000, estimate: 230_000, findings: [other, other], kept: [], lost: verified.map((entry) => entry.finding), extra: [other, other] },
+    { budget: 1_000_000, estimate: 1_160_000, findings: [verified[0].finding, verified[1].finding, other], kept: [verified[0].finding, verified[1].finding], lost: [verified[2].finding], extra: [other] },
+  ];
+  const text = summaryText({ verified, unverified: [], comparison, events, packed, usage: {}, stream: stream(), env: {} });
+  assert.match(text, /Whole session .*#{20} +3\n/);
+  assert.match(text, /First 1M +1\.16M tokens +#{13}[ ]+ 2 +1 lost, 1 more reported only by this cut\n/);
+  assert.match(text, /First 200K +230K tokens +[ ]{20} +0 +3 lost, 2 more reported only by this cut\n/);
+  // The order is largest first, whatever order the cuts ran or were given in.
+  assert.ok(text.indexOf("First 1M") < text.indexOf("First 200K"));
+  assert.doesNotMatch(text, /not in the whole-session run/);
 });

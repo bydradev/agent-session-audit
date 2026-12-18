@@ -19,7 +19,7 @@ test("parses defaults", () => {
   assert.equal(options.leadOnly, false);
   assert.equal(options.dryRun, false);
   assert.equal(options.compare, false);
-  assert.deepEqual(options.compareBudgets, [200_000, 1_000_000]);
+  assert.deepEqual(options.compareBudgets, [1_000_000, 200_000]);
 });
 
 test("parses flags and a window", () => {

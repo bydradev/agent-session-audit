@@ -55,8 +55,9 @@ Output
   --html [path]            Write a self-contained HTML report (default: a
                            timestamped file in the OS temp directory).
   --open                   Open the HTML report in the browser (implies --html).
-  --compare                Re-run with the transcript cut to 200K and 1M tokens.
-  --compare-budgets <csv>  Token budgets for --compare (default 200000,1000000).
+  --compare                Re-run with the transcript cut to 1M and 200K tokens.
+  --compare-budgets <csv>  Token budgets for --compare, run largest first
+                           (default 1000000,200000).
   --dry-run, --estimate-only
                            Parse, redact and pack; print sizes; make no API call.
   --yes                    Send without the pre-audit confirmation.
@@ -100,7 +101,7 @@ const OPTIONS = {
   out: { type: "string" },
   json: { type: "string" },
   compare: { type: "boolean", default: false },
-  "compare-budgets": { type: "string", default: "200000,1000000" },
+  "compare-budgets": { type: "string", default: "1000000,200000" },
   open: { type: "boolean", default: false },
   "dry-run": { type: "boolean", default: false },
   "estimate-only": { type: "boolean", default: false },

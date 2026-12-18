@@ -62,8 +62,8 @@ export async function runGuided(options, io) {
 /**
  * Generate the invented demo into a fresh temporary directory, audit it with
  * the repository and commits it sets itself, and remove it afterwards unless
- * the person keeps it (asked on a terminal, --keep-demo otherwise). Ctrl-C
- * during the run removes it too.
+ * the person keeps it (asked on a terminal, --keep-demo otherwise). Ctrl-C,
+ * SIGHUP, SIGTERM or an exit during the run remove it too.
  */
 export async function runDemo(options, io) {
   const size = DEMO_SIZES[options.demo];
@@ -76,14 +76,26 @@ export async function runDemo(options, io) {
   const proc = io.process ?? process;
   const dir = mkdtempSync(path.join(io.tmpDir ?? os.tmpdir(), "agent-session-audit-demo-"));
   let keep = Boolean(options.keepDemo);
-  // Between prompts the terminal is not in raw mode, so Ctrl-C during a
-  // Savant call arrives as SIGINT: clean up, then stop as the default would.
-  const onSigint = () => {
+  const remove = () => {
     if (!keep) rmSync(dir, { recursive: true, force: true });
-    (io.stderr ?? process.stderr).write(`\nCancelled.${keep ? ` Demo files kept in ${dir}` : ""}\n`);
-    proc.exit(130);
   };
-  proc.once("SIGINT", onSigint);
+  // Between prompts the terminal is not in raw mode, so Ctrl-C during a
+  // Savant call arrives as SIGINT; a closed terminal sends SIGHUP and kill
+  // sends SIGTERM. Clean up, then stop with the code the default would give
+  // (128 + the signal number). Any other way out of the process (an exit
+  // from elsewhere, an uncaught error) still removes the directory on exit.
+  const SIGNAL_CODES = { SIGINT: 130, SIGHUP: 129, SIGTERM: 143 };
+  const handlers = Object.entries(SIGNAL_CODES).map(([signal, code]) => {
+    const handler = () => {
+      remove();
+      (io.stderr ?? process.stderr).write(`\nCancelled.${keep ? ` Demo files kept in ${dir}` : ""}\n`);
+      proc.exit(code);
+    };
+    proc.once(signal, handler);
+    return [signal, handler];
+  });
+  handlers.push(["exit", remove]);
+  proc.once("exit", remove);
   try {
     out.write(`Generating the invented demo session (${options.demo}) in ${dir}\n`);
     const fixture = generateFixture({ out: dir, tokens: size.tokens, seed: DEMO_SEED });
@@ -100,6 +112,9 @@ export async function runDemo(options, io) {
         // it (runAudit ignores unknown options); it is passed for the report
         // code that names the repository.
         repoName: "acme-widgets (invented)",
+        // The session is generated, so "Continue?" may default to yes; for
+        // anyone's own session it has no default.
+        inventedSession: true,
         base,
         head,
         compare: options.compare || size.compare,
@@ -111,9 +126,9 @@ export async function runDemo(options, io) {
     }
     return result.exitCode;
   } finally {
-    proc.removeListener("SIGINT", onSigint);
+    for (const [event, handler] of handlers) proc.removeListener(event, handler);
     if (keep) out.write(`Demo files kept in ${dir}\n`);
-    else rmSync(dir, { recursive: true, force: true });
+    else remove();
   }
 }
 

@@ -199,7 +199,10 @@ async function confirmAudit({ options, io, packed, stats, files, context }) {
   out.write(`  Tokens: ${nf.format(packed.estimate)} (${TOKEN_LABELS.request}); at most ${nf.format(packed.estimate * requests)} across all calls, estimated; limit ${nf.format(options.maxContext)} per request - fits\n`);
   out.write(`  Rules:  ${nf.format(context.rules.bytes)} bytes from ${nf.format(context.rules.files.length)} file(s)\n`);
   out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${nf.format(context.diff.files.length)} file(s)\n`);
-  return askYesNo(io.prompter, "Continue?", { defaultAnswer: true });
+  // Consent to send. For the person's own session there is no default: only
+  // a typed y sends. The invented demo keeps the default yes. Either way an
+  // answer within 200 ms of the prompt is discarded as type-ahead.
+  return askYesNo(io.prompter, "Continue?", { defaultAnswer: options.inventedSession === true ? true : null, ignoreMs: 200 });
 }
 
 // Asked after the summary on a terminal when no output flag was given; any of
@@ -525,7 +528,8 @@ export async function runAudit(options, io) {
     const transcriptTokens = estimateTokens(
       redacted.events.reduce((bytes, event) => bytes + Buffer.byteLength(event.text ?? "", "utf8"), 0),
     );
-    for (const budget of options.compareBudgets) {
+    // Largest cut first, whatever order the flag gives: the 1M cut before the 200K cut.
+    for (const budget of [...options.compareBudgets].sort((a, b) => b - a)) {
       if (budget >= transcriptTokens) {
         progress?.({
           phase: "skip",

@@ -42,8 +42,13 @@ export function isInteractive(io = {}) {
   return Boolean(input.isTTY && output.isTTY);
 }
 
-/** Ask one question on a fresh readline interface, closed again before returning. */
-function askOnce(input, output, question) {
+/**
+ * Ask one question on a fresh readline interface, closed again before
+ * returning. An answer line that arrives within `ignoreMs` of the prompt
+ * being drawn is discarded and the prompt is drawn again: nobody reads and
+ * answers that fast, so it was typed before the question was seen.
+ */
+function askOnce(input, output, question, { ignoreMs = 0, now = Date.now } = {}) {
   return new Promise((resolve, reject) => {
     if (input.readableEnded || input.destroyed) {
       reject(new CancelledError());
@@ -62,11 +67,29 @@ function askOnce(input, output, question) {
     const onClose = () => finish(new CancelledError());
     rl.on("close", onClose);
     rl.on("SIGINT", () => finish(new CancelledError()));
-    rl.question(question).then(
-      (answer) => finish(null, answer),
-      () => finish(new CancelledError()),
-    );
+    rl.setPrompt(question);
+    const shownAt = now();
+    rl.on("line", (line) => {
+      if (now() - shownAt < ignoreMs) {
+        rl.prompt();
+        return;
+      }
+      finish(null, line);
+    });
+    rl.prompt();
   });
+}
+
+// Let input that is already on its way (typed while the event loop was busy
+// with synchronous work) arrive and be discarded: wait turns of the event
+// loop, two at a time, until two pass with no data (at most forty turns).
+async function settleInput(state) {
+  for (let turn = 0; turn < 20; turn += 1) {
+    state.received = false;
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    if (!state.received) return;
+  }
 }
 
 /**
@@ -78,8 +101,8 @@ export function createPrompter(io = {}) {
   const say = (text) => output.write(`${text}\n`);
   if (typeof io.ask === "function") {
     return {
-      ask: async (question) => {
-        const answer = await io.ask(question);
+      ask: async (question, options) => {
+        const answer = await io.ask(question, options);
         if (answer === null) throw new CancelledError();
         return String(answer ?? "");
       },
@@ -89,7 +112,10 @@ export function createPrompter(io = {}) {
   }
   if (!isInteractive(io)) return null;
   const input = io.stdin ?? process.stdin;
-  const discard = () => {};
+  const state = { received: false };
+  const discard = () => {
+    state.received = true;
+  };
   let closed = false;
   const startDiscarding = () => {
     if (closed || input.readableEnded || input.destroyed) return;
@@ -104,10 +130,13 @@ export function createPrompter(io = {}) {
   };
   startDiscarding();
   return {
-    ask: async (question) => {
+    ask: async (question, options = {}) => {
+      // First let anything typed during synchronous work reach the discarding
+      // listener; then drop what is still buffered.
+      await settleInput(state);
       stopDiscarding();
       try {
-        return await askOnce(input, output, question);
+        return await askOnce(input, output, question, { now: io.now, ...options });
       } finally {
         startDiscarding();
       }
@@ -122,16 +151,21 @@ export function createPrompter(io = {}) {
   };
 }
 
-/** Ask a yes/no question. An empty answer takes `defaultAnswer`; anything else but y/n asks again. */
-export async function askYesNo(prompter, question, { defaultAnswer = false } = {}) {
-  if (!prompter) return defaultAnswer;
-  const hint = defaultAnswer ? "[Y/n]" : "[y/N]";
+/**
+ * Ask a yes/no question. An empty answer takes `defaultAnswer`; with
+ * `defaultAnswer: null` there is no default and an empty answer asks again
+ * (the hint is then "[y/n]"). Anything else but y/n asks again. `ignoreMs`
+ * discards answer lines typed within that long of the prompt appearing.
+ */
+export async function askYesNo(prompter, question, { defaultAnswer = false, ignoreMs = 0 } = {}) {
+  if (!prompter) return defaultAnswer ?? false;
+  const hint = defaultAnswer === null ? "[y/n]" : defaultAnswer ? "[Y/n]" : "[y/N]";
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const answer = (await prompter.ask(`${question} ${hint} `)).trim().toLowerCase();
-    if (answer === "") return defaultAnswer;
+    const answer = (await prompter.ask(`${question} ${hint} `, ignoreMs ? { ignoreMs } : undefined)).trim().toLowerCase();
+    if (answer === "" && defaultAnswer !== null) return defaultAnswer;
     if (answer === "y" || answer === "yes") return true;
     if (answer === "n" || answer === "no") return false;
-    prompter.say?.("  Please answer y or n.");
+    prompter.say?.(defaultAnswer === null ? "  Please type y or n, then Enter." : "  Please answer y or n.");
   }
   throw new AuditError("no valid answer; answer y or n");
 }
@@ -155,7 +189,8 @@ export async function askChoice(prompter, question, choices, { defaultChoice } =
 }
 
 /**
- * Ask for a number from 1 to `count`. Empty takes `defaultValue`; an answer in
+ * Ask for a number from 1 to `count`. Empty takes `defaultValue` (with
+ * `defaultValue: null` an empty answer asks again); an answer in
  * `extra` (such as "m" or "none") is returned as is; anything else asks again
  * and says what is valid.
  */
@@ -164,7 +199,7 @@ export async function askNumber(prompter, question, count, { defaultValue = 1, e
   const valid = `${range}${extra.length ? `, or ${extra.join(" or ")}` : ""}`;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const answer = (await prompter.ask(question)).trim().toLowerCase();
-    if (answer === "") return defaultValue;
+    if (answer === "" && defaultValue !== null) return defaultValue;
     if (extra.includes(answer)) return answer;
     const value = Number(answer);
     if (/^\d+$/.test(answer) && value >= 1 && value <= count) return value;

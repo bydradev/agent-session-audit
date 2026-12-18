@@ -156,8 +156,9 @@ test("comparison mode calls once per budget and reports the lost findings", asyn
     assert.equal(subq.requests.length, 3);
     const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
     assert.equal(json.comparison.length, 2);
-    assert.equal(json.comparison[0].budget, 1);
-    assert.ok(json.comparison[0].lost.length >= 1);
+    // The cuts run largest first, whatever order the flag gives.
+    assert.deepEqual(json.comparison.map((cut) => cut.budget), [2, 1]);
+    assert.ok(json.comparison.find((cut) => cut.budget === 1).lost.length >= 1);
     // Three calls at 100 prompt + 10 completion each.
     assert.deepEqual(
       { prompt: json.totalUsage.prompt_tokens, completion: json.totalUsage.completion_tokens },

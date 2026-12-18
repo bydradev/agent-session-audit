@@ -167,8 +167,9 @@ finding is right; the report and the README say so.
 
 ## Comparison mode
 
-`--compare` repeats the audit with the events cut to 200K and 1M estimated
-tokens (prefix, at event boundaries) and lists the findings each cut lost
+`--compare` repeats the audit with the events cut to 1M and 200K estimated
+tokens (prefix, at event boundaries; `--compare-budgets`, default
+`1000000,200000`, and the cuts always run largest first) and lists the findings each cut lost
 relative to the full run. `--runs N` repeats every arm N times and merges the
 evidence-checked findings, recording how many runs reported each one, so the
 comparison compares like with like. It is the evidence for the long-context claim, so
@@ -221,12 +222,30 @@ to run it and exits 2 instead of waiting for input.
 
 A readline interface is open only while a question is asked, so the terminal
 is not in raw mode during a Savant call and Ctrl-C stops the process (the
-demo removes its directory on SIGINT). Between questions the input keeps
-flowing into a listener that discards it, and input still buffered when a
-question opens is dropped, so an answer (above all "Continue?", which sends
-the request and defaults to yes) is only taken from what was typed after the
-question appeared. `close()` stops reading so the process can exit. Ctrl-C, Ctrl-D or ended input at a
-question is a `CancelledError`: "Cancelled." and exit 130, no stack.
+demo removes its directory on SIGINT, SIGHUP, SIGTERM and on exit). What is
+discarded, exactly:
+
+- Between questions, every complete or partial line the terminal delivers
+  goes to a listener that drops it. That includes keystrokes typed while
+  the event loop was blocked by synchronous work (redacting and packing
+  before "Continue?", the size estimates before "Audit which session?"):
+  before a question opens, `ask()` waits turns of the event loop, two at a
+  time, until two pass with no input (at most forty), so those keystrokes
+  reach the listener first; then anything still in the stream's buffer is
+  read and dropped.
+- At "Continue?" (own session or demo) an answer line that arrives within
+  200 ms of the prompt being drawn is dropped and the prompt is drawn again.
+- Nothing else: once a question is open and 200 ms have passed (for
+  "Continue?"), the next line typed is the answer. A line typed after a
+  question's prompt appears is never discarded.
+
+For one of the person's own sessions, "Continue?" (`[y/n]`) and "Audit
+which session?" have no default: only a typed `y` or `yes` sends, only a
+typed number picks a session (even when one is listed), and an empty answer
+asks again. The demo's "Continue?" (`[Y/n]`) defaults to yes; its session is
+invented. `close()` stops reading so the process can exit. Ctrl-C, Ctrl-D or
+ended input at a question is a `CancelledError`: "Cancelled." and exit 130,
+no stack.
 
 ## Terminal output
 

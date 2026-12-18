@@ -135,7 +135,7 @@ test("interactive: a yes searches a CLI and a no does not", async () => {
   const home = fakeHome();
   try {
     // "2": one of my own sessions, then one question per CLI.
-    const yes = scripted("2", "y", "n", "n", "n", "n");
+    const yes = scripted("2", "y", "n", "n", "n", "n", "1");
     const stdout = sink();
     const code = await main(["--dry-run"], {
       isTTY: true,
@@ -148,7 +148,8 @@ test("interactive: a yes searches a CLI and a no does not", async () => {
     assert.equal(code, 0, stdout.text);
     assert.match(stdout.text, /proj/);
     assert.match(stdout.text, /Session: 2 file\(s\)/);
-    // The guided choice, five CLI questions, then the repository check
+    // The guided choice, five CLI questions, the session (no default, so
+    // its number is typed), then the repository check
     // (the session's /work/proj is not a repository here, so it asks for a path).
     assert.match(yes.asked[0], /Choose 1 or 2/);
     assert.match(yes.asked[1], /OMP/);
@@ -156,7 +157,8 @@ test("interactive: a yes searches a CLI and a no does not", async () => {
     assert.match(yes.asked[3], /Codex/);
     assert.match(yes.asked[4], /OpenCode/);
     assert.match(yes.asked[5], /Antigravity/);
-    assert.match(yes.asked[6], /Repository path/);
+    assert.match(yes.asked[6], /^Audit which session\? 1, or none: $/);
+    assert.match(yes.asked[7], /Repository path/);
 
     const no = scripted("2", "n", "n", "n", "n", "n");
     const stdoutNo = sink();

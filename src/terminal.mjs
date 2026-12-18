@@ -107,8 +107,10 @@ function findingsText(event) {
     const repaired = event.repaired ?? 0;
     return `${repaired} more finding${repaired === 1 ? "" : "s"} verified`;
   }
+  // What this call returned, before any matching against the whole-session
+  // run; the summary's comparison counts what each cut kept.
   const count = event.findings ?? 0;
-  const parts = [`${count} finding${count === 1 ? "" : "s"}`];
+  const parts = [`${count} finding${count === 1 ? "" : "s"} reported`];
   if (event.unverified) parts.push(`${event.unverified} unverified`);
   if (event.toRepair) parts.push(`${event.toRepair} to repair`);
   return parts.join(", ");

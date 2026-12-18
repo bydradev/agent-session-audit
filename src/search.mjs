@@ -148,21 +148,22 @@ export async function searchSessions({
   };
   showPage();
 
-  let selected = shown[0];
-  if (all.length > 1) {
-    for (;;) {
-      const more = shown.length < ordered.length;
-      const extra = more ? ["m", "none"] : ["none"];
-      const question = `Audit which session? 1-${shown.length}${more ? ", m for more" : ""}, or none [1] `;
-      const answer = await askNumber(prompter, question, shown.length, { defaultValue: 1, extra });
-      if (answer === "none") return { entries, selected: [], inputs: [], reason: "none-chosen" };
-      if (answer === "m") {
-        showPage();
-        continue;
-      }
-      selected = shown[answer - 1];
-      break;
+  // Asked even when only one session is listed: a session is audited only
+  // when its number is typed (no default).
+  let selected;
+  for (;;) {
+    const more = shown.length < ordered.length;
+    const extra = more ? ["m", "none"] : ["none"];
+    const range = shown.length === 1 ? "1" : `1-${shown.length}`;
+    const question = `Audit which session? ${range}${more ? ", m for more" : ""}, or none: `;
+    const answer = await askNumber(prompter, question, shown.length, { defaultValue: null, extra });
+    if (answer === "none") return { entries, selected: [], inputs: [], reason: "none-chosen" };
+    if (answer === "m") {
+      showPage();
+      continue;
     }
+    selected = shown[answer - 1];
+    break;
   }
   stdout.write(`Auditing: ${formatDate(selected)}  ${selected.label}  ${cleanText(selected.repository)}\n`);
   return { entries, selected: [selected], inputs: [runInput(selected)] };

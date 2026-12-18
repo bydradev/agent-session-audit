@@ -112,7 +112,7 @@ test("a guided demo runs, shows progress and the summary, then asks to open, sav
     assert.match(asked[4], /Save the report as \[m\]arkdown, \[j\]son, \[b\]oth or \[n\]othing\?/);
     assert.match(asked[5], /Keep the demo files/);
     assert.equal(asked.length, 6);
-    assert.match(stdout.text, /Reading the whole session +19\.5K tokens +done in \d+s +0 findings/);
+    assert.match(stdout.text, /Reading the whole session +19\.5K tokens +done in \d+s +0 findings reported/);
     assert.match(stdout.text, /Result +no verified findings, 0 unverified/);
     assert.match(stdout.text, /One request, estimated/);
     assert.match(stdout.text, /110 +All calls, measured/);
@@ -167,7 +167,7 @@ test("--demo quick twice in a row uses a fresh temporary directory each time", a
   }
 });
 
-test("--demo large runs the whole session and the 200K and 1M cuts against the server", async () => {
+test("--demo large runs the whole session, then the 1M cut, then the 200K cut against the server", async () => {
   const root = mkdtempSync(join(tmpdir(), "guided-root-"));
   const subq = await fakeSubq();
   try {
@@ -182,7 +182,7 @@ test("--demo large runs the whole session and the 200K and 1M cuts against the s
     // Regression: a dry run returned before the comparison, so it was never exercised.
     assert.equal(subq.requests.length, 3);
     const sizes = subq.requests.map((request) => request.messages[1].content.length);
-    assert.ok(sizes[0] > sizes[2] && sizes[2] > sizes[1], `full, then 200K, then 1M: ${sizes}`);
+    assert.ok(sizes[0] > sizes[1] && sizes[1] > sizes[2], `full, then 1M, then 200K: ${sizes}`);
     assert.match(stdout.text, /Savant calls \(sizes: one request, estimated\)/);
     assert.match(stdout.text, /Reading the whole session +3\.\d\dM tokens +done in/);
     assert.match(stdout.text, /Reading the first 200K .* done in/);
@@ -370,11 +370,11 @@ test("own session: the repository, base and head are worked out from the session
   const { repo, base, head } = gitRepo();
   const home = homeWithSession(repo, ["fix it", `Committed: [main ${head.slice(0, 7)}] feat: the session's work`, "thanks"]);
   try {
-    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "");
+    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "1", "");
     const stdout = sink();
     const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.match(asked[6], /Use these\? \[Y\/n\]/);
+    assert.match(asked[7], /Use these\? \[Y\/n\]/);
     assert.match(stdout.text, /Repository  .*guided-repo-.*\(the session's working directory\)/);
     assert.match(stdout.text, new RegExp(`Base        ${base.slice(0, 7)}  chore: start  \\(the last commit before the session started\\)`));
     assert.match(stdout.text, new RegExp(`Head        ${head.slice(0, 7)}  feat: the session's work  \\(the newest commit made during the session that the transcript names\\)`));
@@ -392,15 +392,15 @@ test("own session: the base and head can be changed, and an unknown commit is as
   const home = homeWithSession(repo, ["no hashes here"]);
   try {
     // Use these? no; repository: keep; base: the start commit; head: a typo, then HEAD.
-    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "n", "", base.slice(0, 7), "nope", "HEAD");
+    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "1", "n", "", base.slice(0, 7), "nope", "HEAD");
     const stdout = sink();
     const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.match(asked[7], /Repository path, or none \[/);
-    assert.match(asked[8], /Base commit/);
-    assert.match(asked[9], /Head commit/);
-    assert.match(stdout.text, /Not a commit in .*: nope/);
+    assert.match(asked[8], /Repository path, or none \[/);
+    assert.match(asked[9], /Base commit/);
     assert.match(asked[10], /Head commit/);
+    assert.match(stdout.text, /Not a commit in .*: nope/);
+    assert.match(asked[11], /Head commit/);
     assert.match(stdout.text, /Diff: \d+ bytes over 1 file/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -415,7 +415,7 @@ test("after an interactive run it asks to open the report and what to save", asy
   const spawned = [];
   try {
     process.chdir(cwd);
-    const { ask, asked } = scripted("", "n", "m");
+    const { ask, asked } = scripted("y", "n", "m");
     const stdout = sink();
     const code = await main([FIXTURE, "--base-url", subq.baseUrl], {
       isTTY: true,
@@ -496,6 +496,59 @@ test("Ctrl-C during a demo call removes the demo directory and exits 130", async
   }
 });
 
+for (const [signal, code] of [["SIGHUP", 129], ["SIGTERM", 143]]) {
+  test(`${signal} during a demo removes the demo directory and exits ${code}`, async () => {
+    const root = mkdtempSync(join(tmpdir(), "guided-root-"));
+    const { EventEmitter } = await import("node:events");
+    const fakeProcess = new EventEmitter();
+    const exits = [];
+    fakeProcess.exit = (value) => exits.push(value);
+    try {
+      const stderr = sink();
+      let seen;
+      const ask = async (question) => {
+        if (/Continue/.test(question)) {
+          seen = readdirSync(root).length;
+          fakeProcess.emit(signal);
+        }
+        return "n";
+      };
+      await main(["--demo", "quick"], { ask, stdout: sink(), stderr, env: KEY_ENV, tmpDir: root, process: fakeProcess });
+      assert.equal(seen, 1, "the demo directory existed when the signal came");
+      assert.deepEqual(exits, [code]);
+      assert.match(stderr.text, /Cancelled\./);
+      assert.deepEqual(readdirSync(root), []);
+      for (const event of ["SIGINT", "SIGHUP", "SIGTERM", "exit"]) {
+        assert.equal(fakeProcess.listenerCount(event), 0, `the ${event} handler is removed after the run`);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test("an exit from elsewhere during a demo still removes the demo directory", async () => {
+  const root = mkdtempSync(join(tmpdir(), "guided-root-"));
+  const { EventEmitter } = await import("node:events");
+  const fakeProcess = new EventEmitter();
+  fakeProcess.exit = () => {};
+  try {
+    let after;
+    const ask = async (question) => {
+      if (/Continue/.test(question)) {
+        // As if process.exit() ran somewhere else: Node emits "exit".
+        fakeProcess.emit("exit", 1);
+        after = readdirSync(root).length;
+      }
+      return "n";
+    };
+    await main(["--demo", "quick"], { ask, stdout: sink(), stderr: sink(), env: KEY_ENV, tmpDir: root, process: fakeProcess });
+    assert.equal(after, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("own session: the key is checked before any question (except with --dry-run)", async () => {
   const { ask, asked } = scripted("2");
   const stderr = sink();
@@ -551,11 +604,11 @@ test("own session: past the first 20 with m, and an invalid answer is asked agai
     const stdout = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.match(asked[6], /Audit which session\? 1-20, m for more, or none \[1\]/);
+    assert.match(asked[6], /Audit which session\? 1-20, m for more, or none: $/);
     assert.match(stdout.text, /Please answer a number from 1 to 20, or m or none\./);
     assert.match(stdout.text, /… 2 smaller session\(s\) not shown yet/);
     assert.match(stdout.text, /^ +22\. .* s01 /m);
-    assert.match(asked[8], /Audit which session\? 1-22, or none \[1\]/);
+    assert.match(asked[8], /Audit which session\? 1-22, or none: $/);
     assert.match(stdout.text, /Auditing: 2026-\d\d-\d\d  OMP  s01\n/);
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -567,7 +620,7 @@ test("own session: the current directory is used when the session's cwd is not h
   const { basename } = await import("node:path");
   const home = homeWithSession(`/Users/you/elsewhere/${basename(repo)}`, ["fix it", `[main ${head.slice(0, 7)}] done`]);
   try {
-    const { ask } = scripted("2", "y", "n", "n", "n", "n", "");
+    const { ask } = scripted("2", "y", "n", "n", "n", "n", "1", "");
     const stdout = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, cwd: repo, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
@@ -589,7 +642,7 @@ test("own session: a session that made the repository's first commit says there 
   execFileSync("git", ["-C", repo, "-c", "commit.gpgsign=false", "commit", "-qm", "feat: first"], { env });
   const home = homeWithSession(repo, ["start a project", "made the first commit"]);
   try {
-    const { ask } = scripted("2", "y", "n", "n", "n", "n", "");
+    const { ask } = scripted("2", "y", "n", "n", "n", "n", "1", "");
     const stdout = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
@@ -626,6 +679,67 @@ test("--search on a terminal: choosing none ends with a message and exit 0, as i
     assert.equal(code, 0);
     assert.match(stdout.text, /Nothing audited\. Run agent-session-audit again/);
     assert.equal(stderr.text, "");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session: Continue? has no default, so only a typed y sends", async () => {
+  const subq = await fakeSubq();
+  try {
+    // Enter alone, twice, then n: nothing is sent.
+    const refused = scripted("", "", "n");
+    const stdout = sink();
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--format", "md"], {
+      isTTY: true, ask: refused.ask, stdout, stderr: sink(), env: KEY_ENV,
+    });
+    assert.equal(code, 0);
+    assert.match(stdout.text, /Aborted: nothing was sent\./);
+    assert.equal(subq.requests.length, 0);
+    assert.deepEqual(refused.asked, ["Continue? [y/n] ", "Continue? [y/n] ", "Continue? [y/n] "]);
+    assert.match(stdout.text, /Please type y or n, then Enter\./);
+
+    // Only Enter: asked again until it gives up, still nothing sent.
+    const silent = scripted();
+    const code2 = await main([FIXTURE, "--base-url", subq.baseUrl, "--format", "md"], {
+      isTTY: true, ask: silent.ask, stdout: sink(), stderr: sink(), env: KEY_ENV,
+    });
+    assert.notEqual(code2, 0);
+    assert.equal(subq.requests.length, 0);
+
+    // A typed y sends.
+    const accepted = scripted("", "y");
+    const cwd = mkdtempSync(join(tmpdir(), "guided-cwd-"));
+    const previous = process.cwd();
+    try {
+      process.chdir(cwd);
+      const code3 = await main([FIXTURE, "--base-url", subq.baseUrl, "--format", "md", "--out", join(cwd, "out")], {
+        isTTY: true, ask: accepted.ask, stdout: sink(), stderr: sink(), env: KEY_ENV,
+      });
+      assert.equal(code3, 0);
+      assert.equal(subq.requests.length, 1);
+    } finally {
+      process.chdir(previous);
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  } finally {
+    subq.close();
+  }
+});
+
+test("own session: Audit which session? has no default, an empty answer asks again", async () => {
+  const home = homeWithSession("/Users/you/work/none", ["fix it"]);
+  try {
+    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "", "", "none");
+    const stdout = sink();
+    const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
+    assert.equal(code, 0, stdout.text);
+    const which = asked.filter((question) => question.startsWith("Audit which session?"));
+    assert.equal(which.length, 3);
+    assert.doesNotMatch(which[0], /\[1\]/);
+    assert.equal(which[0], "Audit which session? 1, or none: ");
+    assert.match(stdout.text, /Please answer 1, or none\./);
+    assert.match(stdout.text, /Nothing audited/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
