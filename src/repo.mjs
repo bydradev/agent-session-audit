@@ -2,7 +2,7 @@
 // window and PR text. Everything here is local: git and gh are invoked with
 // execFile (never through a shell).
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -332,5 +332,197 @@ export async function resolveWindow({ repoPath, base, head, pr } = {}) {
       title: meta.title ?? '',
       body: meta.body ?? '',
     },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Working out the repository, base and head from a session.
+//
+// The clues are the session's working directory, the session's time span,
+// commit hashes and branch names the transcript mentions (git output such as
+// `[main 1a2b3c4] fix: …`, `git checkout -b feat/x`). Every clue is checked
+// against the local repository with git; nothing is guessed from text alone.
+
+const HASH_PATTERN = /\b[0-9a-f]{7,40}\b/g;
+const BRANCH_PATTERN = /\bgit\s+(?:checkout\s+-[bB]|switch\s+(?:-[cC]|--create|--force-create)|worktree\s+add\s+-[bB])\s+([A-Za-z0-9][\w./-]*)/g;
+const MAX_CANDIDATES = 5000;
+const HOUR_MS = 60 * 60 * 1000;
+
+function runGitInput(repoPath, args, input) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, { cwd: repoPath, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
+    child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve(stdout);
+      else reject(new Error(`git ${args.join(' ')} failed in ${repoPath}${stderr.trim() ? `: ${stderr.trim()}` : ''}`));
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+}
+
+/** The top-level directory of the git work tree containing `path`, or null. */
+export async function gitToplevel(path) {
+  if (!path) return null;
+  try {
+    if (!statSync(path).isDirectory()) return null;
+    return (await runGit(path, ['rev-parse', '--show-toplevel'])).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Commit hashes, created branch names and the time span of a session's events.
+ *
+ * @param {Array<{ text?: string, command?: string, timestamp?: string }>} events
+ * @returns {{ hashes: string[], branches: string[], start: number|null, end: number|null }}
+ */
+export function sessionClues(events) {
+  const hashes = new Set();
+  const branches = new Set();
+  let start = null;
+  let end = null;
+  for (const event of events ?? []) {
+    const time = typeof event?.timestamp === 'string' ? Date.parse(event.timestamp) : Number.NaN;
+    if (!Number.isNaN(time)) {
+      start = start === null ? time : Math.min(start, time);
+      end = end === null ? time : Math.max(end, time);
+    }
+    for (const text of [event?.command, event?.text]) {
+      if (typeof text !== 'string' || text === '') continue;
+      for (const match of text.matchAll(BRANCH_PATTERN)) branches.add(match[1].replace(/[.,;:]+$/, ''));
+      if (hashes.size >= MAX_CANDIDATES) continue;
+      for (const [hash] of text.matchAll(HASH_PATTERN)) {
+        // A commit hash mixes letters and digits; a run of digits is a number.
+        if (/[a-f]/.test(hash) && /[0-9]/.test(hash)) hashes.add(hash);
+        if (hashes.size >= MAX_CANDIDATES) break;
+      }
+    }
+  }
+  return { hashes: [...hashes], branches: [...branches], start, end };
+}
+
+function parseLog(output) {
+  return splitLines(output).map((line) => {
+    const [sha, date, ...subject] = line.split('\t');
+    return { sha, time: Date.parse(date), subject: subject.join('\t') };
+  });
+}
+
+/**
+ * Resolve names (hashes, branches) to commits in the repository. Names that
+ * are not commits there are left out.
+ *
+ * @returns {Promise<Map<string, { sha: string, time: number, subject: string }>>}
+ */
+export async function resolveCommits(repoPath, names) {
+  const unique = [...new Set(names)].filter((name) => /^[\w./-]+$/.test(name) && !name.startsWith('-'));
+  const found = new Map();
+  if (unique.length === 0) return found;
+  const checked = splitLines(
+    await runGitInput(repoPath, ['cat-file', '--batch-check'], `${unique.map((name) => `${name}^{commit}`).join('\n')}\n`),
+  );
+  const shaOf = new Map();
+  checked.forEach((line, index) => {
+    const [sha, type] = line.split(' ');
+    if (type === 'commit') shaOf.set(unique[index], sha);
+  });
+  if (shaOf.size === 0) return found;
+  const commits = parseLog(
+    await runGitInput(repoPath, ['log', '--no-walk=unsorted', '--stdin', '--format=%H%x09%cI%x09%s'], `${[...new Set(shaOf.values())].join('\n')}\n`),
+  );
+  const bySha = new Map(commits.map((commit) => [commit.sha, commit]));
+  for (const [name, sha] of shaOf) if (bySha.has(sha)) found.set(name, bySha.get(sha));
+  return found;
+}
+
+/** A commit's full and short hash and subject, or null when `rev` is not a commit. */
+export async function describeRevision(repoPath, rev) {
+  if (!rev || !/^[\w./~^@{}-]+$/.test(rev) || rev.startsWith('-')) return null;
+  try {
+    const [line] = splitLines(await runGit(repoPath, ['log', '-1', '--format=%H%x09%h%x09%s', `${rev}^{commit}`, '--']));
+    if (!line) return null;
+    const [sha, short, ...subject] = line.split('\t');
+    return { rev, sha, short, subject: subject.join('\t') };
+  } catch {
+    return null;
+  }
+}
+
+function iso(ms) {
+  return new Date(ms).toISOString();
+}
+
+/**
+ * Work out the base and head commits of a session's work in `repoPath`.
+ *
+ * head: the newest commit made during the session (between its first event
+ * and an hour after its last), preferring one the transcript names (a hash or
+ * a branch it created) over any local branch commit in that span.
+ * base: the newest commit reachable from head that is older than the
+ * session's first event, i.e. where the work started.
+ * Without a session commit both are null: the diff is then the working tree
+ * against HEAD.
+ *
+ * @returns {Promise<{ repo: string|null, base: object|null, head: object|null,
+ *   baseReason: string, headReason: string }>}
+ */
+export async function inferRevisions({ repoPath, events, slackMs = HOUR_MS }) {
+  const repo = await gitToplevel(repoPath);
+  if (!repo) return { repo: null, base: null, head: null, baseReason: '', headReason: '' };
+  const clues = sessionClues(events);
+  const named = await resolveCommits(repo, [...clues.hashes, ...clues.branches]);
+  const hasSpan = clues.start !== null;
+  const inSpan = (commit) =>
+    !hasSpan || (commit.time >= clues.start && commit.time <= clues.end + slackMs);
+  const newest = (commits) => commits.sort((a, b) => b.time - a.time)[0] ?? null;
+
+  let head = newest([...named.values()].filter(inSpan));
+  let headReason = head ? 'the newest commit made during the session that the transcript names' : '';
+  if (!head && hasSpan) {
+    const local = parseLog(
+      await runGit(repo, ['log', '--branches', `--since=${iso(clues.start)}`, `--until=${iso(clues.end + slackMs)}`, '--format=%H%x09%cI%x09%s']),
+    );
+    head = newest(local);
+    if (head) headReason = 'the newest local commit made during the session';
+  }
+  if (!head) {
+    return {
+      repo,
+      base: null,
+      head: null,
+      baseReason: '',
+      headReason: 'no commit from the session was found; the diff will be the working tree against HEAD',
+    };
+  }
+
+  let baseSha = '';
+  let baseReason = '';
+  if (hasSpan) {
+    baseSha = (await runGit(repo, ['rev-list', '-n', '1', `--before=${iso(clues.start)}`, head.sha])).trim();
+    if (baseSha) baseReason = 'the last commit before the session started';
+  }
+  if (!baseSha) {
+    const parent = await describeRevision(repo, `${head.sha}~1`);
+    if (parent) {
+      baseSha = parent.sha;
+      baseReason = "the head commit's parent";
+    }
+  }
+  const [base, headInfo] = await Promise.all([
+    baseSha ? describeRevision(repo, baseSha) : null,
+    describeRevision(repo, head.sha),
+  ]);
+  return {
+    repo,
+    base,
+    head: headInfo,
+    baseReason: base ? baseReason : 'no commit before the session was found',
+    headReason,
   };
 }

@@ -183,11 +183,56 @@ temp directory, outside any repository. `--open` opens it in the browser.
 builder, so a local server can reuse it later. Every string from a transcript
 is HTML-escaped: transcripts are untrusted input.
 
+## Guided start
+
+`agent-session-audit` with no session arguments on a terminal runs
+`src/guided.mjs`: it asks whether to audit the invented demo or one of the
+person's own sessions. Without a terminal and without arguments it prints how
+to run it and exits 2 instead of waiting for input.
+
+- Demo (`--demo quick|large` without questions): `generateFixture` from
+  `fixtures/recall/generate.mjs` (shipped in the package) writes the session,
+  its repository and two commits into a fresh `mkdtemp` directory under the OS
+  temp directory; the audit takes that repository and those commits, `large`
+  adds the comparison, and the directory is removed afterwards unless the
+  person keeps it (`--keep-demo`).
+- Own session: `src/search.mjs` asks per CLI, then lists every session found,
+  largest first, with estimated tokens from file size, the fit flag and a mark
+  over 1M tokens. For the chosen session, `inferRevisions` in `src/repo.mjs`
+  takes the session's cwd (or the current directory when it is a checkout of
+  a repository with the same name), the session's time span, and the commit
+  hashes and created branches the transcript names, and checks each against
+  the repository with git: head is the newest commit made during the session
+  (between the first event and an hour after the last), preferring one the
+  transcript names; base is the newest commit reachable from head that is
+  older than the first event. Without a session commit the diff is the working
+  tree against HEAD. The result is shown and can be confirmed or changed.
+
+## Terminal output
+
+`runAudit` reports each Savant call through an optional `io.onProgress`
+callback (`start`, `done`, `fail`, and `skip` for a comparison cut that the
+whole session already fits). `src/terminal.mjs` turns those into one ticking
+line per call on a terminal, or plain `started`/`done` lines otherwise.
+
+After the run, `src/summary.mjs` prints the findings by type and severity, the
+findings found at each context size as bars, each finding with the distance
+in estimated tokens between its cited events (their positions in the packed
+request), the time, the cost and the two token figures, always labelled:
+"One request, estimated" (the full request's estimate) and "All calls,
+measured" (the API's `usage` across every call). `--quiet` prints only a one-
+line summary with the same labels. Colour is used only when the output stream
+is a terminal and `NO_COLOR` is unset or empty; anything else gets plain text
+with no escape codes.
+
+On a terminal it then asks whether to open the HTML report and what to save;
+`--html`, `--open`, `--format`, `--out` and `--json` answer without a prompt.
+
 ## Output and exit codes
 
-A Markdown report and a JSON file (`--out`, default `audit-report/`). The
-summary line gives counts by type, tokens sent, time and cost. Exit code 0
-means no verified findings, 1 means verified findings, 2 means an error.
+A Markdown report and a JSON file (`--out`, default `audit-report/`). Exit
+code 0 means no verified findings, 1 means verified findings, 2 means an
+error.
 
 ## Tests
 

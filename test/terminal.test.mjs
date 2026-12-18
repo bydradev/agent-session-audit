@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  colorEnabled,
+  createProgress,
+  createStyle,
+  formatDuration,
+  shortTokens,
+  stepLabel,
+} from "../src/terminal.mjs";
+import { eventTokenOffsets, evidenceSpread, oneLineSummary, summaryText, TOKEN_LABELS } from "../src/summary.mjs";
+import { packRequest } from "../src/pack.mjs";
+import { estimateTokens } from "../src/tokens.mjs";
+
+const ESCAPE = /\x1b\[/;
+
+function stream({ tty = false } = {}) {
+  let text = "";
+  return { isTTY: tty, write: (chunk) => (text += chunk), get text() { return text; } };
+}
+
+test("short token counts and durations", () => {
+  assert.equal(shortTokens(200_000), "200K");
+  assert.equal(shortTokens(19_533), "19.5K");
+  assert.equal(shortTokens(1_000_000), "1M");
+  assert.equal(shortTokens(3_166_800), "3.17M");
+  assert.equal(shortTokens(640), "640");
+  assert.equal(formatDuration(48_000), "48s");
+  assert.equal(formatDuration(161_000), "2m 41s");
+  assert.equal(stepLabel({ kind: "audit", arm: null, runs: 1 }), "Reading the whole session");
+  assert.equal(stepLabel({ kind: "audit", arm: 1_000_000, runs: 1 }), "Reading the first 1M");
+  assert.equal(stepLabel({ kind: "audit", arm: 200_000, run: 2, runs: 3 }), "Reading the first 200K (run 2 of 3)");
+});
+
+test("colour only on a terminal, and never with NO_COLOR set", () => {
+  assert.equal(colorEnabled({ isTTY: true }, {}), true);
+  assert.equal(colorEnabled({ isTTY: true }, { NO_COLOR: "1" }), false);
+  // An empty NO_COLOR does not count (no-color.org).
+  assert.equal(colorEnabled({ isTTY: true }, { NO_COLOR: "" }), true);
+  assert.equal(colorEnabled({ isTTY: false }, {}), false);
+  assert.equal(colorEnabled({}, {}), false);
+  assert.equal(colorEnabled({ isTTY: true }, { TERM: "dumb" }), false);
+  assert.equal(createStyle({ isTTY: true }, {}).bold("x"), "\x1b[1mx\x1b[22m");
+  assert.equal(createStyle({ isTTY: true }, { NO_COLOR: "yes" }).bold("x"), "x");
+  assert.equal(createStyle({ isTTY: false }, {}).red("x"), "x");
+});
+
+function fakeClock() {
+  let now = 0;
+  const timers = [];
+  return {
+    now: () => now,
+    advance(ms) {
+      now += ms;
+      for (const timer of timers) if (timer.active) timer.fn();
+    },
+    setTimer(fn) {
+      const timer = { fn, active: true, unref() {} };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimer(timer) {
+      timer.active = false;
+    },
+  };
+}
+
+test("progress on a terminal ticks one line and replaces it when done", () => {
+  const out = stream({ tty: true });
+  const clock = fakeClock();
+  const progress = createProgress({ stdout: out, env: {}, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+  progress({ phase: "start", kind: "audit", arm: null, run: 1, runs: 1, estimate: 3_166_800 });
+  clock.advance(12_000);
+  assert.match(out.text, /\r\x1b\[2K  Reading the whole session +3\.17M tokens +.*running 0m 12s/);
+  clock.advance(149_000);
+  progress({ phase: "done", kind: "audit", arm: null, run: 1, runs: 1, estimate: 3_166_800, findings: 5, unverified: 0 });
+  assert.match(out.text, /done in 2m 41s.* 5 findings\n$/);
+  // No newline until the call is done: the running line is rewritten in place.
+  assert.equal(out.text.split("\n").length, 2);
+  const before = out.text;
+  clock.advance(5000);
+  assert.equal(out.text, before, "the timer stops when the call is done");
+});
+
+test("progress without a terminal prints plain lines with no escape codes", () => {
+  const out = stream();
+  const clock = fakeClock();
+  const progress = createProgress({ stdout: out, env: {}, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+  progress({ phase: "start", kind: "audit", arm: 1_000_000, run: 1, runs: 1, estimate: 1_000_000 });
+  clock.advance(48_000);
+  progress({ phase: "done", kind: "audit", arm: 1_000_000, run: 1, runs: 1, estimate: 1_000_000, findings: 1 });
+  progress({ phase: "start", kind: "audit", arm: 200_000, run: 1, runs: 1, estimate: 200_000 });
+  progress({ phase: "fail", kind: "audit", arm: 200_000, run: 1, runs: 1, estimate: 200_000 });
+  progress({ phase: "skip", kind: "audit", arm: 2_000_000, runs: 1, reason: "the whole session is 19,533 estimated tokens" });
+  const lines = out.text.trimEnd().split("\n");
+  assert.equal(lines.length, 5);
+  assert.match(lines[0], /^  Reading the first 1M +1M tokens +started$/);
+  assert.match(lines[1], /^  Reading the first 1M +1M tokens +done in 48s +1 finding$/);
+  assert.match(lines[3], /failed after 0s/);
+  assert.match(lines[4], /Reading the first 2M +skipped +the whole session is 19,533/);
+  assert.doesNotMatch(out.text, ESCAPE);
+  assert.doesNotMatch(out.text, /\r/);
+});
+
+test("progress on a terminal with NO_COLOR keeps the ticking line but has no colour", () => {
+  const out = stream({ tty: true });
+  const clock = fakeClock();
+  const progress = createProgress({ stdout: out, env: { NO_COLOR: "1" }, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+  progress({ phase: "start", kind: "audit", arm: null, run: 1, runs: 1, estimate: 100 });
+  progress({ phase: "done", kind: "audit", arm: null, run: 1, runs: 1, estimate: 100, findings: 0 });
+  assert.doesNotMatch(out.text, /\x1b\[\d+m/);
+  assert.match(out.text, /\r\x1b\[2K/);
+});
+
+const events = [
+  { id: "E000001", role: "user", text: "please fix the rounding" },
+  { id: "E000002", role: "assistant", kind: "tool_call", tool: "bash", text: "x".repeat(4000) },
+  { id: "E000003", role: "assistant", text: "All tests pass now" },
+];
+
+function item(overrides) {
+  return {
+    finding: {
+      type: "overstated_claim",
+      severity: "major",
+      rule: "All tests pass now",
+      evidence: [
+        { event_id: "E000001", quote: "fix the rounding" },
+        { event_id: "E000003", quote: "All tests pass now" },
+      ],
+      missing_check: "",
+      explanation: "x",
+      ...overrides,
+    },
+  };
+}
+
+test("event offsets are positions in the packed request", () => {
+  const packed = packRequest({ rules: [{ path: "AGENTS.md", text: "rule" }], events, diff: "d" });
+  const offsets = eventTokenOffsets(events, packed);
+  const user = packed.messages[1].content;
+  const system = packed.messages[0].content;
+  const at = (id) => estimateTokens(Buffer.byteLength(system) + Buffer.byteLength(user.slice(0, user.indexOf(`[${id}]`))));
+  for (const event of events) assert.equal(offsets.get(event.id), at(event.id), event.id);
+  const spread = evidenceSpread(item({}).finding, offsets);
+  assert.equal(spread.events, 2);
+  assert.equal(spread.distance, offsets.get("E000003") - offsets.get("E000001"));
+  assert.ok(spread.distance > 1000);
+});
+
+test("the summary has types, severities, bars, distances, both token labels, time and cost", () => {
+  const packed = packRequest({ rules: [], events });
+  const verified = [
+    item({}),
+    item({ type: "rule_break", severity: "blocking", rule: "Never force-push", evidence: [{ event_id: "E000002", quote: "x" }] }),
+  ];
+  const comparison = [
+    { budget: 200_000, estimate: 200_000, findings: [verified[1].finding], lost: [verified[0].finding], extra: [] },
+    { budget: 1_000_000, skipped: "fits", estimate: 3000, lost: [], extra: [] },
+  ];
+  const text = summaryText({
+    verified,
+    unverified: [],
+    comparison,
+    events,
+    packed,
+    usage: { prompt_tokens: 4_900_000, completion_tokens: 52_887, total_tokens: 4_952_887 },
+    costUSD: 0,
+    durationMs: 252_000,
+    stream: stream(),
+    env: {},
+  });
+  assert.match(text, /Result +2 verified findings \(1 rule_break, 1 overstated_claim\), 0 unverified/);
+  assert.match(text, /rule_break +1 +1 blocking/);
+  assert.match(text, /overstated_claim +1 +1 major/);
+  assert.match(text, /Found at each context size/);
+  assert.match(text, /Whole session .*#{20} +2/);
+  assert.match(text, /First 1M .*#{20} +2 +skipped/);
+  assert.match(text, /First 200K +200K tokens +#{10} +1 +1 lost/);
+  assert.match(text, /1\. major +overstated_claim: All tests pass now\n +2 events cited, [\d.]+K tokens apart \(at \d+ and [\d.]+K\)/);
+  assert.match(text, /2\. blocking rule_break: Never force-push\n +1 event cited, \d+ tokens into the request/);
+  assert.match(text, new RegExp(`Tokens +${packed.estimate.toLocaleString("en-US")} +${TOKEN_LABELS.request}`));
+  assert.match(text, new RegExp(`4,952,887 +${TOKEN_LABELS.measured}`));
+  assert.match(text, /Time +4m 12s/);
+  assert.match(text, /Cost +\$0\.00/);
+  assert.doesNotMatch(text, ESCAPE);
+});
+
+test("the summary is coloured on a terminal, plain with NO_COLOR, and redacts what it prints", () => {
+  const packed = packRequest({ rules: [], events });
+  const leaked = "sk-abcdefghijklmnopqrstuvwxyz012345";
+  const verified = [item({ rule: `key ${leaked}` })];
+  const comparison = [{ budget: 200_000, estimate: 200_000, findings: [], lost: [verified[0].finding], extra: [] }];
+  const input = { verified, unverified: [], comparison, events, packed, usage: {} };
+  const coloured = summaryText({ ...input, stream: stream({ tty: true }), env: {} });
+  assert.match(coloured, ESCAPE);
+  assert.match(coloured, /█/);
+  const plain = summaryText({ ...input, stream: stream({ tty: true }), env: { NO_COLOR: "1" } });
+  assert.doesNotMatch(plain, ESCAPE);
+  assert.match(plain, /All calls, measured \(not reported\)/);
+  for (const text of [coloured, plain]) assert.equal(text.includes(leaked), false);
+});
+
+test("the one-line summary labels both token figures", () => {
+  const line = oneLineSummary({
+    verified: [item({})],
+    unverified: [],
+    estimate: 3_166_800,
+    usage: { total_tokens: 4_952_887 },
+    costUSD: 0,
+    durationMs: 1500,
+  });
+  assert.equal(
+    line,
+    "1 overstated_claim; One request, estimated: 3,166,800 tokens; All calls, measured: 4,952,887 tokens; $0.00; 1.5 s; 0 unverified",
+  );
+});

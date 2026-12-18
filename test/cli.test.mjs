@@ -65,7 +65,7 @@ test("--help prints usage and exits 0", async () => {
 
 test("no sessions is an error", async () => {
   const stderr = sink();
-  const code = await main([], { stdout: sink(), stderr });
+  const code = await main(["--dry-run"], { stdout: sink(), stderr });
   assert.equal(code, 2);
   assert.match(stderr.text, /no session files/);
 });

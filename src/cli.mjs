@@ -5,17 +5,25 @@ import { AuditError } from "./errors.mjs";
 import { runAudit } from "./audit.mjs";
 import { createPrompter } from "./interactive.mjs";
 import { searchSessions } from "./search.mjs";
+import { runDemo, runGuided } from "./guided.mjs";
+import { createProgress } from "./terminal.mjs";
 
-export const USAGE = `Usage: agent-session-audit [options] <session-file-or-dir>...
+export const USAGE = `Usage: agent-session-audit [options] [<session-file-or-dir>...]
 
 Audits a coding agent's work session against repository rules and its own
 transcript with SubQ Savant.
 
 Inputs
+  (no arguments)           On a terminal: a guided start. Choose the invented
+                           demo or one of your own sessions; the repository and
+                           commits are worked out and shown for confirmation.
   <session...>             One or more session transcript files (a lead session
                            plus its subagent sessions), or a session directory.
-  (no session arguments)   Ask per CLI whether to search its session folder,
-                           then list the runs found.
+  --demo <quick|large>     Audit the invented demo session without questions:
+                           quick is about 20K tokens, large about 3.2M tokens
+                           with the 1M and 200K comparison. It is generated in
+                           a fresh temporary directory and removed afterwards.
+  --keep-demo              Keep the generated demo files.
   --search <cli,...|all>   Search these CLIs' session folders instead (omp,
                            claude, codex, opencode, antigravity; all = every CLI).
   --repo <path>            Repository to read agent rules and the diff from.
@@ -59,6 +67,10 @@ Output
   --verbose                Print per-stage statistics.
   --help                   Show this help.
 
+Token figures: "One request, estimated" is the size of the full request,
+estimated before sending; "All calls, measured" is the API's total across
+every call of the run (comparison arms and repair calls included).
+
 Exit codes: 0 no verified findings, 1 verified findings, 2 error.
 `;
 
@@ -81,6 +93,8 @@ const OPTIONS = {
   timeout: { type: "string", default: "1800" },
   effort: { type: "string", default: "high" },
   search: { type: "string" },
+  demo: { type: "string" },
+  "keep-demo": { type: "boolean", default: false },
   yes: { type: "boolean", default: false },
   format: { type: "string" },
   out: { type: "string" },
@@ -158,6 +172,9 @@ export function parseArgs(argv) {
   if (window && !v.repo) {
     throw new AuditError("--window needs --repo: the commit times are read from the repository");
   }
+  if (v.demo !== undefined && !["quick", "large"].includes(v.demo)) {
+    throw new AuditError(`--demo must be quick or large, got ${JSON.stringify(v.demo)}`);
+  }
   if (v.format && !["md", "json", "both", "none"].includes(v.format)) {
     throw new AuditError(`--format must be md, json, both or none, got ${JSON.stringify(v.format)}`);
   }
@@ -181,6 +198,8 @@ export function parseArgs(argv) {
     timeoutSeconds: positiveInt(v.timeout, "timeout"),
     effort: v.effort,
     search: v.search ?? null,
+    demo: v.demo ?? null,
+    keepDemo: v["keep-demo"],
     yes: v.yes,
     format: v.format ?? null,
     outDir: v.out ?? "audit-report",
@@ -198,13 +217,16 @@ export function parseArgs(argv) {
   };
 }
 
+export const NO_TERMINAL = `agent-session-audit: no terminal to ask in, so there is no guided start.
+Pass session files, --search <cli,...|all> or --demo quick|large; --help lists every flag.
+`;
+
 export async function main(argv, io = {}) {
   const env = io.env ?? process.env;
   const cwd = io.cwd ?? process.cwd();
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
-  const prompter = createPrompter({ ...io, stdout });
-  const runIo = { ...io, env, cwd, stdout, stderr, prompter };
+  let prompter = null;
   let options;
   try {
     options = parseArgs(argv);
@@ -212,8 +234,26 @@ export async function main(argv, io = {}) {
       stdout.write(USAGE);
       return 0;
     }
+    // No arguments at all and no terminal: say how to run it instead of
+    // waiting for input that cannot come.
+    prompter = createPrompter({ ...io, stdout });
+    if (argv.length === 0 && !prompter) {
+      stderr.write(NO_TERMINAL);
+      return 2;
+    }
+    const onProgress = io.onProgress ?? (options.quiet ? undefined : createProgress({ stdout, env }));
+    const runIo = { ...io, env, cwd, stdout, stderr, prompter, onProgress };
     if (options.search && options.sessions.length > 0) {
       throw new AuditError("pass either session files or --search, not both");
+    }
+    if (options.demo) {
+      if (options.sessions.length > 0 || options.search) {
+        throw new AuditError("--demo audits the invented demo session; drop the session files or --search");
+      }
+      return await runDemo(options, runIo);
+    }
+    if (options.sessions.length === 0 && !options.search && prompter) {
+      return await runGuided(options, runIo);
     }
     if (options.sessions.length === 0) {
       if (options.search || prompter) {

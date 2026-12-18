@@ -20,9 +20,10 @@ import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkEvidence, checkFindings } from "./evidence.mjs";
 import { repairAmbiguous } from "./repair.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
-import { buildReport, summaryLine } from "./report.mjs";
+import { buildReport } from "./report.mjs";
 import { askChoice, askYesNo } from "./interactive.mjs";
 import { buildHtml, defaultHtmlPath } from "./html.mjs";
+import { oneLineSummary, summaryText, TOKEN_LABELS } from "./summary.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 
@@ -140,10 +141,10 @@ function printStats(io, { stats, redactions, packed, context, skipped = [] }) {
       "\n",
   );
   out.write(
-    `Pack: ${nf.format(packed.estimate)} estimated tokens ` +
-      `(${nf.format(packed.includedEvents)} events` +
+    `Pack: ${nf.format(packed.estimate)} tokens (${TOKEN_LABELS.request}), ` +
+      `${nf.format(packed.includedEvents)} events` +
       (packed.droppedEvents ? `, ${nf.format(packed.droppedEvents)} left out by narrowing` : "") +
-      `), limit ${nf.format(context.maxContext)}\n`,
+      `, limit ${nf.format(context.maxContext)}\n`,
   );
   if (context.rulesBytes) out.write(`Rules: ${nf.format(context.rulesBytes)} bytes from ${context.ruleFiles} file(s)\n`);
   if (context.diffBytes) out.write(`Diff: ${nf.format(context.diffBytes)} bytes over ${context.diffFiles} file(s)\n`);
@@ -195,10 +196,17 @@ async function confirmAudit({ options, io, packed, stats, files, context }) {
   out.write(
     `  Requests: at most ${nf.format(requests)} (${nf.format(options.runs)} run(s) x ${nf.format(arms)} arm(s)${options.repair ? ", plus one repair call each" : ""})\n`,
   );
-  out.write(`  Tokens: ${nf.format(packed.estimate)} estimated per full request, at most ${nf.format(packed.estimate * requests)} across requests; limit ${nf.format(options.maxContext)} per request - fits\n`);
+  out.write(`  Tokens: ${nf.format(packed.estimate)} (${TOKEN_LABELS.request}); at most ${nf.format(packed.estimate * requests)} across all calls, estimated; limit ${nf.format(options.maxContext)} per request - fits\n`);
   out.write(`  Rules:  ${nf.format(context.rules.bytes)} bytes from ${nf.format(context.rules.files.length)} file(s)\n`);
   out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${nf.format(context.diff.files.length)} file(s)\n`);
   return askYesNo(io.prompter, "Continue?", { defaultAnswer: true });
+}
+
+// Asked after the summary on a terminal when no output flag was given; any of
+// --html, --open, --format, --out or --json means the caller already decided.
+async function askOpenReport({ options, io }) {
+  if (!io.prompter || options.html || options.open || options.format || options.outGiven || options.jsonPath) return false;
+  return askYesNo(io.prompter, "Open the report in the browser?", { defaultAnswer: true });
 }
 
 // md, json, both or none. --format and --out/--json answer without a prompt;
@@ -211,29 +219,15 @@ async function resolveOutputFormat({ options, io }) {
   if (!io.prompter) return "both";
   return askChoice(
     io.prompter,
-    "Save report: [m]arkdown, [j]son, [b]oth, [n]one? [n] ",
+    "Save the report as [m]arkdown, [j]son, [b]oth or [n]othing? [n] ",
     [
       { value: "md", keys: ["m", "md", "markdown"] },
       { value: "json", keys: ["j", "json"] },
       { value: "both", keys: ["b", "both"] },
-      { value: "none", keys: ["n", "none"] },
+      { value: "none", keys: ["n", "none", "nothing"] },
     ],
     { defaultChoice: "none" },
   );
-}
-
-function printTopFindings(io, verified, limit = 5) {
-  if (verified.length === 0) return;
-  io.stdout.write("Top findings:\n");
-  verified.slice(0, limit).forEach((item, index) => {
-    const finding = item.finding ?? item;
-    // The report is redacted, but this terminal path prints the raw finding.
-    const safe = (text) => redactText(String(text ?? ""), { homeDir: os.homedir() }).text;
-    const line = safe(finding.rule ?? finding.explanation ?? "").replace(/\s+/g, " ").trim();
-    const short = line.length > 100 ? `${line.slice(0, 99)}…` : line;
-    io.stdout.write(`  ${index + 1}. ${finding.type} (${finding.severity}): ${short}\n`);
-  });
-  if (verified.length > limit) io.stdout.write(`  … ${verified.length - limit} more\n`);
 }
 
 function addUsage(left, right) {
@@ -290,10 +284,13 @@ function mergeRuns(results, runs) {
   };
 }
 
-async function runMany({ packed, options, apiKey, evidenceContext }) {
+// progress: an optional callback for each Savant call (start, done, fail);
+// arm is null for the whole session or the token budget of a comparison cut.
+async function runMany({ packed, options, apiKey, evidenceContext, progress, arm = null }) {
   const results = [];
   for (let index = 0; index < options.runs; index += 1) {
-    results.push(await runOne({ packed, options, apiKey, evidenceContext }));
+    const step = { arm, run: index + 1, runs: options.runs, estimate: packed.estimate };
+    results.push(await runOne({ packed, options, apiKey, evidenceContext, progress, step }));
   }
   return mergeRuns(results, options.runs);
 }
@@ -318,23 +315,39 @@ function openHtmlReport(file, io, { platform = process.platform, spawnImpl = spa
   }
 }
 
-async function runOne({ packed, options, apiKey, evidenceContext }) {
-  const response = await callSavant({
-    apiKey,
-    baseUrl: options.baseUrl,
-    model: options.model,
-    messages: packed.messages,
-    timeoutMs: options.timeoutSeconds * 1000,
-    maxTokens: OUTPUT_RESERVE,
-    effort: options.effort,
-  });
+async function tracked(progress, step, call) {
+  progress?.({ phase: "start", ...step });
+  try {
+    return await call();
+  } catch (error) {
+    progress?.({ phase: "fail", ...step, error });
+    throw error;
+  }
+}
+
+async function runOne({ packed, options, apiKey, evidenceContext, progress, step = { arm: null, run: 1, runs: 1 } }) {
+  const auditStep = { kind: "audit", ...step, estimate: packed.estimate };
+  const response = await tracked(progress, auditStep, () =>
+    callSavant({
+      apiKey,
+      baseUrl: options.baseUrl,
+      model: options.model,
+      messages: packed.messages,
+      timeoutMs: options.timeoutSeconds * 1000,
+      maxTokens: OUTPUT_RESERVE,
+      effort: options.effort,
+    }),
+  );
   const capped = capFindings(response.findings, options.maxFindings);
   const checked = checkFindings(capped.kept, evidenceContext);
   let { verified, unverified } = checked;
+  progress?.({ phase: "done", ...auditStep, findings: verified.length, unverified: unverified.length });
   let usage = response.usage;
   if (options.repair && unverified.some((item) => item.ambiguities?.length > 0)) {
     let repair = null;
+    const repairStep = { kind: "repair", ...step, estimate: undefined };
     try {
+      progress?.({ phase: "start", ...repairStep });
       repair = await repairAmbiguous({
       unverified,
       events: evidenceContext.events,
@@ -347,7 +360,9 @@ async function runOne({ packed, options, apiKey, evidenceContext }) {
         maxContext: options.maxContext,
       },
       });
+      progress?.({ phase: "done", ...repairStep });
     } catch (error) {
+      progress?.({ phase: "fail", ...repairStep, error });
       // The audit itself succeeded: a failed optional repair leaves the
       // findings unverified instead of discarding the run. Only the items that
       // were sent for repair get the extra reason.
@@ -498,7 +513,8 @@ export async function runAudit(options, io) {
     diff: contextRedacted.diff,
     prText: prText(contextRedacted.pr),
   };
-  const full = await runMany({ packed, options, apiKey, evidenceContext });
+  const progress = io.onProgress;
+  const full = await runMany({ packed, options, apiKey, evidenceContext, progress });
 
   const cuts = [];
   if (options.compare) {
@@ -507,6 +523,13 @@ export async function runAudit(options, io) {
     );
     for (const budget of options.compareBudgets) {
       if (budget >= transcriptTokens) {
+        progress?.({
+          phase: "skip",
+          kind: "audit",
+          arm: budget,
+          runs: 1,
+          reason: `the whole session is ${nf.format(transcriptTokens)} estimated tokens`,
+        });
         cuts.push({
           budget,
           skipped: `the whole transcript is ${nf.format(transcriptTokens)} estimated tokens`,
@@ -521,6 +544,8 @@ export async function runAudit(options, io) {
           options,
           apiKey,
           evidenceContext: { ...evidenceContext, events: redacted.events.slice(0, cutPack.includedEvents) },
+          progress,
+          arm: budget,
         });
         cuts.push({
           budget,
@@ -574,14 +599,6 @@ export async function runAudit(options, io) {
     findingsDropped: full.findingsDropped,
     homeDir: os.homedir(),
   });
-  let htmlPath = null;
-  if (options.html || options.open) {
-    htmlPath = options.htmlPath ?? defaultHtmlPath();
-    mkdirSync(path.dirname(htmlPath), { recursive: true });
-    writeFileSync(htmlPath, buildHtml({ report: report.json, events: redacted.events }), { mode: 0o600 });
-    if (options.open) openHtmlReport(htmlPath, io);
-  }
-
   if (!options.quiet) {
     printStats(io, {
       stats,
@@ -598,10 +615,27 @@ export async function runAudit(options, io) {
       },
     });
   }
-  io.stdout.write(
-    `${summaryLine({ results: full, pack: packed, usage: totalUsage, costUSD, durationMs })}\n`,
-  );
-  if (!options.quiet) printTopFindings(io, full.verified);
+  const summary = {
+    verified: full.verified,
+    unverified: full.unverified,
+    comparison,
+    events: redacted.events,
+    packed,
+    estimate: packed.estimate,
+    usage: totalUsage,
+    costUSD,
+    durationMs,
+  };
+  if (options.quiet) io.stdout.write(`${oneLineSummary(summary)}\n`);
+  else io.stdout.write(summaryText({ ...summary, stream: io.stdout, env: io.env }));
+  const openAnswer = await askOpenReport({ options, io });
+  let htmlPath = null;
+  if (options.html || options.open || openAnswer) {
+    htmlPath = options.htmlPath ?? defaultHtmlPath();
+    mkdirSync(path.dirname(htmlPath), { recursive: true });
+    writeFileSync(htmlPath, buildHtml({ report: report.json, events: redacted.events }), { mode: 0o600 });
+    if (options.open || openAnswer) openHtmlReport(htmlPath, io, { spawnImpl: io.spawnImpl });
+  }
   const format = await resolveOutputFormat({ options, io });
   const saved = [];
   if (format === "md" || format === "both") {
@@ -617,6 +651,7 @@ export async function runAudit(options, io) {
   }
   if (saved.length) io.stdout.write(`Report: ${saved.join(" and ")}\n`);
   else if (options.format || options.outGiven || options.jsonPath) io.stdout.write("Report not saved (--format none).\n");
+  else if (io.prompter) io.stdout.write("Report not saved.\n");
   else io.stdout.write("Report not saved (no terminal to ask; pass --format or --out).\n");
   if (htmlPath) io.stdout.write(`HTML report: ${htmlPath}\n`);
   return { exitCode: full.verified.length > 0 ? 1 : 0, report: report.json, htmlPath };

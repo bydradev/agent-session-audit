@@ -3,6 +3,9 @@
 // Only file layout and file metadata are read for the listing: sizes, dates
 // and the cwd recorded in a session header (shown as a repository basename,
 // never a full local path, and never transcript content).
+//
+// The listing is largest first: long sessions are where a whole-session read
+// matters, and those over 1M estimated tokens are marked.
 
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -10,11 +13,14 @@ import { AuditError } from "./errors.mjs";
 import { askYesNo } from "./interactive.mjs";
 import { OUTPUT_RESERVE } from "./subq.mjs";
 import { estimateTokens } from "./tokens.mjs";
+import { shortTokens } from "./terminal.mjs";
 import { formats, headerEntries, readTranscriptText, sessionChildren, transcriptName } from "./transcripts/index.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 const DISPLAY_LIMIT = 20;
 const HEADER_BYTES = 8192;
+/** Sessions above this many estimated tokens are marked in the listing. */
+export const LONG_SESSION_TOKENS = 1_000_000;
 
 /**
  * The five CLIs, in the order they are asked about. `root` is relative to the
@@ -90,27 +96,27 @@ export async function searchSessions({
     return entry;
   });
 
-  printListing(stdout, entries, { maxContext });
+  printListing(stdout, entries);
 
-  const selectable = entries
-    .flatMap((entry) => entry.runs)
-    .filter((run) => run.supported)
-    .sort((a, b) => b.mtimeMs - a.mtimeMs || compareText(a.lead, b.lead));
+  const all = entries.flatMap((entry) => entry.runs).filter((run) => run.supported);
+  const selectable = largestFirst(all).slice(0, DISPLAY_LIMIT);
   if (selectable.length === 0) return { entries, selected: [], inputs: [] };
+  printRuns(stdout, selectable, { maxContext, hidden: all.length - selectable.length });
 
   let selected = selectable[0];
   if (interactive && selectable.length > 1) {
-    stdout.write("Select a run to audit:\n");
-    selectable.forEach((run, index) => {
-      stdout.write(`  ${index + 1}. ${formatDate(run)}  ${run.label.padEnd(12)} ${run.repository}\n`);
-    });
-    const answer = (await prompter.ask(`Audit which run? 1-${selectable.length}, or none [1] `)).trim().toLowerCase();
+    const answer = (await prompter.ask(`Audit which session? 1-${selectable.length}, or none [1] `)).trim().toLowerCase();
     if (answer === "none" || answer === "n") return { entries, selected: [], inputs: [] };
     const index = answer === "" ? 0 : Number(answer) - 1;
     if (Number.isInteger(index) && index >= 0 && index < selectable.length) selected = selectable[index];
   }
-  stdout.write(`Auditing: ${formatDate(selected)}  ${selected.label}  ${selected.repository}\n`);
+  stdout.write(`Auditing: ${formatDate(selected)}  ${selected.label}  ${selected.repository}  ${shortTokens(selected.tokens)} tokens\n`);
   return { entries, selected: [selected], inputs: [runInput(selected)] };
+}
+
+/** Largest first; ties newest first, then by path, so the order is stable. */
+export function largestFirst(runs) {
+  return [...runs].sort((a, b) => b.tokens - a.tokens || b.mtimeMs - a.mtimeMs || compareText(a.lead, b.lead));
 }
 
 async function askPerCli(prompter) {
@@ -202,10 +208,13 @@ function makeRun(source, { lead, children = [], fallbackRepository = "unknown" }
     lead,
     children,
     repository: cwd ? basename(cwd.replace(/\\/g, "/")) : fallbackRepository,
+    // Used only to find the repository on this machine, never listed.
+    cwd: cwd ?? null,
     mtimeMs: info.mtimeMs,
     bytes,
     tokens,
     fits: tokens + OUTPUT_RESERVE <= maxContext,
+    long: tokens > LONG_SESSION_TOKENS,
   };
 }
 
@@ -275,13 +284,13 @@ function findCwd(value) {
   return null;
 }
 
-function printListing(stdout, entries, { maxContext }) {
+function printListing(stdout, entries) {
   stdout.write("Session runs\n");
   for (const entry of entries) {
     stdout.write(`${entry.source.label} (${entry.supported ? "supported" : "not yet supported"})\n`);
     if (!entry.searched) {
       stdout.write("  not searched\n");
-    continue;
+      continue;
     }
     if (entry.missing) {
       stdout.write(`  no sessions folder at ~/${entry.source.root}\n`);
@@ -295,14 +304,41 @@ function printListing(stdout, entries, { maxContext }) {
       stdout.write("  no session files found\n");
       continue;
     }
-    stdout.write(`  ${"date".padEnd(10)}  ${"repository".padEnd(24)} ${"size".padStart(9)}  ${nf.format(maxContext)} limit\n`);
-    for (const run of entry.runs.slice(0, DISPLAY_LIMIT)) {
-      stdout.write(
-        `  ${formatDate(run)}  ${run.repository.padEnd(24)} ${formatBytes(run.bytes).padStart(9)}  ${run.fits ? "fits" : "over"}\n`,
-      );
-    }
-    if (entry.runs.length > DISPLAY_LIMIT) stdout.write(`  … ${entry.runs.length - DISPLAY_LIMIT} more\n`);
+    const long = entry.runs.filter((run) => run.long).length;
+    stdout.write(`  ${nf.format(entry.runs.length)} session(s)${long ? `, ${nf.format(long)} over 1M tokens` : ""}\n`);
   }
+}
+
+/**
+ * One numbered table of every listed session, largest first: date,
+ * repository (display name), estimated tokens, whether it fits the limit,
+ * and a mark for sessions over 1M tokens.
+ */
+export function formatRuns(runs, { maxContext = 4_000_000, hidden = 0 } = {}) {
+  const lines = [];
+  const limit = maxContext % 1_000_000 === 0 ? `${maxContext / 1_000_000}M` : nf.format(maxContext);
+  lines.push("");
+  lines.push(`  ${"#".padStart(3)}  ${"date".padEnd(10)}  ${"CLI".padEnd(11)}  ${"repository".padEnd(24)}  ${"tokens".padStart(8)}  ${`${limit} limit`.padEnd(12)}`);
+  runs.forEach((run, index) => {
+    const tokens = `${shortTokens(run.tokens)}${run.long ? " *" : "  "}`;
+    lines.push(
+      `  ${`${index + 1}.`.padStart(3)}  ${formatDate(run)}  ${run.label.padEnd(11)}  ${clip(run.repository, 24).padEnd(24)}  ${tokens.padStart(8)}  ${run.fits ? "fits" : "may not fit"}`,
+    );
+  });
+  if (hidden > 0) lines.push(`  … ${nf.format(hidden)} smaller session(s) not shown`);
+  if (runs.some((run) => run.long)) lines.push("  * over 1M tokens: a long session, where reading all of it at once matters");
+  lines.push("  Tokens are estimated from file size. The request is usually smaller, because metadata and");
+  lines.push("  reasoning are dropped; the exact figure is shown before anything is sent.");
+  lines.push("");
+  return lines.join("\n");
+}
+
+function printRuns(stdout, runs, options) {
+  stdout.write(`${formatRuns(runs, options)}\n`);
+}
+
+function clip(text, width) {
+  return text.length > width ? `${text.slice(0, width - 1)}…` : text;
 }
 
 function newestFirst(runs) {
@@ -315,13 +351,6 @@ function compareText(a, b) {
 
 function formatDate(run) {
   return new Date(run.mtimeMs).toISOString().slice(0, 10);
-}
-
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
 function subdirectories(dir) {
