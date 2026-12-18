@@ -77,7 +77,7 @@ test("no arguments on a terminal opens the guided start; aborting sends nothing 
     assert.match(stdout.text, /Quick: about 20K tokens, about 1 minute/);
     assert.match(stdout.text, /Large: about 3\.2M tokens, with the 1M and 200K comparison, about 4 minutes/);
     assert.match(stdout.text, /About to send/);
-    assert.match(stdout.text, /Tokens: about [\d.]+[KM]? across all calls, estimated; up to [\d.]+[KM]? with repair calls\n +[\d,]+ \(One request, estimated\); limit 4,000,000 per request - fits/);
+    assert.match(stdout.text, /Tokens: about [\d.]+[KM]? across all calls, estimated; about [\d.]+[KM]? if every call needs a repair call \(input only\)\n +[\d,]+ \(One request, estimated\); limit 4,000,000 per request - fits/);
     assert.match(stdout.text, /Aborted: nothing was sent/);
     assert.deepEqual(asked.map((question) => question.trim().slice(0, 14).trim()), ["Choose 1 or 2", "Choose 1 or 2", "Continue? [Y/n"]);
     assert.deepEqual(readdirSync(root), [], "the demo directory is removed");
@@ -814,7 +814,7 @@ test("the request preview pluralises properly and says how many calls in plain w
   const preview = stdout.text.slice(stdout.text.indexOf("About to send"));
   assert.match(preview, /\n  Files:  1 transcript file\n/);
   assert.match(preview, /\n  Requests: 1 \(the whole session\), plus up to 1 repair call\n/);
-  assert.match(preview, /\n  Tokens: about [\d.]+K? across all calls, estimated; up to [\d.]+K? with repair calls\n +[\d,]+ \(One request, estimated\); limit 4,000,000 per request - fits\n/);
+  assert.match(preview, /\n  Tokens: about [\d.]+K? across all calls, estimated; about [\d.]+K? if every call needs a repair call \(input only\)\n +[\d,]+ \(One request, estimated\); limit 4,000,000 per request - fits\n/);
   assert.match(preview, /\n  Rules:  0 bytes from 0 files\n  Diff:   0 bytes over 0 files\n/);
   assert.doesNotMatch(preview, /\(s\)|arm/);
 });

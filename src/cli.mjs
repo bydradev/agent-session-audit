@@ -62,7 +62,7 @@ Output
                            Parse, redact and pack; print sizes; make no API call.
   --yes                    Send without the pre-audit confirmation.
   --format <md|json|both|none>
-                           What to save after the audit (default: ask; none
+                           What to save after the audit (default: ask; both
                            without a terminal). --out implies both.
   --quiet                  Only the summary line.
   --verbose                Print per-stage statistics.

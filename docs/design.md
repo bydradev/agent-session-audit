@@ -428,9 +428,13 @@ Before sending, the preview counts the planned calls in words ("3 (the whole
 session, then cut to 1M and 200K), plus up to 3 repair calls") and leads with
 the expected token total: the whole-session request plus each comparison
 cut's request (cuts at least as large as the transcript are skipped), times
-`--runs`. "Up to" doubles that, a repair call per audit call, since a repair
-prompt holds candidate events from that call's request. Then the one request
-against the limit. `planCalls` and `planLines` in `src/audit.mjs` build it;
+`--runs`. With `--runs 2` it reads "6 (2 runs each of the whole session and
+the cuts to 1M and 200K)". A second figure doubles the total, as if every
+audit call needed a repair call as large as its request; it counts input only
+and is a guide, not a maximum: a repair prompt holds every candidate event of
+every ambiguous quote and is capped only by `--max-context`. The repair call
+count is a maximum (at most one per audit call). Then the one request against
+the limit. `planCalls` and `planLines` in `src/audit.mjs` build it;
 the cut packs made for it are the ones the run sends.
 
 On a terminal it then asks "Open the report in your browser?" and what to

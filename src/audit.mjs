@@ -226,11 +226,13 @@ export function planCalls({ packed, cuts = [], runs = 1, repair = true }) {
   return {
     auditCalls,
     // A repair call goes only with an audit call whose quotes were ambiguous,
-    // and its prompt holds candidate events from that call's request, so at
-    // most one per audit call and never larger than that request.
+    // so at most one per audit call. Its size depends on the candidate events
+    // (capped only by --max-context), so the figure with repair calls is a
+    // rough guide that assumes each is as large as its audit request, and
+    // counts input only: not a maximum.
     repairCalls: repair ? auditCalls : 0,
     expectedTokens,
-    worstTokens: repair ? expectedTokens * 2 : expectedTokens,
+    withRepairTokens: repair ? expectedTokens * 2 : expectedTokens,
     sentBudgets: sent.map((cut) => cut.budget),
     skippedBudgets: cuts.filter((cut) => cut.skipped).map((cut) => cut.budget),
   };
@@ -238,17 +240,24 @@ export function planCalls({ packed, cuts = [], runs = 1, repair = true }) {
 
 /** The "Requests:" and "Tokens:" lines of the preview, without the indent. */
 export function planLines({ plan, runs = 1, estimate, maxContext }) {
-  const what = [runs > 1 ? `${nf.format(runs)} runs of the whole session` : "the whole session"];
-  if (plan.sentBudgets.length) what.push(`then cut to ${listBudgets(plan.sentBudgets)}`);
+  const cuts = plan.sentBudgets.length ? listBudgets(plan.sentBudgets) : null;
+  let what;
+  if (runs > 1) {
+    what = cuts
+      ? `${nf.format(runs)} runs each of the whole session and the ${plan.sentBudgets.length === 1 ? "cut" : "cuts"} to ${cuts}`
+      : `${nf.format(runs)} runs of the whole session`;
+  } else {
+    what = cuts ? `the whole session, then cut to ${cuts}` : "the whole session";
+  }
   const skipped = plan.skippedBudgets.length
     ? `; no cut to ${listBudgets(plan.skippedBudgets)}, the whole session is smaller`
     : "";
   const requests =
-    `Requests: ${nf.format(plan.auditCalls)} (${what.join(", ")}${skipped})` +
+    `Requests: ${nf.format(plan.auditCalls)} (${what}${skipped})` +
     (plan.repairCalls ? `, plus up to ${plural(plan.repairCalls, "repair call")}` : "");
   const total =
     `about ${shortTokens(plan.expectedTokens)} across all calls, estimated` +
-    (plan.repairCalls ? `; up to ${shortTokens(plan.worstTokens)} with repair calls` : "");
+    (plan.repairCalls ? `; about ${shortTokens(plan.withRepairTokens)} if every call needs a repair call (input only)` : "");
   const one = `${nf.format(estimate)} (${TOKEN_LABELS.request}); limit ${nf.format(maxContext)} per request - fits`;
   return { requests, tokens: [`Tokens: ${total}`, `        ${one}`] };
 }
