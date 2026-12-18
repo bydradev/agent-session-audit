@@ -41,7 +41,8 @@ export const BYTE_PARTS = [
 /**
  * The report's session block: counts plus the byte accounting. The fields of
  * the first version (inputBytes, keptBytes, droppedBytes, dropped,
- * references, referencedBytes) stay, with their original meaning, so the
+ * references, referencedBytes) keep their names (values follow the refined
+ * categories), so the
  * JSON is backward compatible.
  */
 export function sessionSummary(stats = {}, bytes = stats.bytes) {

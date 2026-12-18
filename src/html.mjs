@@ -63,7 +63,10 @@ export function defaultHtmlPath(date = new Date()) {
  * @param {{ report: object, generatedAt?: string, template?: string }} input
  * @returns {string}
  */
-export function buildHtml({ report, generatedAt, template = reportTemplate() } = {}) {
+export function buildHtml({ report, generatedAt, template: source = reportTemplate() } = {}) {
+  // Browsers hash an inline script after turning CRLF into LF, so a checkout
+  // with Windows line endings must be normalised before the hash is taken.
+  const template = source.replace(/\r\n?/g, "\n");
   const data = { ...(report ?? {}) };
   if (generatedAt) data.generatedAt = generatedAt;
   const blocks = template.match(DATA_BLOCK) ?? [];

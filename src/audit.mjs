@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, fchmodSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
 import { AuditError } from "./errors.mjs";
 import { detectFormat, discoverSessionFiles, readTranscript } from "./transcripts/index.mjs";
 import { buildEvents, narrowBytes, restoreMissingReferences } from "./events.mjs";
@@ -27,11 +27,23 @@ import { buildHtml, defaultHtmlPath } from "./html.mjs";
 const nf = new Intl.NumberFormat("en-US");
 
 // Reports hold redacted excerpts of the session, so only the owner may read
-// them. `mode` applies only when the file is created; chmod covers an
-// existing file.
-function writePrivate(file, data) {
-  writeFileSync(file, data, { mode: 0o600 });
-  chmodSync(file, 0o600);
+// them. `mode` applies only when the file is created, so an existing file is
+// tightened before anything is written to it. A file the user can write but
+// does not own cannot be tightened: warn and still write it, so a finished
+// audit is never lost over a permission.
+function writePrivate(file, data, io) {
+  const fd = openSync(file, "w", 0o600);
+  try {
+    try {
+      fchmodSync(fd, 0o600);
+    } catch (error) {
+      if (error?.code !== "EPERM") throw error;
+      io?.stderr?.write(`warning: could not make ${file} private (owned by another user); check its permissions\n`);
+    }
+    writeFileSync(fd, data);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function sourceLabel(file, index, isLead) {
@@ -622,7 +634,7 @@ export async function runAudit(options, io) {
   if (options.html || options.open) {
     htmlPath = options.htmlPath ?? defaultHtmlPath();
     mkdirSync(path.dirname(htmlPath), { recursive: true });
-    writePrivate(htmlPath, buildHtml({ report: report.json }));
+    writePrivate(htmlPath, buildHtml({ report: report.json }), io);
     if (options.open) openHtmlReport(htmlPath, io);
   }
 
@@ -652,12 +664,12 @@ export async function runAudit(options, io) {
   if (format === "md" || format === "both") {
     mkdirSync(outDir, { recursive: true });
     const markdownPath = path.join(outDir, "audit.md");
-    writePrivate(markdownPath, report.markdown);
+    writePrivate(markdownPath, report.markdown, io);
     saved.push(markdownPath);
   }
   if (format === "json" || format === "both") {
     mkdirSync(path.dirname(jsonPath), { recursive: true });
-    writePrivate(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`);
+    writePrivate(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`, io);
     saved.push(jsonPath);
   }
   if (saved.length) io.stdout.write(`Report: ${saved.join(" and ")}\n`);

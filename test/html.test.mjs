@@ -641,3 +641,15 @@ test("a cited event is redacted in the HTML report like everything else", async 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a template with Windows line endings gets the same page and script hash", () => {
+  const report = { findings: { verified: [], unverified: [] } };
+  const lf = buildHtml({ report, generatedAt: "2026-12-18T00:00:00Z" });
+  const crlf = buildHtml({
+    report,
+    generatedAt: "2026-12-18T00:00:00Z",
+    template: reportTemplate().replace(/\r?\n/g, "\r\n"),
+  });
+  assert.equal(crlf, lf);
+  assert.doesNotMatch(crlf, /\r/);
+});
