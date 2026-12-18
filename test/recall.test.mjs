@@ -382,6 +382,10 @@ test("the scorer refuses another fixture's audit and a merged multi-run audit, a
   assert.throws(() => scoreAudit(SYNTHETIC_KEY, { findings: { verified: [] } }), /no event total/);
   // session.events is used when pack.totalEvents is absent.
   assert.doesNotThrow(() => scoreAudit(SYNTHETIC_KEY, { session: { events: 500 }, findings: { verified: [] } }));
+  // A key from before plants had a defining event is refused, not scored by
+  // any cited event.
+  const oldStyle = { ...SYNTHETIC_KEY, plants: SYNTHETIC_KEY.plants.map(({ definingEvent, supportingEvents, ...rest }) => rest) };
+  assert.throws(() => scoreAudit(oldStyle, syntheticAudit({})), /no defining or supporting events per plant/);
 
   const dir = mkdtempSync(join(tmpdir(), "recall-score-"));
   try {

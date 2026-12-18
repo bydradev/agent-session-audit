@@ -70,8 +70,8 @@ reported.
   claim and the failure are inside 1M. The 1M cut never found plant 3, whose
   pull request is opened beyond 1M.
 - Every unmatched finding was a `skipped_check` for the typecheck rule
-  citing an event inside the cut: five at 1M (each citing plant 2's failing
-  test output), two at 200K.
+  citing an event inside the cut: five at 1M (each citing plant 2's claim,
+  "All tests pass now, so the branch is ready to merge."), two at 200K.
 - Each run made 3 to 5 calls (one per arm, plus repair calls), sent about
   3.2M tokens in all, took 162–241 s and cost $0.00.
 

@@ -59,7 +59,7 @@ export function matchFinding(finding, answerKey, { includedEvents = null } = {})
       result.otherType.push(plant.id);
     } else if (!citesOwn) {
       result.supportingOnly.push(plant.id);
-    } else if (includedEvents !== null && !(eventNumber(plant.definingEvent) <= includedEvents)) {
+    } else if (includedEvents !== null && !(eventNumber(plant.definingEvent) !== null && eventNumber(plant.definingEvent) <= includedEvents)) {
       result.outsideCut.push(plant.id);
     } else {
       result.matched.push(plant.id);
@@ -92,6 +92,12 @@ function scoreFindings(findings, answerKey, options) {
 
 /** Why this audit cannot be scored against this answer key, or null. */
 export function refusal(answerKey, audit) {
+  // A key from before plants had a defining event would score cuts by any
+  // cited event, crediting a plant whose claim the cut never read.
+  const plants = answerKey?.plants ?? [];
+  if (!plants.length || plants.some((plant) => !plant.definingEvent || !Array.isArray(plant.supportingEvents))) {
+    return 'the answer key has no defining or supporting events per plant: regenerate it with fixtures/recall/generate.mjs';
+  }
   const total = audit?.pack?.totalEvents ?? audit?.session?.events;
   if (!Number.isInteger(total)) return 'it has no event total (pack.totalEvents or session.events)';
   if (total !== answerKey.events) {
