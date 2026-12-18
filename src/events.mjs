@@ -12,6 +12,7 @@ export const MIN_REFERENCE_BYTES = 200;
 // characters, then only continuation lines that are themselves long base64.
 const BASE64_DATA = /data:[\w.+-]+\/[\w.+-]+(?:;[\w.+-]+=[^,;\s]*)*;base64,[A-Za-z0-9+/=]{12,}(?:\s+[A-Za-z0-9+/=]{20,})*/g;
 const BASE64_MARKER = "[base64 data dropped]";
+const MARKER_BYTES = Buffer.byteLength(BASE64_MARKER, "utf8");
 
 /** Give events ids E000001... (six digits, wider when the count needs it). */
 export function numberEvents(rawEvents, start = 0) {
@@ -101,7 +102,8 @@ export function buildEvents(files = []) {
   );
 
   const textBytes = events.reduce((total, event) => total + Buffer.byteLength(event.text ?? "", "utf8"), 0);
-  const droppedBytes = Object.values(dropped).reduce((total, bytes) => total + bytes, 0);
+  // The pre-accounting definition, kept for the report's version-1 fields.
+  const droppedBytes = dropped.metadata + dropped.reasoning + dropped.binary;
 
   return {
     events,
@@ -131,8 +133,11 @@ export function buildEvents(files = []) {
  * Where every byte of the transcript files went. The named parts are
  * measured; `structure` is what is left of the conversation records: JSON
  * syntax and escaping, field names, ids, timestamps, roles, model names,
- * usage counters and line breaks. Every part is a byte count and the parts
- * add up to `total` exactly.
+ * usage counters and line breaks. The parts add up to `total` exactly.
+ *
+ * If the named parts ever exceed the total (a counting bug), no part is made
+ * negative to hide it: `structure` is 0 and `overcounted` says by how much the
+ * parts exceed the total. It is 0 in every correct run.
  */
 export function accountBytes({ total, kept, repeated = 0, narrowed = 0, dropped = {} }) {
   const parts = {
@@ -146,7 +151,7 @@ export function accountBytes({ total, kept, repeated = 0, narrowed = 0, dropped 
     narrowed,
   };
   const named = Object.values(parts).reduce((sum, bytes) => sum + bytes, 0);
-  return { total, ...parts, structure: total - named };
+  return { total, ...parts, structure: Math.max(0, total - named), overcounted: Math.max(0, named - total) };
 }
 
 /**
@@ -171,7 +176,9 @@ function dropBase64Data(event, dropped) {
   let replaced = false;
   const text = event.text.replace(BASE64_DATA, (match) => {
     replaced = true;
-    dropped.binary += Buffer.byteLength(match, "utf8");
+    // The marker replaces the payload and is counted as kept text, so only
+    // the difference was dropped.
+    dropped.binary += Buffer.byteLength(match, "utf8") - MARKER_BYTES;
     return BASE64_MARKER;
   });
   return replaced ? { ...event, text } : event;

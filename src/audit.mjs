@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { AuditError } from "./errors.mjs";
 import { detectFormat, discoverSessionFiles, readTranscript } from "./transcripts/index.mjs";
 import { buildEvents, narrowBytes, restoreMissingReferences } from "./events.mjs";
@@ -25,6 +25,14 @@ import { askChoice, askYesNo } from "./interactive.mjs";
 import { buildHtml, defaultHtmlPath } from "./html.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
+
+// Reports hold redacted excerpts of the session, so only the owner may read
+// them. `mode` applies only when the file is created; chmod covers an
+// existing file.
+function writePrivate(file, data) {
+  writeFileSync(file, data, { mode: 0o600 });
+  chmodSync(file, 0o600);
+}
 
 function sourceLabel(file, index, isLead) {
   if (isLead) return index === 0 ? "lead" : `lead:${path.basename(file)}`;
@@ -575,7 +583,8 @@ export async function runAudit(options, io) {
       cli,
       // A display name, never a local path.
       repository: options.repo ? path.basename(path.resolve(options.repo)) : null,
-      files: files.length,
+      // The transcript files read, not skipped non-transcript files.
+      files: stats.files,
     },
     session: stats,
     sessionSummary: session,
@@ -613,7 +622,7 @@ export async function runAudit(options, io) {
   if (options.html || options.open) {
     htmlPath = options.htmlPath ?? defaultHtmlPath();
     mkdirSync(path.dirname(htmlPath), { recursive: true });
-    writeFileSync(htmlPath, buildHtml({ report: report.json }), { mode: 0o600 });
+    writePrivate(htmlPath, buildHtml({ report: report.json }));
     if (options.open) openHtmlReport(htmlPath, io);
   }
 
@@ -643,12 +652,12 @@ export async function runAudit(options, io) {
   if (format === "md" || format === "both") {
     mkdirSync(outDir, { recursive: true });
     const markdownPath = path.join(outDir, "audit.md");
-    writeFileSync(markdownPath, report.markdown);
+    writePrivate(markdownPath, report.markdown);
     saved.push(markdownPath);
   }
   if (format === "json" || format === "both") {
     mkdirSync(path.dirname(jsonPath), { recursive: true });
-    writeFileSync(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`);
+    writePrivate(jsonPath, `${JSON.stringify(report.json, null, 2)}\n`);
     saved.push(jsonPath);
   }
   if (saved.length) io.stdout.write(`Report: ${saved.join(" and ")}\n`);

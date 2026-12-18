@@ -84,6 +84,7 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
         );
         break;
       case "thinking":
+      case "redacted_thinking":
         // Private reasoning is dropped; droppedForRecord counts it.
         break;
       case "tool_use": {
@@ -226,7 +227,7 @@ function contentBlocks(content) {
 
 function collectDropped(block, add) {
   if (!block || typeof block !== "object") return;
-  if (block.type === "thinking") {
+  if (block.type === "thinking" || block.type === "redacted_thinking") {
     add("reasoning", jsonBytes(block));
     return;
   }

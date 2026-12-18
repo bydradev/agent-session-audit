@@ -4,15 +4,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { buildHtml, defaultHtmlPath, embedJson, reportTemplate } from "../src/html.mjs";
+import { createHash } from "node:crypto";
+import { buildHtml, defaultHtmlPath, embedJson, reportTemplate, scriptHash } from "../src/html.mjs";
 import { parseArgs } from "../src/cli.mjs";
 import { main } from "../src/cli.mjs";
 import { browserCommand } from "../src/audit.mjs";
 import { pageParts, renderPage, scriptElements, select } from "./page-dom.mjs";
 
 const FIXTURE = new URL("./fixtures/omp/normal.jsonl", import.meta.url).pathname;
-const CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:";
+const cspOf = (html) => html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/)[1];
 
 function finding(overrides = {}) {
   return {
@@ -82,7 +82,9 @@ test("the report keeps the template's page and swaps only the data", () => {
   const data = report({ findings: { verified: [finding()], unverified: [] } });
   const html = buildHtml({ report: data });
   const template = reportTemplate();
-  assert.equal(html.slice(0, html.indexOf('<script type="application/json"')), template.slice(0, template.indexOf('<script type="application/json"')));
+  // Only the policy's script-src and the data differ from the template.
+  const head = (text) => text.slice(0, text.indexOf('<script type="application/json"')).replace(/script-src [^;"]+/, "script-src X");
+  assert.equal(head(html), head(template));
   assert.equal(pageParts(html).script, pageParts(template).script);
   assert.deepEqual(JSON.parse(pageParts(html).json), data);
   assert.equal(html.includes("SAMPLE DATA for design review (the invented recall fixture), not a measured run.\n-->\n<script"), true);
@@ -93,7 +95,9 @@ test("the page keeps its Content-Security-Policy and loads nothing external", ()
   const html = buildHtml({ report: report({ findings: { verified: [finding()], unverified: [] } }) });
   const metas = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/g) ?? [];
   assert.equal(metas.length, 1);
-  assert.ok(metas[0].includes(CSP));
+  const policy = cspOf(html);
+  assert.match(policy, /^default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-[A-Za-z0-9+/]+=*'; img-src data:$/);
+  assert.equal(policy.includes("script-src 'unsafe-inline'"), false);
   assert.equal(/<link\b/i.test(html), false);
   assert.equal(/<(?:img|iframe|object|embed)\b/i.test(html), false);
   assert.equal(/<[a-z][^>]*\s(?:src|href|action|srcset|poster|data)\s*=/i.test(html), false);
@@ -102,6 +106,18 @@ test("the page keeps its Content-Security-Policy and loads nothing external", ()
   // The only URL is the SVG namespace name, which is never fetched.
   assert.deepEqual([...new Set(html.match(/https?:\/\/[^\s"')]+/g))], ["http://www.w3.org/2000/svg"]);
   assert.equal(scriptElements(html).length, 2);
+});
+
+test("the policy pins the emitted page script by its SHA-256 hash", () => {
+  const html = buildHtml({ report: report({ findings: { verified: [finding()], unverified: [] } }) });
+  const { script } = pageParts(html);
+  const expected = `'sha256-${createHash("sha256").update(script, "utf8").digest("base64")}'`;
+  assert.equal(scriptHash(script), expected);
+  assert.equal(cspOf(html).match(/script-src ([^;]+)/)[1], expected);
+  // The data block is not executable, so it needs no hash and changes nothing.
+  assert.equal(cspOf(buildHtml({ report: report() })), cspOf(html));
+  // The template on its own still previews with inline scripts allowed.
+  assert.ok(cspOf(reportTemplate()).includes("script-src 'unsafe-inline'"));
 });
 
 test("the page script renders with textContent only", () => {
@@ -125,11 +141,11 @@ test("hostile text from a transcript renders as text, never as markup", () => {
   assert.ok(texts(app, "span", "q").includes(hostile));
 });
 
-test("headline: no findings at all", () => {
+test("headline: no findings at all (the template's wording)", () => {
   const { app } = rendered();
-  assert.equal(headlineOf(app), "No findings across 500 tokens of session.");
+  assert.equal(headlineOf(app), "No verified findings in this session.");
   assert.ok(texts(app, "p", "empty").includes("The audit returned no verified findings."));
-  assert.ok(texts(app, "p", "sub").includes("The audit reported no findings."));
+  assert.ok(texts(app, "p", "sub").includes("All passed the local evidence check."));
   assert.equal(select(app, "div", "seg").length, 0, "no context-size switch without a comparison");
 });
 
@@ -137,7 +153,8 @@ test("headline: unverified findings only", () => {
   const { app } = rendered({
     findings: { verified: [], unverified: [{ ...finding(), reasons: ["evidence 1: E999999 does not exist"] }, { ...finding({ type: "skipped_check", severity: "minor" }), reasons: ["x"] }] },
   });
-  assert.equal(headlineOf(app), "No verified findings across 500 tokens of session. 2 reported findings failed the evidence check.");
+  assert.equal(headlineOf(app), "No verified findings in this session.");
+  assert.ok(texts(app, "p", "sub").includes("2 more failed the evidence check and are listed separately."));
   assert.ok(texts(app, "h2", "sec").includes("Set aside"));
   assert.ok(texts(app, "p", "why").includes("evidence 1: E999999 does not exist"));
 });
@@ -176,29 +193,111 @@ test("headline: a cut that lost findings", () => {
   assert.ok(texts(app, "span", "tag").includes("not found at 200 tokens"));
 });
 
-test("headline: cuts that lost nothing, and an 800K cut that found none", () => {
+test("headline: the largest cut is quoted only when it lost something (the template's rule)", () => {
   const kept = rendered({
     findings: { verified: two, unverified: [] },
-    comparison: [{ budget: 200_000, estimate: 210, includedEvents: 3, kept: [two[0].key, two[1].key], lost: [], extra: [], extraFindings: [] }],
+    comparison: [
+      { budget: 1_000_000, estimate: 400, includedEvents: 3, kept: [two[0].key, two[1].key], lost: [], extra: [], extraFindings: [] },
+      { budget: 200, estimate: 210, includedEvents: 2, kept: [two[0].key], lost: [two[1].key], extra: [], extraFindings: [] },
+    ],
   });
-  assert.equal(headlineOf(kept.app), "2 verified findings across 500 tokens of session. A 200K-token read finds all 2 too.");
-  const none = rendered({
-    findings: { verified: [two[0]], unverified: [] },
-    comparison: [{ budget: 800_000, estimate: 210, includedEvents: 1, kept: [], lost: [two[0].key], extra: [], extraFindings: [] }],
+  assert.equal(headlineOf(kept.app), "2 verified findings across 500 tokens of session.");
+});
+
+test("headline: the article fits the number that follows it", () => {
+  const cases = [
+    [8_000, "An 8,000"],
+    [11_000, "An 11K"],
+    [18_000, "An 18K"],
+    [110_000, "A 110K"],
+    [180_000, "A 180K"],
+    [800_000, "An 800K"],
+    [1_100_000, "A 1.1M"],
+    [200_000, "A 200K"],
+  ];
+  for (const [budget, words] of cases) {
+    const { app } = rendered({
+      findings: { verified: [two[0]], unverified: [] },
+      comparison: [{ budget, estimate: 210, includedEvents: 1, kept: [], lost: [two[0].key], extra: [], extraFindings: [] }],
+    });
+    assert.equal(headlineOf(app), `1 verified finding across 500 tokens of session. ${words}-token read finds 0.`);
+  }
+});
+
+test("failed and skipped cuts are named in the context panel", () => {
+  const { app } = rendered({
+    findings: { verified: two, unverified: [] },
+    comparison: [
+      { budget: 1_000_000, skipped: "the whole transcript is 300 estimated tokens", kept: [two[0].key, two[1].key], lost: [], extra: [], extraFindings: [] },
+      { budget: 200_000, error: "SubQ returned HTTP 500: busy.", kept: [], lost: [two[0].key, two[1].key], extra: [], extraFindings: [] },
+    ],
   });
-  assert.equal(headlineOf(none.app), "1 verified finding across 500 tokens of session. An 800K-token read finds none.");
+  const panel = select(app, "section", "panel").find((section) => section.textContent.startsWith("Findings by how much was read"));
+  assert.ok(panel, "the panel shows even when no cut ran");
+  assert.ok(
+    texts(panel, "p", "sub").includes(
+      "Cut to 1M not run: the whole transcript is 300 estimated tokens. Cut to 200K failed: SubQ returned HTTP 500: busy.",
+    ),
+  );
+  assert.equal(headlineOf(app), "2 verified findings across 500 tokens of session.");
+});
+
+test("findings dropped by the cap and several runs are shown", () => {
+  const { app } = rendered({ findings: { verified: [finding({ run_count: 2 })], unverified: [] }, findingsDropped: 3, maxFindings: 50, runs: 3 });
+  assert.ok(texts(app, "p", "sec-note").includes("The model reported 3 more findings over the cap of 50; they were dropped unchecked."));
+  const runs = select(app, "div").find((div) => div.children[0]?.textContent === "Runs");
+  assert.equal(runs.children[1].textContent, "3 per context size, merged");
+  const single = rendered({ findings: { verified: [finding()], unverified: [] } });
+  assert.equal(select(single.app, "dt").some((dt) => dt.textContent === "Runs"), false);
+  assert.equal(texts(single.app, "p", "sec-note").some((text) => text.includes("over the cap")), false);
+});
+
+test("findings that share a key get their own ids and the strip jumps to the right one", () => {
+  const twin = finding({ evidence: [{ event_id: "E000003", quote: "The full tool output." }] });
+  const { app } = rendered({ findings: { verified: [finding(), twin], unverified: [] } });
+  const articles = select(app, "article", "finding");
+  assert.deepEqual(articles.map((article) => article.id), ["finding-1", "finding-2"]);
+  const dots = select(app, "g", "dot");
+  assert.equal(dots.length, 2);
+  dots[1].dispatch("click");
+  assert.equal(articles[1].classes().includes("flash"), true);
+  assert.equal(articles[0].classes().includes("flash"), false);
 });
 
 test("evidence from the diff, rules or PR text is labelled and kept off the session strip", () => {
   const { app } = rendered({
     findings: {
-      verified: [finding({ evidence: [{ event_id: "E000002", quote: "git push --force origin main" }, { event_id: "E000001", quote: "+ left-pad", source: "diff" }] })],
+      verified: [
+        finding({
+          evidence: [
+            { event_id: "E000002", quote: "git push --force origin main" },
+            { event_id: "E000001", quote: "+ left-pad", source: "diff" },
+            { event_id: "E000001", quote: "Never force-push shared branches.", source: "rules" },
+            { event_id: "E000003", quote: "Fixes the rounding bug.", source: "pr" },
+          ],
+        }),
+      ],
       unverified: [],
     },
   });
-  assert.deepEqual(texts(app, "span", "where"), ["E000002", "final diff"]);
-  assert.ok(select(app, "p", "ctx")[1].textContent.startsWith("Quoted from the final diff, which is sent with every request. The model cited E000001."));
+  assert.deepEqual(texts(app, "span", "where"), ["E000002", "final diff", "rule file", "PR text"]);
+  assert.deepEqual(texts(app, "p", "ctx").slice(1), [
+    "Quoted from the final diff, which is sent with every request.",
+    "Quoted from the rule file, which is sent with every request.",
+    "Quoted from the PR text, which is sent with every request.",
+  ]);
+  // E000003 is in the events map, but this quote is from the PR text: no dot.
   assert.equal(select(app, "g", "dot").length, 1);
+});
+
+test("a cited event missing from the report says so", () => {
+  const { app } = rendered({
+    findings: { verified: [finding({ evidence: [{ event_id: "E000777", quote: "gone" }] })], unverified: [] },
+  });
+  assert.deepEqual(texts(app, "span", "where"), ["E000777"]);
+  assert.deepEqual(texts(app, "p", "ctx"), ["This event is not in the report."]);
+  assert.equal(select(app, "pre").length, 0);
+  assert.equal(select(app, "g", "dot").length, 0);
 });
 
 test("each cut's extra findings are listed with their evidence", () => {
@@ -232,16 +331,17 @@ test("the sent panel lists every byte part, the token split and the narrowing", 
   const panel = select(app, "section", "panel").find((section) => section.textContent.startsWith("What was sent"));
   const rows = select(panel, "tr").map((row) => row.children.map((cell) => cell.textContent));
   assert.deepEqual(rows.slice(0, 9), [
-    ["Kept and sent", "600.0 KB"],
-    ["Record structure (ids, timestamps, usage), dropped", "250.0 KB"],
-    ["Tool result details for display, dropped", "900.0 KB"],
-    ["Provider replay copies, dropped", "100.0 KB"],
-    ["Storage metadata, dropped", "150.0 KB"],
-    ["Private reasoning, dropped", "300.0 KB"],
-    ["Binary and base64, dropped", "50.0 KB"],
-    ["Repeated outputs, referenced", "100.0 KB"],
-    ["Left out by --window", "50.0 KB"],
+    ["Kept and sent", "0.6 MB"],
+    ["Record structure, dropped", "0.3 MB"],
+    ["Tool result details, dropped", "0.9 MB"],
+    ["Provider replay copies, dropped", "0.1 MB"],
+    ["Storage metadata, dropped", "0.1 MB"],
+    ["Private reasoning, dropped", "0.3 MB"],
+    ["Binary and base64, dropped", "0.1 MB"],
+    ["Repeated outputs, referenced", "0.1 MB"],
+    ["Left out by --window", "0.1 MB"],
   ]);
+  assert.equal(rows.some((row) => row[0] === "Counted twice, a bug"), false);
   assert.equal(select(panel, "div", "stack")[0].children.length, 9);
   assert.ok(rows.some((row) => row[0] === "Instructions, tokens" && row[1] === "150"));
   assert.ok(rows.some((row) => row[0] === "Narrowed with --window main..HEAD" && row[1] === "5 events left out"));
@@ -249,11 +349,19 @@ test("the sent panel lists every byte part, the token split and the narrowing", 
   assert.ok(texts(app, "dd").includes("--window main..HEAD, --lead-only"));
 });
 
+test("an overcount in the byte accounting is shown, not hidden", () => {
+  const base = report().session;
+  const { app } = rendered({ session: { ...base, bytesStructure: 0, bytesOvercounted: 2_000_000 } });
+  const panel = select(app, "section", "panel").find((section) => section.textContent.startsWith("What was sent"));
+  const rows = select(panel, "tr").map((row) => row.children.map((cell) => cell.textContent));
+  assert.ok(rows.some((row) => row[0] === "Counted twice, a bug" && row[1] === "2.0 MB"));
+});
+
 test("a minimal or older report still renders", () => {
   const { app } = renderPage(buildHtml({ report: { findings: { verified: [finding({ severity: undefined })], unverified: [] } } }));
   assert.equal(headlineOf(app), "1 verified finding across 0 tokens of session.");
   const empty = renderPage(buildHtml({ report: {} }));
-  assert.equal(headlineOf(empty.app), "No findings across 0 tokens of session.");
+  assert.equal(headlineOf(empty.app), "No verified findings in this session.");
 });
 
 test("the template's own sample renders", () => {
@@ -385,7 +493,7 @@ test("shows relocated and repaired provenance", () => {
   });
   const context = texts(app, "p", "ctx");
   assert.match(context[0], /The model cited E000009; the quote was found here instead\./);
-  assert.match(context[1], /The model's quote matched several events; a repair call chose this one\./);
+  assert.match(context[1], /The model cited E000099; a repair call found the quote here\./);
 });
 
 // A fake SubQ that answers every audit call with the given findings.

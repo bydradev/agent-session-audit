@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  accountBytes,
   buildEvents,
   dedupeOutputs,
   EVENT_OVERHEAD_BYTES,
@@ -165,7 +166,11 @@ test("buildEvents drops reasoning, binary blocks and inline base64", () => {
   assert.equal(stats.dropped.reasoning, jsonBytes(records[1].message.content[0]));
   assert.equal(
     stats.dropped.binary,
-    jsonBytes(imageBlock) + jsonBytes(fileBlock) + jsonBytes(resultImage) + Buffer.byteLength(base64Body),
+    jsonBytes(imageBlock) +
+      jsonBytes(fileBlock) +
+      jsonBytes(resultImage) +
+      Buffer.byteLength(base64Body) -
+      Buffer.byteLength("[base64 data dropped]"),
   );
   assert.equal(stats.dropped.metadata, jsonBytes(records[0]));
   assert.equal(
@@ -213,6 +218,7 @@ test("buildEvents handles no files", () => {
         repeated: 0,
         narrowed: 0,
         structure: 0,
+        overcounted: 0,
       },
     },
   });
@@ -256,6 +262,7 @@ for (const name of byteFixtures) {
     const markers = events.filter((event) => event.ref).reduce((sum, event) => sum + Buffer.byteLength(event.text, "utf8"), 0);
     assert.equal(stats.bytes.repeated, stats.referencedBytes - markers);
     assert.ok(stats.bytes.structure >= 0, `structure is ${stats.bytes.structure}`);
+    assert.equal(stats.bytes.overcounted, 0);
     for (const category of ["metadata", "reasoning", "binary", "toolDetails", "providerCopy"]) {
       assert.equal(stats.bytes[category], stats.dropped[category]);
     }
@@ -319,6 +326,32 @@ test("Claude toolUseResult copies count as tool details", () => {
   const { stats } = buildEvents([{ path: "c.jsonl", source: "lead", records, bytes }]);
   assert.equal(stats.bytes.toolDetails, jsonBytes(records[0].toolUseResult));
   assert.equal(sumParts(stats.bytes), bytes);
+});
+
+test("many short data URIs are counted once: binary is what the marker replaced", () => {
+  // 40 short URIs in one small record: counting the payload as binary and the
+  // marker as kept text would push the structure part below zero.
+  const uri = "data:image/png;base64,QUJDREVGR0hJSktM";
+  const text = Array.from({ length: 40 }, () => uri).join(" ");
+  const records = [{ type: "message", message: { role: "user", content: text } }];
+  const bytes = jsonBytes(records[0]) + 1;
+  const { events, stats } = buildEvents([{ path: "uris.jsonl", source: "lead", records, bytes }]);
+  const marker = Buffer.byteLength("[base64 data dropped]");
+  assert.equal(stats.bytes.binary, 40 * (Buffer.byteLength(uri) - marker));
+  assert.equal(stats.bytes.kept, textBytes(events));
+  assert.equal(stats.bytes.overcounted, 0);
+  assert.ok(stats.bytes.structure > 0);
+  assert.equal(sumParts(stats.bytes), bytes);
+});
+
+test("an overcount is reported, never hidden in a negative part", () => {
+  const bytes = accountBytes({ total: 100, kept: 90, dropped: { metadata: 30 } });
+  assert.equal(bytes.structure, 0);
+  assert.equal(bytes.overcounted, 20);
+  for (const value of Object.values(bytes)) assert.ok(value >= 0);
+  const exact = accountBytes({ total: 100, kept: 60, dropped: { metadata: 30 } });
+  assert.equal(exact.structure, 10);
+  assert.equal(exact.overcounted, 0);
 });
 
 test("a window narrowing and a restored reference keep the parts adding up", () => {

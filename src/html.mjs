@@ -2,10 +2,12 @@
 // an audit opens offline and can be shared safely. The page is the approved
 // design in report-template.html: inline CSS, one inline script that renders
 // with textContent only, under a strict Content-Security-Policy. This module
-// only swaps the template's sample JSON for the audit's report JSON.
+// swaps the template's sample JSON for the audit's report JSON and pins the
+// page script in the policy by its SHA-256 hash, so no other script can run.
 // Transcripts are untrusted: the JSON is escaped so no value can close the
 // script element or be read as markup.
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +15,11 @@ import path from "node:path";
 const TEMPLATE_URL = new URL("./report-template.html", import.meta.url);
 const DATA_OPEN = '<script type="application/json" id="audit-data">';
 const DATA_BLOCK = /(<script type="application\/json" id="audit-data">)[\s\S]*?(<\/script>)/g;
+// The page script is the only <script> element without attributes.
+const PAGE_SCRIPT = /<script>([\s\S]*?)<\/script>/g;
+// The template allows inline scripts so it can be previewed on its own; the
+// report replaces that with the page script's hash.
+const TEMPLATE_SCRIPT_SRC = "script-src 'unsafe-inline'";
 
 let cachedTemplate;
 
@@ -33,6 +40,11 @@ export function embedJson(value) {
     /[<>&\u2028\u2029]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
+}
+
+/** The CSP source for an inline script: 'sha256-<base64 of its UTF-8 text>'. */
+export function scriptHash(text) {
+  return `'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
 }
 
 /**
@@ -58,6 +70,11 @@ export function buildHtml({ report, generatedAt, template = reportTemplate() } =
   if (blocks.length !== 1 || template.split(DATA_OPEN).length !== 2) {
     throw new Error("the report template must hold exactly one audit-data block");
   }
+  const scripts = [...template.matchAll(PAGE_SCRIPT)];
+  if (scripts.length !== 1 || template.split(TEMPLATE_SCRIPT_SRC).length !== 2) {
+    throw new Error("the report template must hold one page script and one script-src 'unsafe-inline' policy");
+  }
+  const pinned = template.replace(TEMPLATE_SCRIPT_SRC, () => `script-src ${scriptHash(scripts[0][1])}`);
   // A function replacement, so "$" in the data is never a replacement pattern.
-  return template.replace(DATA_BLOCK, (_match, open, close) => `${open}\n${embedJson(data)}\n${close}`);
+  return pinned.replace(DATA_BLOCK, (_match, open, close) => `${open}\n${embedJson(data)}\n${close}`);
 }

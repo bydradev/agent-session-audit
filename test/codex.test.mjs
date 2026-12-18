@@ -163,6 +163,44 @@ test("droppedForRecord counts metadata, reasoning and binary bytes", () => {
   });
 });
 
+test("droppedForRecord counts images in tool output as binary and display copies by what they repeat", () => {
+  const output = {
+    type: "response_item",
+    payload: {
+      type: "function_call_output",
+      call_id: "call_1",
+      output: [
+        { type: "input_text", text: "screenshot taken" },
+        { type: "input_image", image_url: "data:image/png;base64,QUJDREVGR0g=" },
+      ],
+    },
+  };
+  assert.deepEqual(droppedByCategory(output), { binary: jsonBytes(output.payload.output[1]) });
+  assert.deepEqual(droppedByCategory({ ...output, payload: { ...output.payload, type: "custom_tool_call_output" } }), {
+    binary: jsonBytes(output.payload.output[1]),
+  });
+
+  const command = {
+    type: "event_msg",
+    payload: {
+      type: "item_completed",
+      item: { type: "CommandExecution", id: "item_1", command: "npm test", aggregated_output: "ok 1 - adds\n# pass 1", exit_code: 0 },
+    },
+  };
+  assert.deepEqual(droppedByCategory(command), { toolDetails: jsonBytes(command) });
+  const execEnd = { type: "event_msg", payload: { type: "exec_command_end", call_id: "call_1", aggregated_output: "done" } };
+  assert.deepEqual(droppedByCategory(execEnd), { toolDetails: jsonBytes(execEnd) });
+  const reasoning = { type: "event_msg", payload: { type: "item_completed", item: { type: "Reasoning", summary_text: ["thinking"] } } };
+  assert.deepEqual(droppedByCategory(reasoning), { reasoning: jsonBytes(reasoning) });
+  const agentReasoning = { type: "event_msg", payload: { type: "agent_reasoning", text: "thinking" } };
+  assert.deepEqual(droppedByCategory(agentReasoning), { reasoning: jsonBytes(agentReasoning) });
+  // A display copy of a message and a token count stay storage metadata.
+  const message = { type: "event_msg", payload: { type: "item_completed", item: { type: "AgentMessage", content: "done" } } };
+  assert.deepEqual(droppedByCategory(message), { metadata: jsonBytes(message) });
+  const tokens = { type: "event_msg", payload: { type: "token_count", info: null } };
+  assert.deepEqual(droppedByCategory(tokens), { metadata: jsonBytes(tokens) });
+});
+
 test("metadata reads session_meta and links a child through parent_thread_id", () => {
   const parent = codex.metadata(readJsonl(fixture("normal.jsonl")));
   assert.equal(parent.sessionId, "thread_codex_parent");

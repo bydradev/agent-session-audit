@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -520,5 +520,58 @@ test("--window narrowing keeps the session bytes adding up and names the range",
   } finally {
     subq.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("source.files counts the transcript files read, not a skipped storage file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "audit-files-"));
+  const subq = await fakeSubq(() => []);
+  try {
+    const records = [
+      { type: "session", version: 3, id: "sess-files", timestamp: "2026-12-01T09:00:00.000Z" },
+      { type: "message", id: "m1", timestamp: "2026-12-01T09:00:01.000Z", message: { role: "user", content: [{ type: "text", text: "Hello." }] } },
+    ];
+    writeFileSync(join(dir, "2026-12-01T09-00-00_sess-files.jsonl"), `${records.map((record) => JSON.stringify(record)).join("\n")}\n`);
+    // A child folder with a storage file that is not a transcript.
+    mkdirSync(join(dir, "sess-files"));
+    writeFileSync(join(dir, "sess-files", "changes.jsonl"), '{"type":"change","path":"x"}\n');
+    const out = join(dir, "out");
+    const code = await main([dir, "--base-url", subq.baseUrl, "--out", out, "--format", "json"], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 0);
+    const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
+    assert.equal(json.skipped.length, 1);
+    assert.equal(json.session.files, 1);
+    assert.equal(json.source.files, 1);
+  } finally {
+    subq.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("every report file is written readable by the owner only, even over an existing file", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-mode-"));
+  const subq = await fakeSubq(() => [finding()]);
+  try {
+    const html = join(out, "report.html");
+    for (const name of ["audit.json", "audit.md", "report.html"]) {
+      writeFileSync(join(out, name), "old", { mode: 0o644 });
+      chmodSync(join(out, name), 0o644);
+    }
+    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--format", "both", "--html", html], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+    });
+    assert.equal(code, 1);
+    for (const name of ["audit.json", "audit.md", "report.html"]) {
+      assert.equal(statSync(join(out, name)).mode & 0o777, 0o600, name);
+    }
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
   }
 });

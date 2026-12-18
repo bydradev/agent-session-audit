@@ -189,14 +189,20 @@ test("the events map holds every cited event, redacted, with its offset", () => 
     },
   };
   const offsets = { E000001: 600, E000002: 640, E000003: 700 };
+  // An unverified finding citing a real event: its citation is not trusted.
+  const unverifiedReal = {
+    ...unverified,
+    finding: { ...unverified.finding, evidence: [{ event_id: "E000001", quote: "not in this event" }] },
+  };
   const { json } = buildReport(
     input({
-      results: { verified: [relocated], unverified: [unverified] },
+      results: { verified: [relocated], unverified: [unverified, unverifiedReal] },
       events: sentEvents,
       eventOffset: (id) => offsets[id],
     }),
   );
-  // E000001 is only cited for a quote from the diff, and E999999 was never sent.
+  // E000001 is cited only for a quote from the diff and by an unverified
+  // finding, and E999999 was never sent.
   assert.deepEqual(Object.keys(json.events), ["E000002", "E000003"]);
   assert.deepEqual(json.events.E000002, { offset: 640, role: "tool call", tool: "bash", text: sentEvents[1].text });
   assert.equal(json.events.E000003.role, "tool result");
@@ -234,4 +240,38 @@ test("the session block accounts for every byte and the Markdown lists the parts
   assert.match(markdown, /\| Source \| OMP, acme-widgets \|/);
   assert.match(markdown, /\| Calls \| 3 to Savant \|/);
   assert.match(markdown, /15,000 events, 600 rules, 200 diff, 43 PR text, 600 instructions/);
+});
+
+test("the session block keeps the first version's fields", () => {
+  const stats = {
+    files: 1,
+    records: 4,
+    events: 3,
+    inputBytes: 900,
+    keptBytes: 500,
+    droppedBytes: 120,
+    dropped: { metadata: 100, reasoning: 15, binary: 5, toolDetails: 60, providerCopy: 0 },
+    references: 1,
+    referencedBytes: 250,
+  };
+  const bytes = { total: 1000, kept: 300, structure: 300, metadata: 100, reasoning: 15, binary: 5, toolDetails: 60, providerCopy: 0, repeated: 220, narrowed: 0, overcounted: 0 };
+  const { json } = buildReport(input({ session: stats, sessionSummary: sessionSummary(stats, bytes) }));
+  for (const field of ["inputBytes", "keptBytes", "droppedBytes", "references", "referencedBytes"]) {
+    assert.equal(json.session[field], stats[field], field);
+  }
+  assert.deepEqual(json.session.dropped, { metadata: 100, reasoning: 15, binary: 5 });
+  assert.equal(json.session.bytesTotal, 1000);
+  assert.equal(json.session.bytesOvercounted, 0);
+});
+
+test("a finding's computed key wins over a key it already carries", () => {
+  const carried = { ...verified, finding: { ...verified.finding, key: "made-up" } };
+  const { json } = buildReport(input({ results: { verified: [carried], unverified: [] } }));
+  assert.equal(json.findings.verified[0].key, findingKey(verified.finding));
+});
+
+test("an overcount is named in the bytes line", () => {
+  const line = sessionBytesLine({ bytesTotal: 100, bytesKept: 90, bytesStructure: 0, bytesMetadata: 30, bytesOvercounted: 20 });
+  assert.match(line, /the parts exceed the total by 20 bytes \(a counting bug, please report it\)$/);
+  assert.equal(sessionBytesLine({ bytesTotal: 100, bytesKept: 100, bytesOvercounted: 0 }).includes("exceed"), false);
 });

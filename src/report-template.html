@@ -297,32 +297,20 @@ table.kv td:first-child { color: var(--ink-2); }
   function cutEnd(c) { return c.endOffset != null ? c.endOffset : c.budget; }
   // Evidence quoted from the rules, the diff or the PR text sits nowhere in the session.
   function inSession(e) { return !e.source && e.event_id && events[e.event_id]; }
-  function size(b) {
-    if (b >= 1e6) return (b / 1e6).toFixed(1) + " MB";
-    if (b >= 1e3) return (b / 1e3).toFixed(1) + " KB";
-    return NF.format(b) + " bytes";
-  }
-  function an(word) { return /^(8|11|18)/.test(word) ? "An " : "A "; }
+  function mb(b) { return (b / 1e6).toFixed(1) + " MB"; }
+  // "An 800K-token read", "an 11K-token read", but "a 110K-token read".
+  function an(word) { return /^(8|1[18](?!\d))/.test(word) ? "An " : "A "; }
 
   /* ---------- headline ---------- */
   function headline() {
-    var n = verified.length, u = unverified.length;
-    var across = " across " + compact(packed) + " tokens of session.";
-    if (!n) {
-      if (!u) return "No findings" + across;
-      return "No verified findings" + across + " " + u + " reported finding" + (u === 1 ? "" : "s") + " failed the evidence check.";
+    var n = verified.length;
+    if (!n) return "No verified findings in this session.";
+    var big = cuts.slice().sort(function (a, b) { return b.budget - a.budget; })[0];
+    var first = n + " verified finding" + (n === 1 ? "" : "s") + " across " + compact(packed) + " tokens of session.";
+    if (big && (big.lost || []).length) {
+      return first + " " + an(compact(big.budget)) + compact(big.budget) + "-token read finds " + (big.kept || []).length + ".";
     }
-    var first = n + " verified finding" + (n === 1 ? "" : "s") + across;
-    var sorted = cuts.slice().sort(function (a, b) { return b.budget - a.budget; });
-    if (!sorted.length) return first;
-    // The largest cut that lost something says the most; if none did, say so.
-    var lossy = sorted.filter(function (c) { return (c.lost || []).length; })[0];
-    if (!lossy) {
-      var smallest = compact(sorted[sorted.length - 1].budget);
-      return first + " " + an(smallest) + smallest + "-token read finds " + (n === 1 ? "it" : "all " + n) + " too.";
-    }
-    var k = (lossy.kept || []).length, label = compact(lossy.budget);
-    return first + " " + an(label) + label + "-token read finds " + (k ? k : "none") + ".";
+    return first;
   }
 
   /* ---------- session strip ---------- */
@@ -398,16 +386,17 @@ table.kv td:first-child { color: var(--ink-2); }
           showTip(evt, (i + 1) + ". " + f.rule, e.event_id + " at " + compact(ev.offset) + " tokens" + (lost ? ". Not found at this context size." : ""));
         });
         g.addEventListener("mouseleave", hideTip);
-        var go = function () { jump(f.key); };
+        var go = function () { jump(i + 1); };
         g.addEventListener("click", go);
         g.addEventListener("keydown", function (evt) { if (evt.key === "Enter" || evt.key === " ") { evt.preventDefault(); go(); } });
         svg.appendChild(g);
       });
     });
   }
-  function jump(key) {
-    var el = document.getElementById("finding-" + key); if (!el) return;
-    if (state.type !== "all") { state.type = "all"; renderFindings(); el = document.getElementById("finding-" + key); }
+  // Findings are found by their number: two findings can share a comparison key.
+  function jump(n) {
+    var el = document.getElementById("finding-" + n); if (!el) return;
+    if (state.type !== "all") { state.type = "all"; renderFindings(); el = document.getElementById("finding-" + n); }
     el.scrollIntoView({ behavior: "smooth", block: "center" });
     el.classList.add("flash"); setTimeout(function () { el.classList.remove("flash"); }, 1400);
   }
@@ -424,16 +413,15 @@ table.kv td:first-child { color: var(--ink-2); }
   }
   function evidenceRow(e) {
     var ev = inSession(e) ? events[e.event_id] : null;
-    var where = ev ? e.event_id : (e.source === "diff" ? "final diff" : e.source === "rules" ? "rule file" : e.source === "pr" ? "PR text" : (e.event_id || "unknown event"));
+    var where = !e.source ? e.event_id : (e.source === "diff" ? "final diff" : e.source === "rules" ? "rule file" : "PR text");
     var body = [];
     if (ev) {
       body.push(h("p", { class: "ctx", text: (ev.role || "event") + (ev.tool ? ", " + ev.tool : "") + ", " + compact(ev.offset) + " tokens into the session" +
         (e.relocated_from ? ". The model cited " + e.relocated_from + "; the quote was found here instead." : "") +
-        (e.repaired_from ? ". The model's quote matched several events; a repair call chose this one." : "") }));
+        (e.repaired_from ? ". The model cited " + e.repaired_from + "; a repair call found the quote here." : "") }));
       body.push(h("pre", { text: ev.text || "" }));
     } else if (e.source) {
-      body.push(h("p", { class: "ctx", text: "Quoted from the " + where + ", which is sent with every request." +
-        (e.event_id ? " The model cited " + e.event_id + "." : "") }));
+      body.push(h("p", { class: "ctx", text: "Quoted from the " + where + ", which is sent with every request." }));
     } else {
       body.push(h("p", { class: "ctx", text: "This event is not in the report." }));
     }
@@ -463,7 +451,7 @@ table.kv td:first-child { color: var(--ink-2); }
         h("p", { class: "why", text: f.explanation || "" })
       ].concat((f.evidence || []).map(evidenceRow));
       if (f.missing_check) kids.push(h("p", { class: "missing" }, ["Never run in this session: ", h("code", { text: f.missing_check })]));
-      listEl.appendChild(h("article", { class: "finding" + (lost ? " lost" : ""), id: "finding-" + f.key, style: "--c:var(--" + f.type + ")" }, kids));
+      listEl.appendChild(h("article", { class: "finding" + (lost ? " lost" : ""), id: "finding-" + n, style: "--c:var(--" + f.type + ")" }, kids));
     });
     Array.prototype.forEach.call(chipsEl.children, function (c) { c.setAttribute("aria-pressed", String(c.dataset.type === state.type)); });
   }
@@ -479,7 +467,8 @@ table.kv td:first-child { color: var(--ink-2); }
     return g;
   }
   function contextPanel() {
-    if (!cuts.length) return null;
+    var notRun = (D.comparison || []).filter(function (c) { return c.skipped || c.error; });
+    if (!cuts.length && !notRun.length) return null;
     var rows = [{ label: "Full, " + compact(packed), value: verified.length, color: "var(--rule_break)" }]
       .concat(cuts.slice().sort(function (a, b) { return b.budget - a.budget; }).map(function (c) {
         return { label: "Cut to " + compact(c.budget), value: (c.kept || []).length, color: "var(--rule_break)" };
@@ -489,7 +478,10 @@ table.kv td:first-child { color: var(--ink-2); }
       h("h3", { text: "Findings by how much was read" }),
       h("p", { class: "sub", text: "The same audit, repeated with the transcript cut short. Rules and diff are sent every time." }),
       barRows(rows, Math.max(verified.length, 1)),
-      extra ? h("p", { class: "sub", style: "margin:10px 0 0", text: "The cut runs also reported " + extra + " finding" + (extra === 1 ? "" : "s") + " the full run did not verify." }) : null
+      extra ? h("p", { class: "sub", style: "margin:10px 0 0", text: "The cut runs also reported " + extra + " finding" + (extra === 1 ? "" : "s") + " the full run did not verify." }) : null,
+      notRun.length ? h("p", { class: "sub", style: "margin:10px 0 0", text: notRun.map(function (c) {
+        return "Cut to " + compact(c.budget) + (c.error ? " failed: " + c.error : " not run: " + c.skipped);
+      }).map(function (t) { return String(t).replace(/\.$/, "") + "."; }).join(" ") }) : null
     ]);
   }
   function typePanel() {
@@ -498,7 +490,7 @@ table.kv td:first-child { color: var(--ink-2); }
     });
     return h("section", { class: "panel" }, [
       h("h3", { text: "Findings by type" }),
-      h("p", { class: "sub", text: unverified.length ? unverified.length + " more failed the evidence check and are listed separately." : verified.length ? "All passed the local evidence check." : "The audit reported no findings." }),
+      h("p", { class: "sub", text: unverified.length ? unverified.length + " more failed the evidence check and are listed separately." : "All passed the local evidence check." }),
       barRows(rows, Math.max.apply(null, rows.map(function (r) { return r.value; }).concat([1])))
     ]);
   }
@@ -506,8 +498,8 @@ table.kv td:first-child { color: var(--ink-2); }
     var se = D.session || {}, total = se.bytesTotal || 0;
     var parts = [
       { label: "Kept and sent", v: se.bytesKept || 0, color: "var(--rule_break)" },
-      { label: "Record structure (ids, timestamps, usage), dropped", v: se.bytesStructure || 0, color: "var(--part-structure)" },
-      { label: "Tool result details for display, dropped", v: se.bytesToolDetails || 0, color: "var(--part-details)" },
+      { label: "Record structure, dropped", v: se.bytesStructure || 0, color: "var(--part-structure)" },
+      { label: "Tool result details, dropped", v: se.bytesToolDetails || 0, color: "var(--part-details)" },
       { label: "Provider replay copies, dropped", v: se.bytesProviderCopy || 0, color: "var(--part-provider)" },
       { label: "Storage metadata, dropped", v: se.bytesMetadata || 0, color: "var(--axis)" },
       { label: "Private reasoning, dropped", v: se.bytesReasoning || 0, color: "var(--hair)" },
@@ -516,8 +508,7 @@ table.kv td:first-child { color: var(--ink-2); }
       { label: "Left out by --window", v: se.bytesNarrowed || 0, color: "var(--part-narrowed)" }
     ].filter(function (p) { return p.v > 0; });
     var stack = h("div", { class: "stack", role: "img", "aria-label": "Session bytes kept and dropped" },
-      parts.map(function (p) { return h("i", { style: "flex:" + p.v + " 1 0;background:" + p.color, title: p.label + ": " + size(p.v) }); }));
-    var mb = size;
+      parts.map(function (p) { return h("i", { style: "flex:" + p.v + " 1 0;background:" + p.color, title: p.label + ": " + (p.v / 1e6).toFixed(1) + " MB" }); }));
     var rows = parts.map(function (p) {
       return h("tr", {}, [h("td", {}, [h("i", { class: "sw", style: "margin-right:6px;border-radius:2px;background:" + p.color }), p.label]), h("td", { text: mb(p.v) })]);
     });
@@ -529,6 +520,7 @@ table.kv td:first-child { color: var(--ink-2); }
     rows.push(h("tr", {}, [h("td", { text: "Redactions before sending" }), h("td", { text: NF.format(red.total || 0) })]));
     if (se.repeatedOutputs != null) rows.push(h("tr", {}, [h("td", { text: "Repeated outputs referenced" }), h("td", { text: NF.format(se.repeatedOutputs) })]));
     narrowings().forEach(function (n) { rows.push(h("tr", {}, [h("td", { text: "Narrowed with " + n.flag }), h("td", { text: n.left })])); });
+    if (se.bytesOvercounted) rows.push(h("tr", {}, [h("td", { text: "Counted twice, a bug" }), h("td", { text: mb(se.bytesOvercounted) })]));
     return h("section", { class: "panel" }, [
       h("h3", { text: "What was sent" }),
       h("p", { class: "sub", text: total ? mb(total) + " of session files, " + NF.format(se.events || 0) + " events." : "" }),
@@ -541,7 +533,7 @@ table.kv td:first-child { color: var(--ink-2); }
     var n = D.narrowing; if (!n) return [];
     return (n.parts || [n]).map(function (p) {
       if (p.kind === "window") return { flag: "--window" + (p.range ? " " + p.range : ""), left: NF.format(p.droppedEvents || 0) + " events left out" };
-      if (p.kind === "lead-only") return { flag: "--lead-only", left: NF.format(p.droppedFiles || 0) + " subagent files, " + size(p.droppedBytes || 0) + " left out" };
+      if (p.kind === "lead-only") return { flag: "--lead-only", left: NF.format(p.droppedFiles || 0) + " subagent files, " + mb(p.droppedBytes || 0) + " left out" };
       return { flag: String(p.kind), left: "" };
     });
   }
@@ -561,7 +553,8 @@ table.kv td:first-child { color: var(--ink-2); }
       h("dl", {}, [
         ["Session", (src.cli || "") + (src.repository ? ", " + src.repository : "")],
         ["Model", D.model || ""]
-      ].concat(narrowings().length ? [["Narrowed", narrowings().map(function (n) { return n.flag; }).join(", ")]] : []).concat([
+      ].concat(narrowings().length ? [["Narrowed", narrowings().map(function (n) { return n.flag; }).join(", ")]] : [])
+       .concat((D.runs || 1) > 1 ? [["Runs", D.runs + " per context size, merged"]] : []).concat([
         ["Generated", (D.generatedAt || "").replace("T", " ").replace(/:\d\d(\.\d+)?Z$/, " UTC")]
       ]).map(function (r) { return h("div", {}, [h("dt", { text: r[0] }), h("dd", { text: r[1] })]); }))
     ]));
@@ -608,6 +601,7 @@ table.kv td:first-child { color: var(--ink-2); }
     var main = h("div", {}, [
       h("h2", { class: "sec", text: "Findings" }),
       h("p", { class: "sec-note", text: "Every quote was found in the place cited. Open a line to read the whole event." }),
+      D.findingsDropped ? h("p", { class: "sec-note", text: "The model reported " + D.findingsDropped + " more finding" + (D.findingsDropped === 1 ? "" : "s") + " over the cap of " + D.maxFindings + "; they were dropped unchecked." }) : null,
       chipsEl, listEl
     ]);
     if (unverified.length) {

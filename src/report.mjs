@@ -38,12 +38,24 @@ export const BYTE_PARTS = [
   ["bytesNarrowed", "left out by --window"],
 ];
 
-/** The report's session block: counts plus the byte accounting. */
+/**
+ * The report's session block: counts plus the byte accounting. The fields of
+ * the first version (inputBytes, keptBytes, droppedBytes, dropped,
+ * references, referencedBytes) stay, with their original meaning, so the
+ * JSON is backward compatible.
+ */
 export function sessionSummary(stats = {}, bytes = stats.bytes) {
+  const dropped = stats.dropped ?? {};
   const session = {
     files: stats.files ?? 0,
     records: stats.records ?? 0,
     events: stats.events ?? 0,
+    inputBytes: stats.inputBytes ?? 0,
+    keptBytes: stats.keptBytes ?? 0,
+    droppedBytes: stats.droppedBytes ?? 0,
+    dropped: { metadata: dropped.metadata ?? 0, reasoning: dropped.reasoning ?? 0, binary: dropped.binary ?? 0 },
+    references: stats.references ?? 0,
+    referencedBytes: stats.referencedBytes ?? 0,
     repeatedOutputs: stats.references ?? 0,
   };
   if (!bytes) return session;
@@ -59,6 +71,7 @@ export function sessionSummary(stats = {}, bytes = stats.bytes) {
     bytesBinary: bytes.binary ?? 0,
     bytesRepeated: bytes.repeated ?? 0,
     bytesNarrowed: bytes.narrowed ?? 0,
+    bytesOvercounted: bytes.overcounted ?? 0,
   };
 }
 
@@ -67,7 +80,10 @@ export function sessionBytesLine(session) {
   if (session?.bytesTotal === undefined) return "";
   const parts = BYTE_PARTS.filter(([key]) => key === "bytesKept" || session[key])
     .map(([key, label]) => `${nf.format(session[key] ?? 0)} ${label}`);
-  return `${nf.format(session.bytesTotal)} bytes read: ${parts.join(", ")}`;
+  const over = session.bytesOvercounted
+    ? `; the parts exceed the total by ${nf.format(session.bytesOvercounted)} bytes (a counting bug, please report it)`
+    : "";
+  return `${nf.format(session.bytesTotal)} bytes read: ${parts.join(", ")}${over}`;
 }
 
 /** How the page and the report describe an event's role. */
@@ -78,9 +94,11 @@ function eventRole(event) {
 }
 
 /**
- * Every event a finding cites (verified, unverified and the cut runs' extra
- * findings), with its estimated token offset in the full request. Evidence
- * found in the rules, the diff or the PR text names no event.
+ * Every event a finding in `findingLists` cites, with its estimated token
+ * offset in the full request. The report passes the verified findings and the
+ * cut runs' extra findings: an unverified finding's citation is not trusted,
+ * so its events are left out. Evidence found in the rules, the diff or the PR
+ * text names no event.
  */
 export function citedEvents(findingLists, events = [], offsetOf = () => null) {
   const byId = new Map(events.map((event) => [event.id, event]));
@@ -102,7 +120,8 @@ export function citedEvents(findingLists, events = [], offsetOf = () => null) {
 }
 
 function withKey(finding) {
-  return { key: findingKey(finding), ...finding };
+  // The computed key wins over any `key` the finding already carries.
+  return { ...finding, key: findingKey(finding) };
 }
 
 function evidenceLine(item) {
@@ -279,7 +298,7 @@ export function buildReport(input) {
   );
 
   const extraFindings = (input.comparison ?? []).map((cut) => (cut.extra ?? []).map(withKey));
-  const events = citedEvents([verified, unverified, ...extraFindings], input.events ?? [], input.eventOffset);
+  const events = citedEvents([verified, ...extraFindings], input.events ?? [], input.eventOffset);
 
   const json = deepRedact(
     {
