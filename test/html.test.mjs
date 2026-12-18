@@ -653,3 +653,21 @@ test("a template with Windows line endings gets the same page and script hash", 
   assert.equal(crlf, lf);
   assert.doesNotMatch(crlf, /\r/);
 });
+
+test("a strip marker jumps to its finding even when a type filter hides it", () => {
+  const claim = finding({
+    key: "overstated_claim|all tests pass|all tests pass",
+    type: "overstated_claim",
+    rule: "All tests pass",
+    evidence: [{ event_id: "E000003", quote: "The full tool output." }],
+  });
+  const { app } = rendered({ findings: { verified: [finding(), claim], unverified: [] } });
+  const chip = select(app, "button", "chip").find((button) => button.dataset?.type === "rule_break" || button.getAttribute?.("data-type") === "rule_break");
+  assert.ok(chip, "a rule_break filter chip");
+  chip.dispatch("click");
+  assert.deepEqual(select(app, "article", "finding").map((article) => article.id), ["finding-1"]);
+  select(app, "g", "dot")[1].dispatch("click");
+  const second = select(app, "article", "finding").find((article) => article.id === "finding-2");
+  assert.ok(second, "the filter is cleared");
+  assert.equal(second.classes().includes("flash"), true);
+});

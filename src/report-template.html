@@ -395,8 +395,9 @@ table.kv td:first-child { color: var(--ink-2); }
   }
   // Findings are found by their number: two findings can share a comparison key.
   function jump(n) {
+    // A type filter hides the other findings, so clear it before the lookup.
+    if (state.type !== "all") { state.type = "all"; renderFindings(); }
     var el = document.getElementById("finding-" + n); if (!el) return;
-    if (state.type !== "all") { state.type = "all"; renderFindings(); el = document.getElementById("finding-" + n); }
     el.scrollIntoView({ behavior: "smooth", block: "center" });
     el.classList.add("flash"); setTimeout(function () { el.classList.remove("flash"); }, 1400);
   }
