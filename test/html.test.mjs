@@ -728,3 +728,48 @@ test("the page lists cuts largest first whatever their order in the data", () =>
   assert.deepEqual(views[0].buttons, ["Whole session", "First 400", "First 200"]);
   assert.ok(views[0].panel.includes("Cut to 1M not run: the whole transcript fits. Cut to 100 failed: busy."));
 });
+
+test("two breaks quoted with the same text keep their own keys, and the page dims only the one the cut lost", () => {
+  const pushAt = (id, explanation) => ({
+    type: "rule_break",
+    severity: "blocking",
+    rule: "Never force-push shared branches.",
+    evidence: [{ event_id: id, quote: "git push --force origin main" }],
+    missing_check: "",
+    explanation,
+  });
+  const early = pushAt("E000005", "The first force-push.");
+  const late = pushAt("E000900", "The second force-push.");
+  // The cut read only E000005, and reports that break twice (a duplicate extra).
+  const seen = pushAt("E000005", "Seen in the cut.");
+  const other = { ...pushAt("E000007", "Another."), evidence: [{ event_id: "E000007", quote: "git push --force origin main" }] };
+  const otherTwin = { ...other, explanation: "Another, again." };
+  for (const full of [[early, late], [late, early]]) {
+    const comparison = compareRuns(full, [{ budget: 1_000, estimate: 900, endOffset: 950, includedEvents: 8, droppedEvents: 900, findings: [seen, other, otherTwin] }]);
+    const { json } = buildReport({
+      generatedAt: "2026-12-18T00:00:00.000Z",
+      model: "subq-savant-1.4",
+      session: { files: 1, events: 1_000 },
+      redactions: { total: 0, counts: {} },
+      pack: { estimate: 2_000, includedEvents: 1_000, droppedEvents: 0, totalEvents: 1_000 },
+      usage: {},
+      results: { verified: full.map((finding) => ({ finding })), unverified: [] },
+      comparison,
+    });
+    const keys = json.findings.verified.map((finding) => finding.key);
+    assert.equal(new Set(keys).size, 2, "the two breaks have different keys");
+    const earlyKey = keys[full.indexOf(early)];
+    const lateKey = keys[full.indexOf(late)];
+    assert.deepEqual(json.comparison[0].kept, [earlyKey]);
+    assert.deepEqual(json.comparison[0].lost, [lateKey]);
+    assert.equal(new Set(json.comparison[0].extra).size, 2, "extra keys are unique too");
+    assert.deepEqual(json.comparison[0].extraFindings.map((finding) => finding.key), json.comparison[0].extra);
+
+    const { app } = renderPage(buildHtml({ report: json }));
+    assert.equal(headlineOf(app), "2 verified findings across 2,000 tokens of session. A 1,000-token read finds 1.");
+    select(app, "button").find((button) => button.textContent === "First 1,000").dispatch("click");
+    const dimmed = select(app, "article", "lost").map((article) => select(article, "p", "why")[0]?.textContent ?? article.textContent);
+    assert.equal(dimmed.length, 1);
+    assert.ok(dimmed[0].includes("The second force-push."));
+  }
+});

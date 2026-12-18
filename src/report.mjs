@@ -3,7 +3,7 @@
 // the packer removed.
 
 import { redactText } from "./redact.mjs";
-import { findingKey, MATCHING_RULE } from "./compare.mjs";
+import { findingKey, MATCHING_RULE, uniqueKeys } from "./compare.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 
@@ -120,9 +120,15 @@ export function citedEvents(findingLists, events = [], offsetOf = () => null) {
   return Object.fromEntries(Object.keys(cited).sort().map((id) => [id, cited[id]]));
 }
 
-function withKey(finding) {
-  // The computed key wins over any `key` the finding already carries.
-  return { ...finding, key: findingKey(finding) };
+// The computed key wins over any `key` the finding already carries.
+function withKey(finding, key = findingKey(finding)) {
+  return { ...finding, key };
+}
+
+/** The findings with keys unique within the list (see uniqueKeys). */
+function withUniqueKeys(findings) {
+  const keys = uniqueKeys(findings);
+  return findings.map((finding, index) => withKey(finding, keys[index]));
 }
 
 function evidenceLine(item) {
@@ -149,7 +155,12 @@ export function buildReport(input) {
   const generatedAt = input.generatedAt ?? new Date().toISOString();
   // Keys come from the findings before redaction, like the comparison's, so
   // both sides stay equal after the report is redacted.
-  const verified = input.results.verified.map((item) => withKey(item.finding ?? item));
+  const fullFindings = input.results.verified.map((item) => item.finding ?? item);
+  const verified = withUniqueKeys(fullFindings);
+  // The comparison holds the full run's finding objects; each takes the key
+  // that finding has in findings.verified, so repeated keys stay apart.
+  const verifiedKey = new Map(fullFindings.map((finding, index) => [finding, verified[index].key]));
+  const fullKey = (finding) => verifiedKey.get(finding) ?? findingKey(finding);
   const unverified = input.results.unverified.map((item) => ({
     ...withKey(item.finding ?? item),
     reasons: item.reasons ?? [],
@@ -300,7 +311,7 @@ export function buildReport(input) {
     "",
   );
 
-  const extraFindings = (input.comparison ?? []).map((cut) => (cut.extra ?? []).map(withKey));
+  const extraFindings = (input.comparison ?? []).map((cut) => withUniqueKeys(cut.extra ?? []));
   const events = citedEvents([verified, ...extraFindings], input.events ?? [], input.eventOffset);
 
   const json = deepRedact(
@@ -337,9 +348,9 @@ export function buildReport(input) {
         includedEvents: cut.includedEvents ?? null,
         droppedEvents: cut.droppedEvents ?? null,
         endOffset: cut.endOffset ?? null,
-        kept: (cut.kept ?? []).map(findingKey),
-        lost: (cut.lost ?? []).map(findingKey),
-        extra: (cut.extra ?? []).map(findingKey),
+        kept: (cut.kept ?? []).map(fullKey),
+        lost: (cut.lost ?? []).map(fullKey),
+        extra: extraFindings[index].map((finding) => finding.key),
         extraFindings: extraFindings[index],
       })),
     },

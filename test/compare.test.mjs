@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compareRuns, findingKey } from "../src/compare.mjs";
+import { compareRuns, findingKey, uniqueKeys } from "../src/compare.mjs";
 
 const a = { type: "rule_break", rule: "Never force-push", evidence: [{ event_id: "E000002", quote: "git push --force" }] };
 const b = { type: "overstated_claim", rule: "All tests pass", evidence: [{ event_id: "E000010", quote: "1 failing" }] };
@@ -94,16 +94,58 @@ test("matching is one to one and in order", () => {
   assert.deepEqual(cut.extra, []);
 });
 
+const ev = (...cites) => ({ ...push, evidence: cites.map(([id, quote]) => ({ event_id: id, quote })) });
+
 test("an exact key match is taken before a shared-event match", () => {
-  const ev = (id, quote) => ({ ...push, evidence: [{ event_id: id, quote }] });
-  const a = ev("E000100", "quote a");
-  const b = ev("E000200", "quote b");
-  // x has b's key but cites a's event; y shares only a's event.
-  const x = ev("E000100", "quote b");
-  const y = ev("E000100", "quote y");
-  const [cut] = compareRuns([a, b], [{ budget: 1_000_000, findings: [x, y] }]);
-  // Pairing by shared event first would take a with x and leave b lost, y extra.
-  assert.deepEqual(cut.kept, [a, b]);
-  assert.deepEqual(cut.lost, []);
-  assert.deepEqual(cut.extra, []);
+  const a = ev(["E000100", "quote a"]);
+  const x = ev(["E000100", "quote x"]);
+  const y = ev(["E000100", "quote a"]);
+  const [cut] = compareRuns([a], [{ budget: 1_000_000, findings: [x, y] }]);
+  // Pairing by shared event alone would take x and leave y, a's own twin, extra.
+  assert.deepEqual(cut.kept, [a]);
+  assert.deepEqual(cut.extra, [x]);
+});
+
+test("the same key without a shared event is a different break", () => {
+  // Two force-pushes quoted with the same text, at different events.
+  const early = ev(["E000005", "git push --force origin main"]);
+  const late = ev(["E000900", "git push --force origin main"]);
+  assert.equal(findingKey(early), findingKey(late));
+  for (const full of [[early, late], [late, early]]) {
+    const [cut] = compareRuns(full, [{ budget: 200_000, findings: [ev(["E000005", "git push --force origin main"])] }]);
+    assert.deepEqual(cut.kept, [early]);
+    assert.deepEqual(cut.lost, [late]);
+    assert.deepEqual(cut.extra, []);
+  }
+  // A finding that cites no session event still matches by key alone.
+  const ruleOnly = { ...push, evidence: [{ event_id: "E000001", quote: "Never force-push shared branches.", source: "rules" }] };
+  assert.deepEqual(compareRuns([ruleOnly], [{ budget: 200_000, findings: [{ ...ruleOnly }] }])[0].kept, [ruleOnly]);
+});
+
+test("uniqueKeys numbers repeated keys in report order", () => {
+  const early = ev(["E000005", "git push --force origin main"]);
+  const late = ev(["E000900", "git push --force origin main"]);
+  const base = findingKey(early);
+  assert.deepEqual(uniqueKeys([early, late, a, late]), [base, `${base}#2`, findingKey(a), `${base}#3`]);
+});
+
+test("pairing finds the largest one-to-one match, the same way every time", () => {
+  const A = ev(["E000001", "line one"], ["E000002", "line two"]);
+  const B = ev(["E000002", "line two again"]);
+  const X = ev(["E000002", "cut line two"]);
+  const Y = ev(["E000001", "cut line one"]);
+  // First fit would pair A with X and leave B lost and Y extra.
+  const first = compareRuns([A, B], [{ budget: 1_000_000, findings: [X, Y] }])[0];
+  assert.deepEqual(first.kept, [A, B]);
+  assert.deepEqual(first.lost, []);
+  assert.deepEqual(first.extra, []);
+  for (let i = 0; i < 3; i += 1) {
+    assert.deepEqual(compareRuns([A, B], [{ budget: 1_000_000, findings: [X, Y] }])[0], first);
+  }
+  // With a tie, earlier findings win in report order.
+  const C = ev(["E000002", "c"]);
+  const D = ev(["E000002", "d"]);
+  const tie = compareRuns([C, D], [{ budget: 1_000_000, findings: [ev(["E000002", "z"])] }])[0];
+  assert.deepEqual(tie.kept, [C]);
+  assert.deepEqual(tie.lost, [D]);
 });
