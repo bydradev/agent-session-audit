@@ -220,6 +220,19 @@ evidence-checked findings, recording how many runs reported each one, so the
 comparison compares like with like. It is the evidence for the long-context claim, so
 it is part of the product, not an extra.
 
+A cut's finding counts as the same as a full-run finding when it has the same
+type and rule and cites at least one of the same events (`matchFindings` in
+`src/compare.mjs`). Findings are paired one to one: first by identical keys
+(type, normalized rule, first quote), then by type, normalized rule and a
+shared session event id, each in the order the runs reported them. Evidence
+quoted from the rules, the diff or the PR text names no session event and
+never counts as shared. So a cut that quotes another line of the same break
+first still keeps the finding, and two separate breaks of one rule, which
+cite different events, stay two findings. `kept` and `lost` hold full-run
+keys, so they match `findings.verified[].key`; `extra` holds the cut
+finding's own key. The page lists cuts largest first whatever their order in
+`comparison`.
+
 ## HTML report
 
 `--html [path]` writes one self-contained page, by default to a timestamped
@@ -267,7 +280,7 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 | `narrowing` | null, or `{ kind: "window" \| "lead-only", … }` or `{ kind: "window+lead-only", parts }`; a window part has `range` (`base..head`), `droppedEvents`, `droppedBytes`; a lead-only part `droppedFiles`, `droppedBytes` | `src/audit.mjs` |
 | `findings.verified[]`, `findings.unverified[]` | the findings, each with `key` (the comparison key) and evidence items `{ event_id, quote, relocated_from?, repaired_from?, source? }`; `source` is `rules`, `diff` or `pr` when the quote is not in the cited event but in that material | `src/report.mjs`, `src/evidence.mjs` |
 | `events` | `{ [event_id]: { offset, role, tool?, text } }` for every event a verified finding or a cut run's extra finding cites (evidence with a `source` names none; an unverified finding's citation is not trusted, so its events are left out). `offset` is the estimated token position of the event's line in the full request; `role` is `user`, `assistant`, `developer`, `system`, `tool call` or `tool result`; `text` is the redacted text that was sent | `src/report.mjs` (`citedEvents`), `src/pack.mjs` (`eventTokenOffset`) |
-| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost`, `extra` (finding keys) and `extraFindings` (the extra findings in full) | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
+| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full) | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
 
 ## Output and exit codes
 

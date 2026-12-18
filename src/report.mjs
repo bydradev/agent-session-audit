@@ -3,7 +3,7 @@
 // the packer removed.
 
 import { redactText } from "./redact.mjs";
-import { findingKey } from "./compare.mjs";
+import { findingKey, MATCHING_RULE } from "./compare.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 
@@ -261,6 +261,7 @@ export function buildReport(input) {
     lines.push("## Comparison", "");
     lines.push(
       "The same audit with the transcript cut to a smaller context budget, showing what a small-context run loses.",
+      MATCHING_RULE,
       "",
     );
     lines.push("| Budget (tokens) | Estimated | Events kept | Findings kept | Lost | Extra |", "| ---: | ---: | ---: | ---: | ---: | ---: |");

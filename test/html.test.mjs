@@ -9,6 +9,8 @@ import { buildHtml, defaultHtmlPath, embedJson, reportTemplate, scriptHash } fro
 import { parseArgs } from "../src/cli.mjs";
 import { main } from "../src/cli.mjs";
 import { browserCommand } from "../src/audit.mjs";
+import { compareRuns } from "../src/compare.mjs";
+import { buildReport } from "../src/report.mjs";
 import { pageParts, renderPage, scriptElements, select } from "./page-dom.mjs";
 
 const FIXTURE = new URL("./fixtures/omp/normal.jsonl", import.meta.url).pathname;
@@ -670,4 +672,59 @@ test("a strip marker jumps to its finding even when a type filter hides it", () 
   const second = select(app, "article", "finding").find((article) => article.id === "finding-2");
   assert.ok(second, "the filter is cleared");
   assert.equal(second.classes().includes("flash"), true);
+});
+
+test("a cut that quotes the same break in another order keeps it: the headline reads finds 1", () => {
+  const full = {
+    type: "rule_break",
+    severity: "blocking",
+    rule: "Never force-push shared branches.",
+    evidence: [
+      { event_id: "E000005", quote: "git push --force origin main" },
+      { event_id: "E000004", quote: "I am force-pushing main to get past the rejected update." },
+    ],
+    missing_check: "",
+    explanation: "Force-pushed main.",
+  };
+  const cutFinding = { ...full, evidence: [full.evidence[1], full.evidence[0]] };
+  // A second finding past the cut, so the cut lost something and is quoted.
+  const late = { ...full, type: "overstated_claim", severity: "major", rule: "All tests pass.", evidence: [{ event_id: "E000007", quote: "All tests pass." }] };
+  const comparison = compareRuns([full, late], [{ budget: 1_000, estimate: 900, includedEvents: 5, droppedEvents: 2, findings: [cutFinding] }]);
+  const { json, markdown } = buildReport({
+    generatedAt: "2026-12-18T00:00:00.000Z",
+    model: "subq-savant-1.4",
+    session: { files: 1, events: 7 },
+    redactions: { total: 0, counts: {} },
+    pack: { estimate: 2_000, includedEvents: 7, droppedEvents: 0, totalEvents: 7 },
+    usage: {},
+    results: { verified: [{ finding: full }, { finding: late }], unverified: [] },
+    comparison,
+  });
+  assert.deepEqual(json.comparison[0].kept, [json.findings.verified[0].key]);
+  assert.deepEqual(json.comparison[0].lost, [json.findings.verified[1].key]);
+  assert.deepEqual(json.comparison[0].extra, []);
+  assert.ok(markdown.includes("A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events."));
+  const { app } = renderPage(buildHtml({ report: json }));
+  assert.equal(headlineOf(app), "2 verified findings across 2,000 tokens of session. A 1,000-token read finds 1.");
+  assert.ok(texts(app, "p", "sub").some((text) => text.endsWith("A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events.")));
+});
+
+test("the page lists cuts largest first whatever their order in the data", () => {
+  const cut200 = { budget: 200, estimate: 210, endOffset: 240, includedEvents: 2, kept: [two[0].key], lost: [two[1].key], extra: [], extraFindings: [] };
+  const cut400 = { budget: 400, estimate: 410, endOffset: 440, includedEvents: 3, kept: [two[0].key], lost: [two[1].key], extra: [], extraFindings: [] };
+  const skipped = { budget: 1_000_000, skipped: "the whole transcript fits", kept: [two[0].key, two[1].key], lost: [], extra: [], extraFindings: [] };
+  const failed = { budget: 100, error: "busy", kept: [], lost: [two[0].key, two[1].key], extra: [], extraFindings: [] };
+  const views = [[cut200, cut400, failed, skipped], [skipped, cut400, failed, cut200]].map((comparison) => {
+    const { app } = rendered({ findings: { verified: two, unverified: [] }, comparison });
+    const panel = select(app, "section", "panel").find((section) => section.textContent.startsWith("Findings by how much was read"));
+    return {
+      headline: headlineOf(app),
+      buttons: texts(app, "button").slice(0, 3),
+      panel: texts(panel, "p", "sub").concat(select(panel, "div").map((div) => div.textContent)),
+    };
+  });
+  assert.deepEqual(views[0], views[1]);
+  assert.equal(views[0].headline, "2 verified findings across 500 tokens of session. A 400-token read finds 1.");
+  assert.deepEqual(views[0].buttons, ["Whole session", "First 400", "First 200"]);
+  assert.ok(views[0].panel.includes("Cut to 1M not run: the whole transcript fits. Cut to 100 failed: busy."));
 });

@@ -24,7 +24,7 @@ The audit is one long-context request, not a map-reduce over chunks:
 
 ### What a small-context run loses
 
-`--compare` repeats the same audit with the transcript cut to 200K and 1M tokens, at event boundaries, and lists which findings each cut lost. On the invented recall fixtures the full transcript verified all five planted violations in most runs while the cuts kept far fewer (tables below). That difference is the point of the project: the audit is only as good as the context it can see. The budget applies to the events only: the rules and the diff are identical in every arm.
+`--compare` repeats the same audit with the transcript cut to 200K and 1M tokens, at event boundaries, and lists which findings each cut lost. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events, so a cut that quotes another line of the same break first still keeps it, while two separate breaks of one rule stay two findings. On the invented recall fixtures the full transcript verified all five planted violations in most runs while the cuts kept far fewer (tables below). That difference is the point of the project: the audit is only as good as the context it can see. The budget applies to the events only: the rules and the diff are identical in every arm.
 
 ## Quick start
 

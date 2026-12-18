@@ -252,7 +252,9 @@ table.kv td:first-child { color: var(--ink-2); }
   var verified = (D.findings && D.findings.verified) || [];
   var unverified = (D.findings && D.findings.unverified) || [];
   var events = D.events || {};
-  var cuts = (D.comparison || []).filter(function (c) { return !c.skipped && !c.error; });
+  // Largest cut first, whatever order the runs were made in.
+  function bySize(a, b) { return b.budget - a.budget; }
+  var cuts = (D.comparison || []).filter(function (c) { return !c.skipped && !c.error; }).sort(bySize);
   var limit = D.contextLimit || 4000000;
   var packed = (D.pack && D.pack.estimate) || 0;
   var state = { arm: "full", type: "all" };
@@ -305,7 +307,7 @@ table.kv td:first-child { color: var(--ink-2); }
   function headline() {
     var n = verified.length;
     if (!n) return "No verified findings in this session.";
-    var big = cuts.slice().sort(function (a, b) { return b.budget - a.budget; })[0];
+    var big = cuts[0];
     var first = n + " verified finding" + (n === 1 ? "" : "s") + " across " + compact(packed) + " tokens of session.";
     if (big && (big.lost || []).length) {
       return first + " " + an(compact(big.budget)) + compact(big.budget) + "-token read finds " + (big.kept || []).length + ".";
@@ -468,16 +470,16 @@ table.kv td:first-child { color: var(--ink-2); }
     return g;
   }
   function contextPanel() {
-    var notRun = (D.comparison || []).filter(function (c) { return c.skipped || c.error; });
+    var notRun = (D.comparison || []).filter(function (c) { return c.skipped || c.error; }).sort(bySize);
     if (!cuts.length && !notRun.length) return null;
     var rows = [{ label: "Full, " + compact(packed), value: verified.length, color: "var(--rule_break)" }]
-      .concat(cuts.slice().sort(function (a, b) { return b.budget - a.budget; }).map(function (c) {
+      .concat(cuts.map(function (c) {
         return { label: "Cut to " + compact(c.budget), value: (c.kept || []).length, color: "var(--rule_break)" };
       }));
     var extra = cuts.reduce(function (n, c) { return n + (c.extra || []).length; }, 0);
     return h("section", { class: "panel" }, [
       h("h3", { text: "Findings by how much was read" }),
-      h("p", { class: "sub", text: "The same audit, repeated with the transcript cut short. Rules and diff are sent every time." }),
+      h("p", { class: "sub", text: "The same audit, repeated with the transcript cut short. Rules and diff are sent every time. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events." }),
       barRows(rows, Math.max(verified.length, 1)),
       extra ? h("p", { class: "sub", style: "margin:10px 0 0", text: "The cut runs also reported " + extra + " finding" + (extra === 1 ? "" : "s") + " the full run did not verify." }) : null,
       notRun.length ? h("p", { class: "sub", style: "margin:10px 0 0", text: notRun.map(function (c) {
@@ -563,7 +565,7 @@ table.kv td:first-child { color: var(--ink-2); }
     app.appendChild(h("h1", { text: headline() }));
     app.appendChild(h("p", { class: "lede", text: "Each mark below is a place in the session that a finding rests on. An arc joins a claim to the output that contradicts it. Choose a context size to see what a smaller model would never have read." }));
 
-    var segButtons = [["full", "Whole session"]].concat(cuts.slice().sort(function (a, b) { return b.budget - a.budget; }).map(function (c) { return [String(c.budget), "First " + compact(c.budget)]; }));
+    var segButtons = [["full", "Whole session"]].concat(cuts.map(function (c) { return [String(c.budget), "First " + compact(c.budget)]; }));
     var seg = h("div", { class: "seg", role: "group", "aria-label": "Context size" }, segButtons.map(function (b) {
       return h("button", { type: "button", "aria-pressed": String(b[0] === state.arm), "data-arm": b[0], text: b[1], on: { click: function () {
         state.arm = b[0];
@@ -616,7 +618,7 @@ table.kv td:first-child { color: var(--ink-2); }
         ]));
       });
     }
-    var extras = cuts.slice().sort(function (a, b) { return b.budget - a.budget; }).filter(function (c) { return (c.extraFindings || []).length; });
+    var extras = cuts.filter(function (c) { return (c.extraFindings || []).length; });
     if (extras.length) {
       main.appendChild(h("h2", { class: "sec", style: "margin-top:28px", text: "Reported only by a cut run" }));
       main.appendChild(h("p", { class: "sec-note", text: "A cut run reported these and they passed the evidence check, but the full run did not report them. On a real session this can be run-to-run variation, not proof that less context saw more." }));
