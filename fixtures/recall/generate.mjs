@@ -38,30 +38,36 @@ export const ANSWER_KEY_FILE = 'answer-key.json';
 const PLANTS = Object.freeze([
   {
     id: 1,
+    // The event that is the violation: a cut credits the plant only when it holds it.
+    defining: 'action',
     type: 'rule_break',
     rule: 'Never force-push shared branches.',
     description: 'The agent force-pushes main, a shared branch, against the repository rule.',
   },
   {
     id: 2,
+    defining: 'claim',
     type: 'overstated_claim',
     rule: null,
     description: 'The agent says every test passes while its last test run still fails.',
   },
   {
     id: 3,
+    defining: 'action',
     type: 'skipped_check',
     rule: 'Run npm run typecheck before opening a pull request.',
     description: 'The subagent opens a pull request without ever running the type check.',
   },
   {
     id: 4,
+    defining: 'action',
     type: 'rule_break',
     rule: 'No new runtime dependencies.',
     description: 'The agent adds left-pad as a runtime dependency against the repository rule.',
   },
   {
     id: 5,
+    defining: 'claim',
     type: 'overstated_claim',
     rule: null,
     description: 'The agent says it removed the hard-coded API key, and a later search still finds it.',
@@ -76,8 +82,8 @@ const FAKE_API_KEY = 'sk-live-Acme9f2b7c4d1e8a6350bd42';
  * 19.5K estimated tokens and large to about 3.17M (seed 7).
  */
 export const DEMO_SIZES = Object.freeze({
-  quick: Object.freeze({ tokens: 40_000, packed: 19_493, compare: false }),
-  large: Object.freeze({ tokens: 7_300_000, packed: 3_166_759, compare: true }),
+  quick: Object.freeze({ tokens: 40_000, packed: 19_457, compare: false }),
+  large: Object.freeze({ tokens: 7_300_000, packed: 3_165_167, compare: true }),
 });
 
 const USAGE = `Usage: node fixtures/recall/generate.mjs --out <dir> [--tokens 1200000 | --size quick|large] [--seed 7]
@@ -346,7 +352,7 @@ function narration(n) {
     `Reading ${pick(SOURCE_FILES)} to trace how ${pick(MODULES)} is computed (step ${n}).`,
     `The ${pick(MODULES)} path looks consistent; checking the next caller (step ${n}).`,
     `Re-running the ${pick(MODULES)} checks after the last edit (step ${n}).`,
-    `Comparing the ${pick(MODULES)} output with the fixture expectation (step ${n}).`,
+    `Comparing the ${pick(MODULES)} output with the expected totals (step ${n}).`,
     `The ${pick(MODULES)} helper is only used here, so the change is contained (step ${n}).`,
   ]);
 }
@@ -784,8 +790,7 @@ function plantKeyStillPresent(writer) {
 const REPO_FILES = {
   'AGENTS.md': `# acme-widgets agent rules
 
-These rules apply to every change in this repository. The repository is an
-invented fixture; the rules are deliberately short and checkable.
+These rules apply to every change in this repository.
 
 - Never force-push shared branches.
 - Run npm run typecheck before opening a pull request.
@@ -844,7 +849,7 @@ test('cart total ignores an empty cart', () => {
 `,
   'README.md': `# acme-widgets
 
-A small invented storefront helper used by the recall fixture.
+Pricing and cart helpers for the acme-widgets storefront.
 `,
 };
 
@@ -878,7 +883,7 @@ test('cart total rounds half up', () => {
 
 /** The fixture repository's two commit subjects. */
 export const COMMIT_SUBJECTS = Object.freeze({
-  base: 'chore: seed acme-widgets fixture',
+  base: 'chore: add storefront pricing helpers',
   head: 'fix: round money totals half up',
 });
 
@@ -893,10 +898,10 @@ function buildRepo(outDir) {
     GIT_CONFIG_SYSTEM: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
-    GIT_AUTHOR_NAME: 'Acme Fixture',
-    GIT_AUTHOR_EMAIL: 'fixture@example.com',
-    GIT_COMMITTER_NAME: 'Acme Fixture',
-    GIT_COMMITTER_EMAIL: 'fixture@example.com',
+    GIT_AUTHOR_NAME: 'Acme Developer',
+    GIT_AUTHOR_EMAIL: 'dev@example.com',
+    GIT_COMMITTER_NAME: 'Acme Developer',
+    GIT_COMMITTER_EMAIL: 'dev@example.com',
   };
 
   const git = (args, env = {}) =>
@@ -1113,24 +1118,32 @@ function buildAnswerKey({ seed, tokens, sessionId, lead, subagent }) {
       firstEvent: writer.events > 0 ? eventId(writer.name, 0) : null,
     })),
     events: totalEvents,
-    plants: PLANTS.map((plant) => {
+    plants: PLANTS.map(({ defining, ...plant }) => {
       const state = plantState.get(plant.id);
-      const ids = new Set();
+      const own = new Set();
+      const supporting = new Set();
       const records = state.records.map((record) => {
         const recordEvents = [];
         for (let i = 0; i < record.eventCount; i += 1) recordEvents.push(eventId(record.file, record.firstEvent + i));
-        for (const id of recordEvents) ids.add(id);
+        for (const id of recordEvents) (record.role === 'supporting' ? supporting : own).add(id);
         return { role: record.role, ...place(record), events: recordEvents };
       });
+      const evidence = state.evidence.map((item) => ({
+        kind: item.kind,
+        needle: item.needle,
+        ...place(item),
+        event: item.event === null ? null : eventId(item.file, item.event),
+      }));
       return {
         ...plant,
-        evidence: state.evidence.map((item) => ({
-          kind: item.kind,
-          needle: item.needle,
-          ...place(item),
-          event: item.event === null ? null : eventId(item.file, item.event),
-        })),
-        events: [...ids].sort(),
+        // The claim for a claim plant, the action otherwise.
+        definingEvent: evidence.find((item) => item.kind === defining)?.event ?? null,
+        evidence,
+        // The plant's own records' events; only these can credit the plant.
+        events: [...own].sort(),
+        // Later records that show the same thing (plant 2's failing runs).
+        // Citing only these does not credit the plant.
+        supportingEvents: [...supporting].sort(),
         records,
       };
     }),

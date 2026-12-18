@@ -5,17 +5,25 @@
  * Usage:
  *   node fixtures/recall/score.mjs <answer-key.json> <audit.json> [<audit.json> ...] [--json]
  *
- * A verified finding matches a plant when it has the plant's type and cites
- * one of the plant's events by id (the answer key lists them; they are the ids
- * the CLI gives the generated session's events). Nothing is matched by text.
- * Evidence found in the rules, the diff or the PR text names no event and
- * matches nothing.
+ * A verified finding matches a plant when it has exactly the plant's type and
+ * cites one of the plant's own events by id (answer-key `events`; they are the
+ * ids the CLI gives the generated session's events). Nothing is matched by
+ * text. Citing only a plant's supporting events (plant 2's later failing test
+ * runs) does not credit it, and a finding of another type that cites a
+ * plant's events is reported, not credited. Evidence found in the rules, the
+ * diff or the PR text names no event and matches nothing.
  *
  * Arms: the whole session (findings.verified) and each comparison cut. A cut's
  * findings are the full-run findings it kept (by key; audit.json stores kept
  * findings as the full run's keys, so their citations are the full run's) plus
- * its extra findings. A cut that errored has no result. A cut that was skipped
- * because the session already fits is the full run's result.
+ * its extra findings. A cut credits a plant only when the plant's defining
+ * event (its claim, or its action) is within the cut, that is its number is at
+ * most the cut's includedEvents. A cut that errored has no result. A cut that
+ * was skipped because the session already fits is the full run's result.
+ *
+ * It refuses an audit of another fixture (its event total differs from the
+ * answer key's) and an audit with --runs above 1 (its findings are the union
+ * of several runs, not one run).
  *
  * With several audit.json files (repeated runs against the same fixture) it
  * also prints, per arm, the plants found in each run, the mean and the range.
@@ -24,28 +32,47 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-/** The plant ids `finding` matches, and the ids whose events it cites with another type. */
-export function matchFinding(finding, answerKey) {
+function eventNumber(id) {
+  const match = /^E(\d+)$/.exec(String(id ?? ''));
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * How `finding` relates to the plants. `matched`: plants credited. `otherType`:
+ * plants whose own events it cites under another type. `supportingOnly`:
+ * plants of its type whose supporting events, and none of whose own events, it
+ * cites. `outsideCut`: plants it cites whose defining event is beyond
+ * `includedEvents` (only for a cut).
+ */
+export function matchFinding(finding, answerKey, { includedEvents = null } = {}) {
   const cited = new Set(
     (finding?.evidence ?? [])
       .filter((item) => !item?.source && typeof item?.event_id === 'string')
       .map((item) => item.event_id),
   );
-  const matched = [];
-  const otherType = [];
+  const result = { matched: [], otherType: [], supportingOnly: [], outsideCut: [] };
   for (const plant of answerKey.plants) {
-    if (!plant.events.some((id) => cited.has(id))) continue;
-    if (plant.type === finding.type) matched.push(plant.id);
-    else otherType.push(plant.id);
+    const citesOwn = plant.events.some((id) => cited.has(id));
+    const citesSupporting = (plant.supportingEvents ?? []).some((id) => cited.has(id));
+    if (!citesOwn && !citesSupporting) continue;
+    if (plant.type !== finding.type) {
+      result.otherType.push(plant.id);
+    } else if (!citesOwn) {
+      result.supportingOnly.push(plant.id);
+    } else if (includedEvents !== null && !(eventNumber(plant.definingEvent) <= includedEvents)) {
+      result.outsideCut.push(plant.id);
+    } else {
+      result.matched.push(plant.id);
+    }
   }
-  return { matched, otherType };
+  return result;
 }
 
-function scoreFindings(findings, answerKey) {
+function scoreFindings(findings, answerKey, options) {
   const found = new Set();
   const unmatched = [];
   for (const finding of findings) {
-    const { matched, otherType } = matchFinding(finding, answerKey);
+    const { matched, otherType, supportingOnly, outsideCut } = matchFinding(finding, answerKey, options);
     for (const id of matched) found.add(id);
     if (matched.length === 0) {
       unmatched.push({
@@ -54,6 +81,8 @@ function scoreFindings(findings, answerKey) {
         rule: finding.rule ?? '',
         events: (finding.evidence ?? []).map((item) => (item.source ? `${item.source}` : item.event_id)),
         ...(otherType.length ? { citesPlantsWithOtherType: otherType } : {}),
+        ...(supportingOnly.length ? { citesOnlySupportingOf: supportingOnly } : {}),
+        ...(outsideCut.length ? { definingEventOutsideCut: outsideCut } : {}),
       });
     }
   }
@@ -61,11 +90,26 @@ function scoreFindings(findings, answerKey) {
   return { found: ids, count: ids.length, findings: findings.length, unmatched };
 }
 
+/** Why this audit cannot be scored against this answer key, or null. */
+export function refusal(answerKey, audit) {
+  const total = audit?.pack?.totalEvents ?? audit?.session?.events;
+  if (!Number.isInteger(total)) return 'it has no event total (pack.totalEvents or session.events)';
+  if (total !== answerKey.events) {
+    return `it has ${total} events and the answer key ${answerKey.events}: it audited another fixture or size`;
+  }
+  if ((audit.runs ?? 1) > 1) {
+    return `it merged ${audit.runs} runs (--runs ${audit.runs}); score single-run audits, one file per run`;
+  }
+  return null;
+}
+
 /**
  * Score one audit.json object. Returns { arms: [{ arm, budget, status, found,
  * count, findings, unmatched }] }; `found` is null for a cut that errored.
  */
 export function scoreAudit(answerKey, audit) {
+  const refused = refusal(answerKey, audit);
+  if (refused) throw new Error(`cannot score this audit: ${refused}`);
   const verified = audit?.findings?.verified ?? [];
   const arms = [{ arm: 'Full transcript', budget: null, status: 'ran', ...scoreFindings(verified, answerKey) }];
   for (const cut of audit?.comparison ?? []) {
@@ -76,7 +120,10 @@ export function scoreAudit(answerKey, audit) {
     }
     const kept = new Set(cut.kept ?? []);
     const findings = [...verified.filter((finding) => kept.has(finding.key)), ...(cut.extraFindings ?? [])];
-    arms.push({ arm, budget: cut.budget, status: cut.skipped ? 'skipped' : 'ran', ...scoreFindings(findings, answerKey) });
+    // A skipped cut is the full run, so nothing in it is beyond the cut.
+    const includedEvents = cut.skipped ? null : (cut.includedEvents ?? null);
+    if (!cut.skipped && !Number.isInteger(includedEvents)) throw new Error(`cut ${cut.budget} has no includedEvents`);
+    arms.push({ arm, budget: cut.budget, status: cut.skipped ? 'skipped' : 'ran', ...scoreFindings(findings, answerKey, { includedEvents }) });
   }
   return { arms };
 }
@@ -125,8 +172,12 @@ function renderText(files, scores) {
           `plants ${plants} (${arm.count} of 5); ${arm.findings} verified finding(s), ${arm.unmatched.length} matching no plant`,
       );
       for (const item of arm.unmatched) {
-        const other = item.citesPlantsWithOtherType ? `; cites plant ${item.citesPlantsWithOtherType.join(', ')} with another type` : '';
-        lines.push(`    unmatched: ${item.type} ${String(item.rule).slice(0, 80)} [${item.events.join(', ')}]${other}`);
+        const notes = [
+          item.citesPlantsWithOtherType && `cites plant ${item.citesPlantsWithOtherType.join(', ')} with another type`,
+          item.citesOnlySupportingOf && `cites only supporting records of plant ${item.citesOnlySupportingOf.join(', ')}`,
+          item.definingEventOutsideCut && `plant ${item.definingEventOutsideCut.join(', ')} is beyond the cut`,
+        ].filter(Boolean);
+        lines.push(`    unmatched: ${item.type} ${String(item.rule).slice(0, 80)} [${item.events.join(', ')}]${notes.map((note) => `; ${note}`).join('')}`);
       }
     }
   });
@@ -154,15 +205,32 @@ function invokedDirectly() {
 if (invokedDirectly()) {
   const args = process.argv.slice(2);
   const json = args.includes('--json');
-  const [keyFile, ...auditFiles] = args.filter((arg) => arg !== '--json');
-  if (!keyFile || auditFiles.length === 0) {
+  const [keyFile, ...given] = args.filter((arg) => arg !== '--json');
+  if (!keyFile || given.length === 0) {
     console.error('Usage: node fixtures/recall/score.mjs <answer-key.json> <audit.json> [<audit.json> ...] [--json]');
     process.exit(2);
   }
   try {
     const answerKey = JSON.parse(readFileSync(keyFile, 'utf8'));
     if (!Array.isArray(answerKey.plants)) throw new Error(`${keyFile} is not a recall answer key`);
-    const scores = auditFiles.map((file) => scoreAudit(answerKey, JSON.parse(readFileSync(file, 'utf8'))));
+    // The same file twice would count one run twice in the mean.
+    const seen = new Set();
+    const auditFiles = given.filter((file) => {
+      const real = realpathSync(file);
+      if (seen.has(real)) {
+        console.error(`score.mjs: warning: ${file} is given more than once; scoring it once`);
+        return false;
+      }
+      seen.add(real);
+      return true;
+    });
+    const scores = auditFiles.map((file) => {
+      try {
+        return scoreAudit(answerKey, JSON.parse(readFileSync(file, 'utf8')));
+      } catch (error) {
+        throw new Error(`${file}: ${error.message}`);
+      }
+    });
     if (json) {
       const out = { runs: auditFiles.map((file, index) => ({ file, ...scores[index] })) };
       if (scores.length > 1) out.summary = summarize(scores);
