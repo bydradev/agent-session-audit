@@ -341,7 +341,10 @@ async function runOne({ packed, options, apiKey, evidenceContext, progress, step
   const capped = capFindings(response.findings, options.maxFindings);
   const checked = checkFindings(capped.kept, evidenceContext);
   let { verified, unverified } = checked;
-  progress?.({ phase: "done", ...auditStep, findings: verified.length, unverified: unverified.length });
+  // Findings sent to the repair call are counted there, so the two lines add
+  // up to what the summary shows.
+  const toRepair = options.repair ? unverified.filter((item) => item.ambiguities?.length > 0).length : 0;
+  progress?.({ phase: "done", ...auditStep, findings: verified.length, unverified: unverified.length - toRepair, toRepair });
   let usage = response.usage;
   if (options.repair && unverified.some((item) => item.ambiguities?.length > 0)) {
     let repair = null;
@@ -360,7 +363,6 @@ async function runOne({ packed, options, apiKey, evidenceContext, progress, step
         maxContext: options.maxContext,
       },
       });
-      progress?.({ phase: "done", ...repairStep });
     } catch (error) {
       progress?.({ phase: "fail", ...repairStep, error });
       // The audit itself succeeded: a failed optional repair leaves the
@@ -384,10 +386,12 @@ async function runOne({ packed, options, apiKey, evidenceContext, progress, step
       usage = addUsage(usage, repair.usage);
       const originals = new Set(repair.results.map((result) => result.original));
       unverified = unverified.filter((item) => !originals.has(item));
+      const before = verified.length;
       for (const { finding } of repair.results) {
         const rechecked = checkEvidence(finding, evidenceContext);
         (rechecked.verified ? verified : unverified).push(rechecked);
       }
+      progress?.({ phase: "done", ...repairStep, repaired: verified.length - before });
     }
   }
   return { ...response, usage, verified, unverified, findingsDropped: capped.dropped };

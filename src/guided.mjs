@@ -10,10 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import { AuditError } from "./errors.mjs";
 import { loadEvents, runAudit } from "./audit.mjs";
-import { askYesNo } from "./interactive.mjs";
-import { describeRevision, inferRevisions } from "./repo.mjs";
+import { askNumber, askYesNo } from "./interactive.mjs";
+import { describeRevision, inferRevisions, sessionClues } from "./repo.mjs";
 import { searchSessions } from "./search.mjs";
-import { createStyle } from "./terminal.mjs";
+import { cleanText, createStyle } from "./terminal.mjs";
 import { DEMO_SIZES, generateFixture } from "../fixtures/recall/generate.mjs";
 
 export { DEMO_SIZES };
@@ -24,17 +24,6 @@ const DEMO_CHOICES = {
   quick: "Quick: about 20K tokens, about 1 minute",
   large: "Large: about 3.2M tokens, with the 1M and 200K comparison, about 4 minutes",
 };
-
-/** Ask for a numbered choice; empty takes the default, anything else asks again (three tries). */
-async function askNumber(prompter, question, count, defaultValue = 1) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const answer = (await prompter.ask(question)).trim();
-    if (answer === "") return defaultValue;
-    const value = Number(answer);
-    if (Number.isInteger(value) && value >= 1 && value <= count) return value;
-  }
-  throw new AuditError(`no valid choice; answer a number from 1 to ${count}`);
-}
 
 function tildify(file, homeDir = os.homedir()) {
   if (!file) return file;
@@ -57,13 +46,13 @@ export async function runGuided(options, io) {
   out.write("  What would you like to audit?\n");
   out.write("  1. A demo session (invented, safe to share)\n");
   out.write("  2. One of my own agent sessions\n");
-  const choice = await askNumber(io.prompter, "  Choose 1 or 2 [1]: ", 2, 1);
+  const choice = await askNumber(io.prompter, "  Choose 1 or 2 [1]: ", 2);
   out.write("\n");
   if (choice === 1) {
     out.write("  Which demo?\n");
     out.write(`  1. ${DEMO_CHOICES.quick}\n`);
     out.write(`  2. ${DEMO_CHOICES.large}\n`);
-    const size = (await askNumber(io.prompter, "  Choose 1 or 2 [1]: ", 2, 1)) === 1 ? "quick" : "large";
+    const size = (await askNumber(io.prompter, "  Choose 1 or 2 [1]: ", 2)) === 1 ? "quick" : "large";
     out.write("\n");
     return runDemo({ ...options, demo: size }, io);
   }
@@ -73,7 +62,8 @@ export async function runGuided(options, io) {
 /**
  * Generate the invented demo into a fresh temporary directory, audit it with
  * the repository and commits it sets itself, and remove it afterwards unless
- * the person keeps it (asked on a terminal, --keep-demo otherwise).
+ * the person keeps it (asked on a terminal, --keep-demo otherwise). Ctrl-C
+ * during the run removes it too.
  */
 export async function runDemo(options, io) {
   const size = DEMO_SIZES[options.demo];
@@ -83,20 +73,31 @@ export async function runDemo(options, io) {
   }
   requireKey(options, io);
   const out = io.stdout;
+  const proc = io.process ?? process;
   const dir = mkdtempSync(path.join(io.tmpDir ?? os.tmpdir(), "agent-session-audit-demo-"));
   let keep = Boolean(options.keepDemo);
+  // Between prompts the terminal is not in raw mode, so Ctrl-C during a
+  // Savant call arrives as SIGINT: clean up, then stop as the default would.
+  const onSigint = () => {
+    if (!keep) rmSync(dir, { recursive: true, force: true });
+    (io.stderr ?? process.stderr).write(`\nCancelled.${keep ? ` Demo files kept in ${dir}` : ""}\n`);
+    proc.exit(130);
+  };
+  proc.once("SIGINT", onSigint);
   try {
     out.write(`Generating the invented demo session (${options.demo}) in ${dir}\n`);
     const fixture = generateFixture({ out: dir, tokens: size.tokens, seed: DEMO_SEED });
-    const { base, head } = fixture.commits;
+    const { base, head, baseSubject, headSubject } = fixture.commits;
     out.write(
-      `Demo: repository acme-widgets (invented), base ${base.slice(0, 7)} "chore: seed acme-widgets fixture", head ${head.slice(0, 7)} "fix: round money totals half up"\n`,
+      `Demo: repository acme-widgets (invented), base ${base.slice(0, 7)} "${baseSubject}", head ${head.slice(0, 7)} "${headSubject}"\n`,
     );
     const result = await runAudit(
       {
         ...options,
         sessions: [dir],
         repo: path.join(dir, "repo"),
+        // Shown instead of the temporary path where the report names the repository.
+        repoName: "acme-widgets (invented)",
         base,
         head,
         compare: options.compare || size.compare,
@@ -108,12 +109,14 @@ export async function runDemo(options, io) {
     }
     return result.exitCode;
   } finally {
+    proc.removeListener("SIGINT", onSigint);
     if (keep) out.write(`Demo files kept in ${dir}\n`);
     else rmSync(dir, { recursive: true, force: true });
   }
 }
 
 async function runOwnSession(options, io) {
+  requireKey(options, io);
   const found = await searchSessions({
     search: options.search,
     prompter: io.prompter,
@@ -122,7 +125,15 @@ async function runOwnSession(options, io) {
     stdout: io.stdout,
   });
   if (found.inputs.length === 0) {
-    throw new AuditError("no session files given; pass one or more session transcripts or a session directory");
+    if (found.reason === "none-chosen") {
+      io.stdout.write("\nNothing audited. Run agent-session-audit again to choose another session or the demo.\n");
+      return 0;
+    }
+    io.stdout.write(
+      "\nNo sessions found in the folders searched. Run agent-session-audit again and choose the demo,\n" +
+        "search another CLI, or pass a session file: agent-session-audit <session.jsonl>\n",
+    );
+    return 2;
   }
   let next = { ...options, sessions: found.inputs };
   if (!options.repo && !options.pr) {
@@ -132,7 +143,7 @@ async function runOwnSession(options, io) {
 }
 
 function describe(info) {
-  return info ? `${info.short}  ${info.subject}` : "none";
+  return info ? `${info.short}  ${cleanText(info.subject)}` : "none";
 }
 
 /**
@@ -143,7 +154,8 @@ function describe(info) {
 export async function chooseRevisions({ run, input, options, io }) {
   const out = io.stdout;
   const style = createStyle(out, io.env);
-  const { events } = await loadEvents([input], { leadOnly: options.leadOnly });
+  // The listing already parsed the session for its size and kept the clues.
+  const clues = run?.clues ?? sessionClues((await loadEvents([input], { leadOnly: options.leadOnly })).events);
   const homeDir = io.homeDir ?? os.homedir();
 
   // The session's own working directory first; else the current directory
@@ -154,7 +166,7 @@ export async function chooseRevisions({ run, input, options, io }) {
   let inferred = null;
   let why = "";
   for (const candidate of candidates) {
-    const result = await inferRevisions({ repoPath: candidate.path, events });
+    const result = await inferRevisions({ repoPath: candidate.path, clues });
     if (!result.repo) continue;
     if (candidate.matchName && path.basename(result.repo) !== candidate.matchName) continue;
     inferred = result;
@@ -164,9 +176,10 @@ export async function chooseRevisions({ run, input, options, io }) {
 
   out.write("\n");
   if (inferred) {
-    out.write(`  Repository  ${tildify(inferred.repo, homeDir)}  ${style.dim(`(${why})`)}\n`);
+    out.write(`  Repository  ${cleanText(tildify(inferred.repo, homeDir))}  ${style.dim(`(${why})`)}\n`);
     out.write(`  Base        ${describe(inferred.base)}  ${style.dim(inferred.baseReason ? `(${inferred.baseReason})` : "")}\n`);
     out.write(`  Head        ${describe(inferred.head)}  ${style.dim(inferred.headReason ? `(${inferred.headReason})` : "")}\n`);
+    if (inferred.note) out.write(`  Note: ${inferred.note}\n`);
     if (await askYesNo(io.prompter, "  Use these?", { defaultAnswer: true })) {
       return revisionsFor(inferred.repo, inferred.base, inferred.head);
     }
@@ -196,7 +209,7 @@ async function askRevisions({ io, defaults }) {
     if (value === "") return revisionsFor(null);
     const inferredAgain = await inferRevisions({ repoPath: path.resolve(io.cwd ?? process.cwd(), value), events: [] });
     if (inferredAgain.repo) repo = inferredAgain.repo;
-    else io.stdout.write(`  Not a git repository: ${value}\n`);
+    else io.stdout.write(`  Not a git repository: ${cleanText(value)}. Give a path to a git checkout, or none.\n`);
   }
   if (repo === null) throw new AuditError("no repository given");
   const sameRepo = defaults?.repo === repo;
@@ -208,7 +221,7 @@ async function askRevisions({ io, defaults }) {
       if (answer === "none") return null;
       const info = await describeRevision(repo, answer);
       if (info) return info;
-      io.stdout.write(`  Not a commit in ${tildify(repo, homeDir)}: ${answer}\n`);
+      io.stdout.write(`  Not a commit in ${cleanText(tildify(repo, homeDir))}: ${cleanText(answer)}. Give a hash, branch or tag, or none.\n`);
     }
     throw new AuditError(`no valid ${label.toLowerCase()} commit given`);
   };

@@ -42,6 +42,15 @@ export function createStyle(stream, env = process.env) {
   return style;
 }
 
+/**
+ * Remove control characters (C0 except tab and newline, DEL, C1, and so ESC)
+ * from text that came from a model or a transcript before it is printed, so
+ * it cannot move the cursor, recolour or retitle the terminal.
+ */
+export function cleanText(text) {
+  return String(text ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
+
 /** Strip ANSI escape sequences, for width calculations. */
 export function stripAnsi(text) {
   return String(text).replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
@@ -93,23 +102,41 @@ export function stepLabel(step) {
   return step.runs > 1 ? `${base} (run ${step.run} of ${step.runs})` : base;
 }
 
-function findingsText(count, unverified) {
-  const verified = `${count} finding${count === 1 ? "" : "s"}`;
-  return unverified ? `${verified}, ${unverified} unverified` : verified;
+function findingsText(event) {
+  if (event.kind === "repair") {
+    const repaired = event.repaired ?? 0;
+    return `${repaired} more finding${repaired === 1 ? "" : "s"} verified`;
+  }
+  const count = event.findings ?? 0;
+  const parts = [`${count} finding${count === 1 ? "" : "s"}`];
+  if (event.unverified) parts.push(`${event.unverified} unverified`);
+  if (event.toRepair) parts.push(`${event.toRepair} to repair`);
+  return parts.join(", ");
+}
+
+/** Clip a line to `width` visible characters; a clipped line loses its colour. */
+function fitWidth(text, width) {
+  if (!width || stripAnsi(text).length <= width) return text;
+  const plain = stripAnsi(text);
+  return `${plain.slice(0, Math.max(0, width - 1))}…`;
 }
 
 const LABEL_WIDTH = 34;
 const TOKENS_WIDTH = 15;
 const STATUS_WIDTH = 18;
 
+/** The header above the progress lines: the sizes are estimates of one request. */
+export const PROGRESS_HEADER = "  Savant calls (sizes: one request, estimated)";
+
 /**
  * Progress lines for each Savant call. On a terminal the running call's line
- * ticks once a second and is replaced by its final line; elsewhere each call
- * gets a plain "started" line and a "done" line, so logs stay readable.
+ * ticks once a second and is replaced by its final line; elsewhere (a pipe, a
+ * file, TERM=dumb) each call gets a plain "started" line and a "done" line,
+ * with no cursor movement, so logs stay readable.
  *
  * Returns a function taking the events audit.mjs emits:
  *   { phase: "start" | "done" | "fail" | "skip", kind, arm, run, runs,
- *     estimate, findings, unverified, reason, error }
+ *     estimate, findings, unverified, toRepair, repaired, reason, error }
  */
 export function createProgress({
   stdout,
@@ -119,14 +146,22 @@ export function createProgress({
   clearTimer = clearInterval,
 } = {}) {
   const style = createStyle(stdout, env);
-  const live = Boolean(stdout?.isTTY);
+  const live = Boolean(stdout?.isTTY) && env.TERM !== "dumb";
   let current = null;
   let timer = null;
+  let headed = false;
 
+  const header = () => {
+    if (headed) return;
+    headed = true;
+    stdout.write(`${style.dim(PROGRESS_HEADER)}\n`);
+  };
   const line = (step, status, tail = "") => {
     const tokens = step.estimate ? `${shortTokens(step.estimate)} tokens` : "";
     return `  ${stepLabel(step).padEnd(LABEL_WIDTH)} ${tokens.padEnd(TOKENS_WIDTH)} ${padVisible(status, STATUS_WIDTH)}${tail ? ` ${tail}` : ""}`.trimEnd();
   };
+  // The ticking line must not wrap, or the next redraw cannot replace it.
+  const width = () => (stdout.columns ? stdout.columns - 1 : 0);
   const stopTimer = () => {
     if (timer) clearTimer(timer);
     timer = null;
@@ -134,11 +169,12 @@ export function createProgress({
   const render = () => {
     if (!current) return;
     const status = style.cyan(`running ${runningDuration(now() - current.started)}`);
-    stdout.write(`\r${ESC}2K${line(current.step, status)}`);
+    stdout.write(`\r${ESC}2K${fitWidth(line(current.step, status), width())}`);
   };
 
   return (event) => {
     const step = { ...event };
+    header();
     if (event.phase === "start") {
       stopTimer();
       current = { step, started: now() };
@@ -161,8 +197,7 @@ export function createProgress({
     current = null;
     const prefix = live ? `\r${ESC}2K` : "";
     if (event.phase === "done") {
-      const tail = event.kind === "repair" ? "" : findingsText(event.findings ?? 0, event.unverified ?? 0);
-      stdout.write(`${prefix}${line(step, style.green(`done in ${elapsed}`), tail)}\n`);
+      stdout.write(`${prefix}${line(step, style.green(`done in ${elapsed}`), findingsText(event))}\n`);
     } else if (event.phase === "fail") {
       stdout.write(`${prefix}${line(step, style.red(`failed after ${elapsed}`))}\n`);
     }

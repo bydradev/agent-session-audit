@@ -6,7 +6,7 @@
 import os from "node:os";
 import { redactText } from "./redact.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
-import { createStyle, formatDuration, formatNumber, padVisible, shortTokens } from "./terminal.mjs";
+import { cleanText, createStyle, formatDuration, formatNumber, padVisible, shortTokens } from "./terminal.mjs";
 
 /** The two token figures, labelled the same way everywhere they appear. */
 export const TOKEN_LABELS = Object.freeze({
@@ -71,8 +71,10 @@ function spreadText(spread) {
   return `${spread.events} events cited, ${shortTokens(spread.distance)} tokens apart (at ${shortTokens(first)} and ${shortTokens(last)})`;
 }
 
+// Model output is untrusted: redact it, drop control characters (so it cannot
+// drive the terminal) and fold it onto one line.
 function safe(text) {
-  return redactText(String(text ?? ""), { homeDir: os.homedir() }).text.replace(/\s+/g, " ").trim();
+  return cleanText(redactText(String(text ?? ""), { homeDir: os.homedir() }).text.replace(/\s+/g, " ")).trim();
 }
 
 function shorten(text, max) {
@@ -181,7 +183,7 @@ export function summaryText({
     ];
     const max = Math.max(1, ...rows.map((row) => row.count));
     out.push("");
-    out.push(`  ${style.bold("Found at each context size")}`);
+    out.push(`  ${style.bold("Found at each context size")}  ${style.dim("(sizes: one request, estimated)")}`);
     for (const row of rows) {
       const size = row.tokens ? `${shortTokens(row.tokens)} tokens` : "";
       out.push(

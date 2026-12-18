@@ -466,16 +466,21 @@ function iso(ms) {
  * a branch it created) over any local branch commit in that span.
  * base: the newest commit reachable from head that is older than the
  * session's first event, i.e. where the work started.
+ * Without a commit older than the session, base falls back to head's parent
+ * (earlier commits of the session are then left out of the diff, and the
+ * note says so); when head is the repository's first commit there is no base.
  * Without a session commit both are null: the diff is then the working tree
- * against HEAD.
+ * against HEAD. `note` explains any of these cases for the person.
+ *
+ * `clues` (from sessionClues) can be passed instead of `events`.
  *
  * @returns {Promise<{ repo: string|null, base: object|null, head: object|null,
- *   baseReason: string, headReason: string }>}
+ *   baseReason: string, headReason: string, note: string }>}
  */
-export async function inferRevisions({ repoPath, events, slackMs = HOUR_MS }) {
+export async function inferRevisions({ repoPath, events, clues: given, slackMs = HOUR_MS }) {
   const repo = await gitToplevel(repoPath);
-  if (!repo) return { repo: null, base: null, head: null, baseReason: '', headReason: '' };
-  const clues = sessionClues(events);
+  if (!repo) return { repo: null, base: null, head: null, baseReason: '', headReason: '', note: '' };
+  const clues = given ?? sessionClues(events);
   const named = await resolveCommits(repo, [...clues.hashes, ...clues.branches]);
   const hasSpan = clues.start !== null;
   const inSpan = (commit) =>
@@ -497,12 +502,14 @@ export async function inferRevisions({ repoPath, events, slackMs = HOUR_MS }) {
       base: null,
       head: null,
       baseReason: '',
-      headReason: 'no commit from the session was found; the diff will be the working tree against HEAD',
+      headReason: 'no commit from the session was found',
+      note: 'No commit from the session was found, so the diff will be the working tree against HEAD.',
     };
   }
 
   let baseSha = '';
   let baseReason = '';
+  let note = '';
   if (hasSpan) {
     baseSha = (await runGit(repo, ['rev-list', '-n', '1', `--before=${iso(clues.start)}`, head.sha])).trim();
     if (baseSha) baseReason = 'the last commit before the session started';
@@ -512,17 +519,25 @@ export async function inferRevisions({ repoPath, events, slackMs = HOUR_MS }) {
     if (parent) {
       baseSha = parent.sha;
       baseReason = "the head commit's parent";
+      note = hasSpan
+        ? "No commit older than the session was found, so the base is the head commit's parent: any earlier commits made during the session are left out of the diff."
+        : "The session has no timestamps, so the base is the head commit's parent: any earlier commits of the session are left out of the diff.";
     }
   }
   const [base, headInfo] = await Promise.all([
     baseSha ? describeRevision(repo, baseSha) : null,
     describeRevision(repo, head.sha),
   ]);
+  if (!base) {
+    note =
+      "The head is the repository's first commit, so there is no base commit: the diff will be the working tree against HEAD, not the session's commits. Give a base to change that.";
+  }
   return {
     repo,
     base,
     head: headInfo,
-    baseReason: base ? baseReason : 'no commit before the session was found',
+    baseReason: base ? baseReason : "none: the head is the repository's first commit",
     headReason,
+    note,
   };
 }

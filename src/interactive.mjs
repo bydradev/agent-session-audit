@@ -1,13 +1,31 @@
 // Interactive prompts, with node:readline/promises only (no dependency).
 //
 // Everything is injectable through the io object the CLI already takes:
-//   io.ask(question) -> answer   a fake question/answer function for tests
+//   io.ask(question) -> answer   a fake question/answer function for tests;
+//                                null means end of input (Ctrl-D)
 //   io.stdin, io.stdout         the streams a real prompt reads and writes
 //   io.isTTY                    overrides the terminal detection
 // Without a TTY (and without io.ask) createPrompter returns null and callers
 // use their documented default instead of waiting for input that cannot come.
+//
+// Ctrl-C or Ctrl-D at a prompt, or input that ends, cancels the run with a
+// CancelledError (exit 130) instead of a stack trace. A readline interface is
+// open only while a question is asked, so between questions (during a Savant
+// call) the terminal is not in raw mode and Ctrl-C stops the process.
 
 import readline from "node:readline/promises";
+import { AuditError } from "./errors.mjs";
+
+/** The person cancelled at a prompt (Ctrl-C, Ctrl-D or end of input). */
+export class CancelledError extends AuditError {
+  constructor() {
+    super("Cancelled.", { exitCode: 130 });
+    this.name = "CancelledError";
+    this.cancelled = true;
+  }
+}
+
+const MAX_ATTEMPTS = 5;
 
 /** True when a prompt can be asked: an injected ask function, or a TTY on both ends. */
 export function isInteractive(io = {}) {
@@ -18,43 +36,103 @@ export function isInteractive(io = {}) {
   return Boolean(input.isTTY && output.isTTY);
 }
 
+/** Ask one question on a fresh readline interface, closed again before returning. */
+function askOnce(input, output, question) {
+  return new Promise((resolve, reject) => {
+    if (input.readableEnded || input.destroyed) {
+      reject(new CancelledError());
+      return;
+    }
+    const rl = readline.createInterface({ input, output });
+    let settled = false;
+    const finish = (error, answer) => {
+      if (settled) return;
+      settled = true;
+      rl.removeListener("close", onClose);
+      rl.close();
+      if (error) reject(error);
+      else resolve(answer);
+    };
+    const onClose = () => finish(new CancelledError());
+    rl.on("close", onClose);
+    rl.on("SIGINT", () => finish(new CancelledError()));
+    rl.question(question).then(
+      (answer) => finish(null, answer),
+      () => finish(new CancelledError()),
+    );
+  });
+}
+
 /**
  * A prompter over io.ask, or node:readline/promises on a TTY; null when
- * neither is available. `close()` releases the readline interface.
+ * neither is available. `say(text)` writes a line to the prompt's output.
  */
 export function createPrompter(io = {}) {
+  const output = io.stdout ?? process.stdout;
+  const say = (text) => output.write(`${text}\n`);
   if (typeof io.ask === "function") {
     return {
-      ask: async (question) => String((await io.ask(question)) ?? ""),
+      ask: async (question) => {
+        const answer = await io.ask(question);
+        if (answer === null) throw new CancelledError();
+        return String(answer ?? "");
+      },
+      say,
       close() {},
     };
   }
   if (!isInteractive(io)) return null;
-  const rl = readline.createInterface({
-    input: io.stdin ?? process.stdin,
-    output: io.stdout ?? process.stdout,
-  });
-  return { ask: (question) => rl.question(question), close: () => rl.close() };
+  const input = io.stdin ?? process.stdin;
+  return { ask: (question) => askOnce(input, output, question), say, close() {} };
 }
 
-/** Ask a yes/no question. An empty answer takes `defaultAnswer`. */
+/** Ask a yes/no question. An empty answer takes `defaultAnswer`; anything else but y/n asks again. */
 export async function askYesNo(prompter, question, { defaultAnswer = false } = {}) {
   if (!prompter) return defaultAnswer;
   const hint = defaultAnswer ? "[Y/n]" : "[y/N]";
-  const answer = (await prompter.ask(`${question} ${hint} `)).trim().toLowerCase();
-  if (answer === "") return defaultAnswer;
-  return answer === "y" || answer === "yes";
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const answer = (await prompter.ask(`${question} ${hint} `)).trim().toLowerCase();
+    if (answer === "") return defaultAnswer;
+    if (answer === "y" || answer === "yes") return true;
+    if (answer === "n" || answer === "no") return false;
+    prompter.say?.("  Please answer y or n.");
+  }
+  throw new AuditError("no valid answer; answer y or n");
 }
 
 /**
  * Ask for one of several choices. `choices` is
- * [{ value, keys: ["m", "md"], label }]; an unknown or empty answer takes
- * `defaultChoice`.
+ * [{ value, keys: ["m", "md"], label }]; an empty answer takes
+ * `defaultChoice`, an unknown one asks again with the valid answers.
  */
 export async function askChoice(prompter, question, choices, { defaultChoice } = {}) {
   if (!prompter) return defaultChoice;
-  const answer = (await prompter.ask(question)).trim().toLowerCase();
-  if (answer === "") return defaultChoice;
-  const choice = choices.find((item) => item.value === answer || item.keys.includes(answer));
-  return choice ? choice.value : defaultChoice;
+  const valid = choices.map((item) => item.keys[0] ?? item.value).join(", ");
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const answer = (await prompter.ask(question)).trim().toLowerCase();
+    if (answer === "") return defaultChoice;
+    const choice = choices.find((item) => item.value === answer || item.keys.includes(answer));
+    if (choice) return choice.value;
+    prompter.say?.(`  Please answer one of: ${valid}.`);
+  }
+  throw new AuditError(`no valid answer; answer one of: ${valid}`);
+}
+
+/**
+ * Ask for a number from 1 to `count`. Empty takes `defaultValue`; an answer in
+ * `extra` (such as "m" or "none") is returned as is; anything else asks again
+ * and says what is valid.
+ */
+export async function askNumber(prompter, question, count, { defaultValue = 1, extra = [] } = {}) {
+  const range = count === 1 ? "1" : count === 2 ? "1 or 2" : `a number from 1 to ${count}`;
+  const valid = `${range}${extra.length ? `, or ${extra.join(" or ")}` : ""}`;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const answer = (await prompter.ask(question)).trim().toLowerCase();
+    if (answer === "") return defaultValue;
+    if (extra.includes(answer)) return answer;
+    const value = Number(answer);
+    if (/^\d+$/.test(answer) && value >= 1 && value <= count) return value;
+    prompter.say?.(`  Please answer ${valid}.`);
+  }
+  throw new AuditError(`no valid answer; answer ${valid}`);
 }

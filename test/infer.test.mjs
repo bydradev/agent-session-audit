@@ -103,7 +103,7 @@ test("no commit during the session means the working tree against HEAD", async (
     const result = await inferRevisions({ repoPath: repo, events: events(["a", "b"]) });
     assert.equal(result.head, null);
     assert.equal(result.base, null);
-    assert.match(result.headReason, /working tree against HEAD/);
+    assert.match(result.note, /working tree against HEAD/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -146,5 +146,36 @@ test("the demo fixture's base and head are found from its session", async () => 
     assert.equal(result.base.sha, fixture.commits.base);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("without a commit older than the session the base is head's parent, and the note says what is left out", async () => {
+  const { repo, commit } = makeRepo();
+  try {
+    const first = commit("a.txt", "feat: early in the session", T0 + 5 * 60_000);
+    const named = commit("b.txt", "feat: later", T0 + 10 * 60_000);
+    const result = await inferRevisions({ repoPath: repo, events: events(["go", `[main ${named.slice(0, 7)}] feat: later`], T0, 15 * 60_000) });
+    assert.equal(result.head.sha, named);
+    assert.equal(result.base.sha, first);
+    assert.match(result.note, /earlier commits made during the session are left out of the diff/);
+
+    const untimed = await inferRevisions({ repoPath: repo, clues: { hashes: [named.slice(0, 7)], branches: [], start: null, end: null } });
+    assert.equal(untimed.base.sha, first);
+    assert.match(untimed.note, /no timestamps.*left out of the diff/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("a session whose commit is the repository's first has no base, with a note", async () => {
+  const { repo, commit } = makeRepo();
+  try {
+    const only = commit("a.txt", "feat: first", T0 + 60_000);
+    const result = await inferRevisions({ repoPath: repo, events: events(["a", "b"]) });
+    assert.equal(result.head.sha, only);
+    assert.equal(result.base, null);
+    assert.match(result.note, /no base commit: the diff will be the working tree against HEAD/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
   }
 });

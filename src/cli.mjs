@@ -275,6 +275,12 @@ export async function main(argv, io = {}) {
     const result = await runAudit(options, runIo);
     return result.exitCode;
   } catch (error) {
+    if (error?.cancelled) {
+      // Ctrl-C or Ctrl-D at a prompt: one line, no stack. The prompt line may
+      // still hold the cursor, so start on a fresh line.
+      stderr.write(`\n${error.message}\n`);
+      return error.exitCode ?? 130;
+    }
     if (error instanceof AuditError || Number.isInteger(error?.exitCode)) {
       stderr.write(`agent-session-audit: ${error.message}\n`);
       return error.exitCode ?? 2;

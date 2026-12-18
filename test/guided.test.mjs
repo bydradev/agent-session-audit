@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -167,16 +167,34 @@ test("--demo quick twice in a row uses a fresh temporary directory each time", a
   }
 });
 
-test("--demo large runs the 200K and 1M comparison (dry run: packs, no call)", async () => {
+test("--demo large runs the whole session and the 200K and 1M cuts against the server", async () => {
   const root = mkdtempSync(join(tmpdir(), "guided-root-"));
+  const subq = await fakeSubq();
   try {
     const stdout = sink();
-    const code = await main(["--demo", "large", "--dry-run"], { stdout, stderr: sink(), env: {}, tmpDir: root });
+    const code = await main(["--demo", "large", "--base-url", subq.baseUrl, "--format", "none"], {
+      stdout,
+      stderr: sink(),
+      env: KEY_ENV,
+      tmpDir: root,
+    });
     assert.equal(code, 0, stdout.text);
-    const estimate = Number(stdout.text.match(/Pack: ([\d,]+) tokens \(One request, estimated\)/)[1].replace(/,/g, ""));
-    assert.ok(estimate > 3_000_000 && estimate < 3_400_000, String(estimate));
+    // Regression: a dry run returned before the comparison, so it was never exercised.
+    assert.equal(subq.requests.length, 3);
+    const sizes = subq.requests.map((request) => request.messages[1].content.length);
+    assert.ok(sizes[0] > sizes[2] && sizes[2] > sizes[1], `full, then 200K, then 1M: ${sizes}`);
+    assert.match(stdout.text, /Savant calls \(sizes: one request, estimated\)/);
+    assert.match(stdout.text, /Reading the whole session +3\.\d\dM tokens +done in/);
+    assert.match(stdout.text, /Reading the first 200K .* done in/);
+    assert.match(stdout.text, /Reading the first 1M .* done in/);
+    assert.match(stdout.text, /Found at each context size  \(sizes: one request, estimated\)/);
+    assert.match(stdout.text, /Whole session +3\.\d\dM tokens/);
+    assert.match(stdout.text, /First 1M +1\.\d\dM tokens/);
+    assert.match(stdout.text, /First 200K +2\d\dK tokens/);
+    assert.match(stdout.text, /330 +All calls, measured/);
     assert.deepEqual(readdirSync(root), []);
   } finally {
+    subq.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -214,44 +232,95 @@ function ompSession(cwd, texts, start = "2026-03-01T10:00:00Z") {
   return `${lines.join("\n")}\n`;
 }
 
-test("sessions are listed largest first, with tokens, the fit flag and a mark over 1M", async () => {
+function metadataPadding(bytes) {
+  // Storage records the parser drops: they count in the file size only.
+  const line = JSON.stringify({ type: "custom", data: "m".repeat(9_000) });
+  return `${Array.from({ length: Math.ceil(bytes / line.length) }, () => line).join("\n")}\n`;
+}
+
+function listingHome() {
   const home = mkdtempSync(join(tmpdir(), "guided-home-"));
+  const project = join(home, ".omp", "agent", "sessions", "-Users-you-work");
+  mkdirSync(project, { recursive: true });
+  const write = (name, text, day) => {
+    const file = join(project, `2026-01-0${day}T00-00-00-000Z_${name}.jsonl`);
+    writeFileSync(file, text);
+    const when = new Date(Date.UTC(2026, 0, day));
+    utimesSync(file, when, when);
+  };
+  write("small", ompSession("/Users/you/work/small", ["hi", "ok"]), 4);
+  write("big", ompSession("/Users/you/work/big", ["x".repeat(3_300_000), "ok"]), 1);
+  write("mid", ompSession("/Users/you/work/mid", ["y".repeat(40_000), "ok"]), 2);
+  // 3.6 MB of metadata around a short conversation: about 1.1M tokens by
+  // file size, but about 1.5K tokens once the metadata is dropped.
+  write("padded", ompSession("/Users/you/work/padded", ["s".repeat(4000)]) + metadataPadding(3_600_000), 3);
+  return home;
+}
+
+test("listed sizes come from the parsers: large first, with fits, may not fit, over and a mark over 1M", async () => {
+  const home = listingHome();
   try {
-    const project = join(home, ".omp", "agent", "sessions", "-work-proj");
-    mkdirSync(project, { recursive: true });
-    writeFileSync(join(project, "2026-01-01T00-00-00-000Z_small.jsonl"), ompSession("/work/small", ["hi", "ok"]));
-    writeFileSync(join(project, "2026-01-02T00-00-00-000Z_big.jsonl"), ompSession("/work/big", ["x".repeat(3_300_000), "ok"]));
-    writeFileSync(join(project, "2026-01-03T00-00-00-000Z_mid.jsonl"), ompSession("/work/mid", ["y".repeat(40_000), "ok"]));
     const stdout = sink();
     const found = await searchSessions({ search: "omp", homeDir: home, maxContext: 1_050_000, stdout });
     const rows = stdout.text.split("\n").filter((line) => /^ +\d+\. /.test(line));
-    assert.equal(rows.length, 3);
-    assert.match(rows[0], /^ +1\. +\d{4}-\d\d-\d\d  OMP +big +1\.03M \* +may not fit$/);
-    assert.match(rows[1], /^ +2\. .* mid +12\.6K +fits$/);
-    assert.match(rows[2], /^ +3\. .* small +\d+ +fits$/);
-    assert.match(stdout.text, /1,050,000 limit/);
+    assert.equal(rows.length, 4);
+    // Packs to about 1.03M: over a 1,050,000 limit less the response reserve.
+    assert.match(rows[0], /^ +1\. +2026-01-01  OMP +big +1\.03M \* +over$/);
+    assert.match(rows[1], /^ +2\. +2026-01-02  OMP +mid +1[23](\.\d)?K +fits$/);
+    // Regression: 1.1M tokens by file size used to read "may not fit" and get
+    // the over-1M mark; parsed, it is about 1.5K tokens and fits.
+    assert.match(rows[2], /^ +3\. +2026-01-03  OMP +padded +1\.\dK +fits$/);
+    assert.match(rows[3], /^ +4\. .* small +\d+ +fits$/);
+    assert.match(stdout.text, /est\. tokens +1,050,000 limit/);
+    assert.match(stdout.text, /est\. tokens: one request, estimated from the transcript/);
     assert.match(stdout.text, /\* over 1M tokens/);
-    assert.match(stdout.text, /3 session\(s\), 1 over 1M tokens/);
-    assert.match(stdout.text, /estimated from file size/);
-    // Without a terminal the largest is chosen; the listing never shows the full cwd.
-    assert.equal(found.selected[0].repository, "big");
-    assert.equal(found.selected[0].long, true);
-    assert.equal(found.selected[0].fits, false);
-    assert.doesNotMatch(stdout.text, /\/work\/big/);
+    assert.match(stdout.text, /4 session\(s\)/);
+    // Without a terminal the newest session is picked, as before; its line has no token figure.
+    assert.equal(found.selected[0].repository, "small");
+    assert.match(stdout.text, /Auditing the newest session: 2026-01-04  OMP  small\n/);
+    assert.doesNotMatch(stdout.text, /\/Users\/you\/work/);
+    // The listing pass kept the clues for working out base and head.
+    assert.equal(typeof found.selected[0].clues.start, "number");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
-test("formatRuns marks long sessions and says how many are not shown", () => {
-  const run = (tokens, fits) => ({ tokens, fits, long: tokens > 1_000_000, label: "Claude Code", repository: "r", mtimeMs: 0 });
-  const text = formatRuns([run(2_500_000, true), run(900_000, true)], { maxContext: 4_000_000, hidden: 3 });
+test("a session close to the limit may not fit, and one too large to parse gets a rough size", async () => {
+  const home = listingHome();
+  try {
+    const { estimateRun } = await import("../src/search.mjs");
+    const found = await searchSessions({ search: "omp", homeDir: home, maxContext: 4_000_000, stdout: sink() });
+    const big = found.entries[0].runs.find((run) => run.repository === "big");
+    // About 1.03M tokens against a limit of 1,150,000 less the reserve: inside the 5% margin.
+    const close = estimateRun({ ...big, estimated: null }, { maxContext: 1_150_000 });
+    assert.equal(close.fit, "may not fit");
+    assert.equal(estimateRun({ ...big, estimated: null }, { maxContext: 4_000_000 }).fit, "fits");
+    const huge = estimateRun({ ...big, estimated: null, bytes: 300 * 1024 * 1024, fileTokens: 98_000_000 }, { maxContext: 4_000_000 });
+    assert.equal(huge.estimated, "rough");
+    assert.equal(huge.fit, "may not fit");
+    assert.equal(huge.long, true);
+    assert.match(formatRuns([huge]), /~34\.3M \* +may not fit/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("formatRuns marks long sessions, continues numbering on later pages and cleans control characters", () => {
+  const run = (tokens, fit) => ({ tokens, fit, estimated: "parsed", long: tokens > 1_000_000, label: "Claude Code", repository: "r", mtimeMs: 0 });
+  const text = formatRuns([run(2_500_000, "fits"), run(900_000, "fits")], { maxContext: 4_000_000, hidden: 3 });
   assert.match(text, /4M limit/);
   assert.match(text, /1\. +1970-01-01  Claude Code +r +2\.5M \* +fits/);
   assert.match(text, /2\. .* 900K +fits/);
-  assert.match(text, /… 3 smaller session\(s\) not shown/);
+  assert.match(text, /… 3 smaller session\(s\) not shown yet/);
   assert.match(text, /\* over 1M tokens/);
-  assert.doesNotMatch(formatRuns([run(10, true)]), /over 1M tokens/);
+  assert.doesNotMatch(formatRuns([run(10, "fits")]), /over 1M tokens/);
+  const page = formatRuns([run(10, "over")], { offset: 20, header: false });
+  assert.match(page, /^ +21\. .* over$/m);
+  assert.doesNotMatch(page, /est\. tokens/);
+  const hostile = formatRuns([{ ...run(10, "fits"), repository: "evil\x1b]0;title\x07\x1b[31mred\x9b" }]);
+  assert.doesNotMatch(hostile, /[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+  assert.match(hostile, /evil\]0;title\[31mred/);
 });
 
 function gitRepo() {
@@ -379,5 +448,148 @@ test("--quiet prints only the one-line summary, with both token labels", async (
     assert.doesNotMatch(stdout.text, /Reading the whole session/);
   } finally {
     subq.close();
+  }
+});
+
+test("cancelling at a demo prompt exits 130 and removes the demo directory", async () => {
+  const root = mkdtempSync(join(tmpdir(), "guided-root-"));
+  try {
+    // Demo, quick, then end of input at "Continue?".
+    const answers = ["1", "1", null];
+    const stderr = sink();
+    const code = await main([], { ask: async () => answers.shift(), stdout: sink(), stderr, env: KEY_ENV, tmpDir: root });
+    assert.equal(code, 130);
+    assert.equal(stderr.text, "\nCancelled.\n");
+    assert.deepEqual(readdirSync(root), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Ctrl-C during a demo call removes the demo directory and exits 130", async () => {
+  const root = mkdtempSync(join(tmpdir(), "guided-root-"));
+  const { EventEmitter } = await import("node:events");
+  const fakeProcess = new EventEmitter();
+  const exits = [];
+  fakeProcess.exit = (code) => exits.push(code);
+  try {
+    const stderr = sink();
+    const ask = async (question) => {
+      // The person presses Ctrl-C while the run is in progress.
+      if (/Continue/.test(question)) fakeProcess.emit("SIGINT");
+      return "n";
+    };
+    await main(["--demo", "quick"], { ask, stdout: sink(), stderr, env: KEY_ENV, tmpDir: root, process: fakeProcess });
+    assert.deepEqual(exits, [130]);
+    assert.match(stderr.text, /Cancelled\./);
+    assert.deepEqual(readdirSync(root), []);
+    assert.equal(fakeProcess.listenerCount("SIGINT"), 0, "the handler is removed after the run");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("own session: the key is checked before any question (except with --dry-run)", async () => {
+  const { ask, asked } = scripted("2");
+  const stderr = sink();
+  const code = await main([], { ask, stdout: sink(), stderr, env: {} });
+  assert.equal(code, 2);
+  assert.equal(asked.length, 1, "only the guided choice was asked");
+  assert.match(stderr.text, /SUBQ_API_KEY is not set/);
+});
+
+test("own session: choosing none ends with a message and exit 0", async () => {
+  const home = listingHome();
+  try {
+    const { ask } = scripted("2", "y", "n", "n", "n", "n", "none");
+    const stdout = sink();
+    const stderr = sink();
+    const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr, env: {} });
+    assert.equal(code, 0);
+    assert.match(stdout.text, /Nothing audited\. Run agent-session-audit again to choose another session or the demo\./);
+    assert.equal(stderr.text, "");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session: no sessions found ends with a guided message, not the usage error", async () => {
+  const home = mkdtempSync(join(tmpdir(), "guided-home-"));
+  try {
+    const { ask } = scripted("2", "y", "y", "y", "y", "y");
+    const stdout = sink();
+    const stderr = sink();
+    const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr, env: {} });
+    assert.equal(code, 2);
+    assert.match(stdout.text, /No sessions found in the folders searched/);
+    assert.match(stdout.text, /agent-session-audit <session\.jsonl>/);
+    assert.equal(stderr.text, "");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session: past the first 20 with m, and an invalid answer is asked again", async () => {
+  const home = mkdtempSync(join(tmpdir(), "guided-home-"));
+  try {
+    const project = join(home, ".omp", "agent", "sessions", "-Users-you-work");
+    mkdirSync(project, { recursive: true });
+    for (let index = 1; index <= 22; index += 1) {
+      const name = `s${String(index).padStart(2, "0")}`;
+      writeFileSync(join(project, `2026-01-01T00-00-00-000Z_${name}.jsonl`), ompSession(`/Users/you/work/${name}`, ["z".repeat(200 * index)]));
+    }
+    // Own sessions, OMP only, an invalid answer, more, then #22 (the smallest);
+    // its cwd is not a repository here, so no repository.
+    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "abc", "m", "22", "");
+    const stdout = sink();
+    const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr: sink(), env: {} });
+    assert.equal(code, 0, stdout.text);
+    assert.match(asked[6], /Audit which session\? 1-20, m for more, or none \[1\]/);
+    assert.match(stdout.text, /Please answer a number from 1 to 20, or m or none\./);
+    assert.match(stdout.text, /… 2 smaller session\(s\) not shown yet/);
+    assert.match(stdout.text, /^ +22\. .* s01 /m);
+    assert.match(asked[8], /Audit which session\? 1-22, or none \[1\]/);
+    assert.match(stdout.text, /Auditing: 2026-\d\d-\d\d  OMP  s01\n/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session: the current directory is used when the session's cwd is not here but the name matches", async () => {
+  const { repo, base, head } = gitRepo();
+  const { basename } = await import("node:path");
+  const home = homeWithSession(`/Users/you/elsewhere/${basename(repo)}`, ["fix it", `[main ${head.slice(0, 7)}] done`]);
+  try {
+    const { ask } = scripted("2", "y", "n", "n", "n", "n", "");
+    const stdout = sink();
+    const code = await main(["--dry-run"], { ask, homeDir: home, cwd: repo, stdout, stderr: sink(), env: {} });
+    assert.equal(code, 0, stdout.text);
+    assert.match(stdout.text, /Repository  .*\(the current directory\)/);
+    assert.match(stdout.text, new RegExp(`Base        ${base.slice(0, 7)}`));
+    assert.match(stdout.text, new RegExp(`Head        ${head.slice(0, 7)}`));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session: a session that made the repository's first commit says there is no base", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "guided-root-commit-"));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_AUTHOR_DATE: "2026-03-01T10:01:30Z", GIT_COMMITTER_DATE: "2026-03-01T10:01:30Z" };
+  execFileSync("git", ["-C", repo, "init", "-q", "--initial-branch=main"], { env });
+  writeFileSync(join(repo, "AGENTS.md"), "Run the tests.\n");
+  execFileSync("git", ["-C", repo, "-c", "commit.gpgsign=false", "add", "."], { env });
+  execFileSync("git", ["-C", repo, "-c", "commit.gpgsign=false", "commit", "-qm", "feat: first"], { env });
+  const home = homeWithSession(repo, ["start a project", "made the first commit"]);
+  try {
+    const { ask } = scripted("2", "y", "n", "n", "n", "n", "");
+    const stdout = sink();
+    const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr: sink(), env: {} });
+    assert.equal(code, 0, stdout.text);
+    assert.match(stdout.text, /Base        none  \(none: the head is the repository's first commit\)/);
+    assert.match(stdout.text, /Note: The head is the repository's first commit, so there is no base commit: the diff will be the working tree against HEAD/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }
 });

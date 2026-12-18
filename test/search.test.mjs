@@ -168,10 +168,12 @@ test("interactive: a yes searches a CLI and a no does not", async () => {
       stderr: stderrNo,
       env: {},
     });
+    // Guided: no usage error, a message that says what to do next.
     assert.equal(codeNo, 2);
     assert.doesNotMatch(stdoutNo.text, /proj/);
     assert.match(stdoutNo.text, /not searched/);
-    assert.match(stderrNo.text, /no session files/);
+    assert.match(stdoutNo.text, /No sessions found in the folders searched\. Run agent-session-audit again and choose the demo/);
+    assert.equal(stderrNo.text, "");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

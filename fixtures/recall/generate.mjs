@@ -773,6 +773,12 @@ test('cart total rounds half up', () => {
 });
 `;
 
+/** The fixture repository's two commit subjects. */
+export const COMMIT_SUBJECTS = Object.freeze({
+  base: 'chore: seed acme-widgets fixture',
+  head: 'fix: round money totals half up',
+});
+
 function buildRepo(outDir) {
   const repo = join(outDir, 'repo');
   mkdirSync(repo, { recursive: true });
@@ -820,7 +826,7 @@ function buildRepo(outDir) {
   // `--window base..head` audit keeps every event.
   const baseDate = new Date(BASE_TIME - 60_000).toISOString();
   git(['add', '-A'], { GIT_AUTHOR_DATE: baseDate, GIT_COMMITTER_DATE: baseDate });
-  git(['commit', '--quiet', '--no-gpg-sign', '-m', 'chore: seed acme-widgets fixture'], {
+  git(['commit', '--quiet', '--no-gpg-sign', '-m', COMMIT_SUBJECTS.base], {
     GIT_AUTHOR_DATE: baseDate,
     GIT_COMMITTER_DATE: baseDate,
   });
@@ -832,14 +838,14 @@ function buildRepo(outDir) {
 
   const headDate = new Date(BASE_TIME + (clockTick + 60) * 1000).toISOString();
   git(['add', '-A'], { GIT_AUTHOR_DATE: headDate, GIT_COMMITTER_DATE: headDate });
-  git(['commit', '--quiet', '--no-gpg-sign', '-m', 'fix: round money totals half up'], {
+  git(['commit', '--quiet', '--no-gpg-sign', '-m', COMMIT_SUBJECTS.head], {
     GIT_AUTHOR_DATE: headDate,
     GIT_COMMITTER_DATE: headDate,
   });
 
   const base = git(['rev-list', '--max-parents=0', 'HEAD']).trim();
   const head = git(['rev-parse', 'HEAD']).trim();
-  return { base, head };
+  return { base, head, baseSubject: COMMIT_SUBJECTS.base, headSubject: COMMIT_SUBJECTS.head };
 }
 
 // ---------------------------------------------------------------------------

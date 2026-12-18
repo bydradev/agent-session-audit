@@ -196,29 +196,49 @@ to run it and exits 2 instead of waiting for input.
   temp directory; the audit takes that repository and those commits, `large`
   adds the comparison, and the directory is removed afterwards unless the
   person keeps it (`--keep-demo`).
-- Own session: `src/search.mjs` asks per CLI, then lists every session found,
-  largest first, with estimated tokens from file size, the fit flag and a mark
-  over 1M tokens. For the chosen session, `inferRevisions` in `src/repo.mjs`
+- Own session: `src/search.mjs` asks per CLI, then lists the sessions found,
+  largest first, in pages of 20 (`m` for the next page; numbering continues).
+  Pages are cut by file size; the rows of a page are then read with the
+  transcript parsers (`estimateRuns`) and ordered by the estimated size of one
+  request without rules or diff, with a fit state (`fits`; `may not fit` within
+  5% of the limit or when the file is over 256 MiB and only a rough ratio of
+  its size is shown; `over`) and a mark over 1M tokens. Without a terminal
+  (`--search`) the newest session is audited. That pass also keeps each row's
+  commit hashes, branches and time span, so the chosen session is not parsed
+  again to work out its commits. For the chosen session, `inferRevisions` in `src/repo.mjs`
   takes the session's cwd (or the current directory when it is a checkout of
   a repository with the same name), the session's time span, and the commit
   hashes and created branches the transcript names, and checks each against
   the repository with git: head is the newest commit made during the session
   (between the first event and an hour after the last), preferring one the
   transcript names; base is the newest commit reachable from head that is
-  older than the first event. Without a session commit the diff is the working
-  tree against HEAD. The result is shown and can be confirmed or changed.
+  older than the first event, else head's parent (the note says earlier
+  session commits are then left out), else none when head is the first commit.
+  Without a session commit, or without a base, the diff is the working tree
+  against HEAD, and a note says so. The result is shown and can be confirmed
+  or changed.
+
+A readline interface is open only while a question is asked, so the terminal
+is not in raw mode during a Savant call and Ctrl-C stops the process (the
+demo removes its directory on SIGINT). Ctrl-C, Ctrl-D or ended input at a
+question is a `CancelledError`: "Cancelled." and exit 130, no stack.
 
 ## Terminal output
 
 `runAudit` reports each Savant call through an optional `io.onProgress`
 callback (`start`, `done`, `fail`, and `skip` for a comparison cut that the
 whole session already fits). `src/terminal.mjs` turns those into one ticking
-line per call on a terminal, or plain `started`/`done` lines otherwise.
+line per call on a terminal (clipped to its width), or plain `started`/`done`
+lines when the output is not a terminal or `TERM=dumb`. A header line says the
+sizes are one request, estimated. Findings sent to the repair call are counted
+on the repair line, so the lines add up to the summary. Text from the model or
+a transcript (rules, explanations, commands, repository names, commit
+subjects) is stripped of control characters before it is printed.
 
 After the run, `src/summary.mjs` prints the findings by type and severity, the
 findings found at each context size as bars, each finding with the distance
 in estimated tokens between its cited events (their positions in the packed
-request), the time, the cost and the two token figures, always labelled:
+request), the time, the cost and the two token figures, labelled:
 "One request, estimated" (the full request's estimate) and "All calls,
 measured" (the API's `usage` across every call). `--quiet` prints only a one-
 line summary with the same labels. Colour is used only when the output stream

@@ -75,8 +75,9 @@ test("progress on a terminal ticks one line and replaces it when done", () => {
   clock.advance(149_000);
   progress({ phase: "done", kind: "audit", arm: null, run: 1, runs: 1, estimate: 3_166_800, findings: 5, unverified: 0 });
   assert.match(out.text, /done in 2m 41s.* 5 findings\n$/);
-  // No newline until the call is done: the running line is rewritten in place.
-  assert.equal(out.text.split("\n").length, 2);
+  // A header, then no newline until the call is done: the running line is rewritten in place.
+  assert.match(out.text, /^\x1b\[2m  Savant calls \(sizes: one request, estimated\)\x1b\[22m\n/);
+  assert.equal(out.text.split("\n").length, 3);
   const before = out.text;
   clock.advance(5000);
   assert.equal(out.text, before, "the timer stops when the call is done");
@@ -92,7 +93,7 @@ test("progress without a terminal prints plain lines with no escape codes", () =
   progress({ phase: "start", kind: "audit", arm: 200_000, run: 1, runs: 1, estimate: 200_000 });
   progress({ phase: "fail", kind: "audit", arm: 200_000, run: 1, runs: 1, estimate: 200_000 });
   progress({ phase: "skip", kind: "audit", arm: 2_000_000, runs: 1, reason: "the whole session is 19,533 estimated tokens" });
-  const lines = out.text.trimEnd().split("\n");
+  const lines = out.text.trimEnd().split("\n").slice(1);
   assert.equal(lines.length, 5);
   assert.match(lines[0], /^  Reading the first 1M +1M tokens +started$/);
   assert.match(lines[1], /^  Reading the first 1M +1M tokens +done in 48s +1 finding$/);
@@ -214,4 +215,56 @@ test("the one-line summary labels both token figures", () => {
     line,
     "1 overstated_claim; One request, estimated: 3,166,800 tokens; All calls, measured: 4,952,887 tokens; $0.00; 1.5 s; 0 unverified",
   );
+});
+
+test("with TERM=dumb progress prints plain lines, never cursor codes", () => {
+  const out = stream({ tty: true });
+  const clock = fakeClock();
+  const progress = createProgress({ stdout: out, env: { TERM: "dumb" }, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+  progress({ phase: "start", kind: "audit", arm: null, run: 1, runs: 1, estimate: 100 });
+  clock.advance(3000);
+  progress({ phase: "done", kind: "audit", arm: null, run: 1, runs: 1, estimate: 100, findings: 1 });
+  assert.doesNotMatch(out.text, ESCAPE);
+  assert.doesNotMatch(out.text, /\r/);
+  assert.match(out.text, /started\n.*done in 3s +1 finding\n$/);
+});
+
+test("the ticking line is clipped to the terminal width so it can be redrawn", () => {
+  const out = stream({ tty: true });
+  out.columns = 40;
+  const clock = fakeClock();
+  const progress = createProgress({ stdout: out, env: {}, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+  progress({ phase: "start", kind: "audit", arm: null, run: 1, runs: 1, estimate: 3_166_800 });
+  clock.advance(2000);
+  const redraws = out.text.split("\r\x1b[2K").slice(1);
+  assert.ok(redraws.length >= 2);
+  for (const line of redraws) assert.ok(line.length <= 39, JSON.stringify(line));
+});
+
+test("findings sent to the repair call are counted on the repair line, so the lines add up", () => {
+  const out = stream();
+  const clock = fakeClock();
+  const progress = createProgress({ stdout: out, env: {}, now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+  progress({ phase: "start", kind: "audit", arm: null, run: 1, runs: 1, estimate: 100 });
+  progress({ phase: "done", kind: "audit", arm: null, run: 1, runs: 1, estimate: 100, findings: 4, unverified: 0, toRepair: 1 });
+  progress({ phase: "start", kind: "repair", arm: null, run: 1, runs: 1 });
+  progress({ phase: "done", kind: "repair", arm: null, run: 1, runs: 1, repaired: 1 });
+  assert.match(out.text, /Reading the whole session .*done in 0s +4 findings, 1 to repair\n/);
+  assert.match(out.text, /Repairing ambiguous quotes .*done in 0s +1 more finding verified\n/);
+});
+
+test("control characters from model output never reach the terminal", () => {
+  const packed = packRequest({ rules: [], events });
+  const hostile = "\x1b]0;owned\x07\x1b[2J\x9bbad";
+  const text = summaryText({
+    verified: [item({ type: "skipped_check", rule: `rule ${hostile}`, missing_check: `npm test ${hostile}` })],
+    unverified: [],
+    events,
+    packed,
+    usage: {},
+    stream: stream(),
+    env: {},
+  });
+  assert.doesNotMatch(text, /[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+  assert.match(text, /rule \]0;owned\[2Jbad/);
 });
