@@ -289,7 +289,8 @@ test("an answer whose keys arrive in the same read as its Enter is not taken (it
     await tick();
     assert.match(terminal.text, /Type your answer after the question appears\./, question);
     assert.equal(terminal.text.split(question).length - 1, 2, `${question} is drawn again`);
-    // Typed key by key after the prompt: taken.
+    // Typed key by key after the redrawn prompt (and its 200 ms): taken.
+    clock += 1000;
     await typeKeys(terminal.input, typedAnswer === 2 ? "2\r" : typedAnswer ? "y\r" : "n\r");
     assert.equal(await answer, typedAnswer, question);
     prompter.close();
@@ -298,12 +299,15 @@ test("an answer whose keys arrive in the same read as its Enter is not taken (it
 
 test("a pasted answer and its Enter in one read is not taken either, and nor is a second line in that read", async () => {
   const terminal = fakeTerminal();
-  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true });
+  let clock = 0;
+  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true, now: () => clock });
   const answer = askYesNo(prompter, "Continue?", { defaultAnswer: null });
   while (!terminal.text.includes("Continue? [y/n] ")) await tick();
+  clock += 1000;
   terminal.input.write("n\ry\r");
   await tick();
   assert.equal(terminal.text.split("Type your answer after the question appears.").length - 1, 2);
+  clock += 1000;
   await typeKeys(terminal.input, "n\r");
   assert.equal(await answer, false);
   prompter.close();
@@ -345,5 +349,59 @@ test("after the second whole-line refusal at a prompt it says how to proceed, ke
   assert.equal(count("Continue? [y/n] "), 4);
   terminal.input.write("\x03");
   await assert.rejects(answer, CancelledError);
+  prompter.close();
+});
+
+test("keys that arrive within 200 ms of the prompt (Linux delivers a pending partial line then) are refused when Enter comes later", async () => {
+  for (const [question, ask, early, later, expected] of [
+    ["Continue? [y/n] ", (prompter) => askYesNo(prompter, "Continue?", { defaultAnswer: null, ignoreMs: 200 }), "y", "n", false],
+    ["Continue? [Y/n] ", (prompter) => askYesNo(prompter, "Continue?", { defaultAnswer: true, ignoreMs: 200 }), "y", "y", true],
+    ["Audit which session? ", (prompter) => askNumber(prompter, "Audit which session? ", 3, { defaultValue: null }), "1", "3", 3],
+  ]) {
+    const terminal = fakeTerminal();
+    let clock = 0;
+    const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true, now: () => clock });
+    const answer = ask(prompter);
+    answer.catch(() => {});
+    while (!terminal.text.includes(question)) await tick();
+    // Typed before the question, shown right after the prompt is drawn.
+    clock += 20;
+    terminal.input.write(early);
+    await tick();
+    // Enter alone, as its own read, well after the window: still refused.
+    clock += 1000;
+    terminal.input.write("\r");
+    await tick();
+    assert.equal(terminal.text.split("Type your answer after the question appears.").length - 1, 1, question);
+    assert.equal(terminal.text.split(question).length - 1, 2, `${question} is drawn again, empty`);
+    assert.doesNotMatch(terminal.text, /must be typed key by key/, "the whole-line help is not for this");
+    // Typed after the redrawn prompt's window, key by key: taken.
+    clock += 1000;
+    await typeKeys(terminal.input, `${later}\r`);
+    assert.equal(await answer, expected, question);
+    prompter.close();
+  }
+});
+
+test("each redraw starts the 200 ms window again", async () => {
+  const terminal = fakeTerminal();
+  let clock = 0;
+  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true, now: () => clock });
+  const answer = askYesNo(prompter, "Continue?", { defaultAnswer: null });
+  answer.catch(() => {});
+  while (!terminal.text.includes("Continue? [y/n] ")) await tick();
+  clock += 1000;
+  await typeKeys(terminal.input, "x\r"); // not y or n: asked again with a new prompt
+  while (terminal.text.split("Continue? [y/n] ").length - 1 < 2) await tick();
+  clock += 50;
+  terminal.input.write("y");
+  await tick();
+  clock += 1000;
+  terminal.input.write("\r");
+  await tick();
+  assert.match(terminal.text, /Type your answer after the question appears\./);
+  clock += 1000;
+  await typeKeys(terminal.input, "y\r");
+  assert.equal(await answer, true);
   prompter.close();
 });

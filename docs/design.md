@@ -341,20 +341,24 @@ discarded, exactly:
   reach the listener first; then anything still in the stream's buffer is
   read and dropped.
 - Keys typed before a question without Enter are not delivered while no
-  question is open, so nothing can drop them. What happens next depends on
-  the platform. On macOS (checked on a pty) the terminal holds them until
-  Enter and they arrive with it, in the same read, so the rule below refuses
-  the answer. On Linux (a reviewer's probe in a container) they are
-  delivered when readline switches the terminal to raw mode and appear after
-  the prompt (`Continue? [y/n] y`) as if typed there; Enter then takes what
-  is shown. That is accepted: the person sees the answer before pressing
-  Enter. For the questions with no default or a 200 ms window ("Continue?", own session
-  or demo, and "Audit which session?"), `askOnce` with `typed: true` notes
-  per read whether the line was empty when the read started (a listener
-  prepended to `data`, reading `rl.line`). A non-empty line completed by a
-  read that started on an empty line, or after another line in the same
-  read, is dropped with "Type your answer after the question appears." and
-  the prompt is drawn again. A typed answer arrives key by key and is taken;
+  question is open, so nothing can drop them then. At the questions with no
+  default or a 200 ms window ("Continue?", own session or demo, and "Audit
+  which session?") consent means typed after the question appears, on every
+  platform, so `askOnce` with `typed: true` refuses them when they arrive.
+  Where they arrive depends on the platform:
+  - macOS (checked on a pty): the terminal holds them until Enter and
+    delivers them in the same read as the Enter. A listener prepended to
+    `data` notes per read whether `rl.line` was empty when the read started;
+    a non-empty line completed by a read that started on an empty line, or
+    after another line in the same read, is refused.
+  - Linux (a reviewer's probe in a container): they are delivered when
+    readline switches the terminal to raw mode, right after the prompt is
+    drawn. The same listener marks the line when any character other than
+    Enter arrives within `EARLY_MS` (200 ms) of the prompt being drawn
+    (injectable clock); when that line completes with any characters, it is
+    refused, even if Enter comes later in a read of its own.
+  A refused line gets "Type your answer after the question appears." and the
+  prompt is drawn again, empty; each redraw starts the 200 ms again. A typed answer arrives key by key and is taken;
   a pasted `y⏎` is refused, which is acceptable for these prompts. An empty
   line is not affected by this rule. Refusals do not count towards the
   attempt limit, so a front-end that sends each line in one write (tmux

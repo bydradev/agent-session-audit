@@ -42,20 +42,9 @@ export function isInteractive(io = {}) {
   return Boolean(input.isTTY && output.isTTY);
 }
 
-/**
- * Ask one question on a fresh readline interface, closed again before
- * returning. An answer line that arrives within `ignoreMs` of the prompt
- * being drawn is discarded and the prompt is drawn again: nobody reads and
- * answers that fast, so it was typed before the question was seen.
- *
- * With `typed: true` an answer line whose characters all arrived in the same
- * read as its Enter is discarded too, with a hint, and the prompt is drawn
- * again. Keys typed before the question without Enter stay in the terminal's
- * line buffer, where nothing can discard them, and arrive together with the
- * next Enter; a typed answer arrives key by key. A pasted "y⏎" is rejected
- * as well, which is acceptable for the questions that use this.
- */
 export const TYPE_AFTER_PROMPT = "  Type your answer after the question appears.";
+// Characters arriving this soon after a prompt is drawn were typed before it.
+export const EARLY_MS = 200;
 // Shown once, after the second refusal at a prompt: some front-ends (Emacs
 // shell-mode, tmux send-keys, some mobile SSH keyboards) send a whole line in
 // one write and are refused every time. They are still refused; this says
@@ -65,6 +54,22 @@ export const TYPED_ONLY_HELP =
   "  To run without this question, pass session files with --yes (agent-session-audit <session.jsonl> --yes),\n" +
   "  or for the demo: agent-session-audit --demo quick|large --yes";
 
+/**
+ * Ask one question on a fresh readline interface, closed again before
+ * returning. An answer line that arrives within `ignoreMs` of the prompt
+ * being drawn is discarded and the prompt is drawn again: nobody reads and
+ * answers that fast, so it was typed before the question was seen.
+ *
+ * With `typed: true` consent means typed after the question appears, so a
+ * line is refused with a hint and the prompt drawn again when either
+ * - all its characters arrived in the same read as its Enter (macOS holds
+ *   keys typed before the question until Enter, then delivers them in one
+ *   read; a paste or a front-end that sends whole lines does the same), or
+ * - any of its characters arrived within EARLY_MS of the prompt being drawn
+ *   (Linux delivers a pending partial line when readline switches the
+ *   terminal to raw mode, so it shows up right after the prompt).
+ * Each redraw starts the windows again.
+ */
 function askOnce(input, output, question, { ignoreMs = 0, typed = false, now = Date.now } = {}) {
   return new Promise((resolve, reject) => {
     if (input.readableEnded || input.destroyed) {
@@ -77,9 +82,14 @@ function askOnce(input, output, question, { ignoreMs = 0, typed = false, now = D
     // that started on an empty line (or after another line in the same read)
     // was not typed key by key after the prompt.
     const chunk = { startedEmpty: false, linesDone: 0 };
-    const onData = () => {
+    // Set when characters other than Enter arrive within EARLY_MS of the
+    // prompt being drawn; the line they belong to is refused.
+    let early = false;
+    let drawnAt = 0;
+    const onData = (data) => {
       chunk.startedEmpty = rl.line === "";
       chunk.linesDone = 0;
+      if (now() - drawnAt < EARLY_MS && /[^\r\n]/.test(String(data))) early = true;
     };
     if (typed) input.prependListener("data", onData);
     let refusals = 0;
@@ -97,23 +107,30 @@ function askOnce(input, output, question, { ignoreMs = 0, typed = false, now = D
     rl.on("close", onClose);
     rl.on("SIGINT", () => finish(new CancelledError()));
     rl.setPrompt(question);
-    const shownAt = now();
+    const draw = () => {
+      drawnAt = now();
+      early = false;
+      rl.prompt();
+    };
     rl.on("line", (line) => {
       const sameRead = typed && line !== "" && (chunk.startedEmpty || chunk.linesDone > 0);
+      const typedEarly = typed && line !== "" && early;
       chunk.linesDone += 1;
-      if (now() - shownAt < ignoreMs) {
-        rl.prompt();
+      if (now() - drawnAt < ignoreMs) {
+        draw();
         return;
       }
-      if (sameRead) {
-        refusals += 1;
+      if (sameRead || typedEarly) {
+        // The one-time help is for front-ends that send whole lines.
+        if (sameRead) refusals += 1;
         output.write(`${TYPE_AFTER_PROMPT}\n`);
-        if (refusals === 2) output.write(`${TYPED_ONLY_HELP}\n`);
-        rl.prompt();
+        if (sameRead && refusals === 2) output.write(`${TYPED_ONLY_HELP}\n`);
+        draw();
         return;
       }
       finish(null, line);
     });
+    drawnAt = now();
     rl.prompt();
   });
 }
