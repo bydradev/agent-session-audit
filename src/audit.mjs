@@ -24,8 +24,11 @@ import { buildReport, sessionBytesLine, sessionSummary } from "./report.mjs";
 import { askChoice, askYesNo } from "./interactive.mjs";
 import { buildHtml, defaultHtmlPath } from "./html.mjs";
 import { oneLineSummary, summaryText, TOKEN_LABELS } from "./summary.mjs";
+import { createStyle, shortTokens } from "./terminal.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
+/** "1 file", "3 files", "1,234 events". */
+const plural = (count, one, many = `${one}s`) => `${nf.format(count)} ${count === 1 ? one : many}`;
 
 // Reports hold redacted excerpts of the session, so only the owner may read
 // them. `mode` applies only when the file is created, so an existing file is
@@ -145,11 +148,14 @@ export function assertDiffComplete(diff) {
   return diff;
 }
 
-function printStats(io, { stats, session, redactions, packed, context, skipped = [] }) {
-  const out = io.stdout;
+// After a run these lines follow the summary, dimmed (plain without colour);
+// --dry-run prints them as its whole output, undimmed.
+function printStats(io, { stats, session, redactions, packed, context, skipped = [], dim = false }) {
+  const style = createStyle(io.stdout, io.env);
+  const out = { write: (text) => io.stdout.write(dim ? `${style.dim(text.replace(/\n$/, ""))}\n` : text) };
   out.write(
-    `Session: ${nf.format(stats.files)} file(s), ${nf.format(stats.events)} events, ` +
-      `${nf.format(stats.references)} repeated output(s) referenced; ${sessionBytesLine(session)}\n`,
+    `Session: ${plural(stats.files, "file")}, ${plural(stats.events, "event")}, ` +
+      `${plural(stats.references, "repeated output")} referenced; ${sessionBytesLine(session)}\n`,
   );
   out.write(
     `Redactions: ${nf.format(redactions.total)}` +
@@ -166,14 +172,14 @@ function printStats(io, { stats, session, redactions, packed, context, skipped =
       (packed.droppedEvents ? `, ${nf.format(packed.droppedEvents)} left out by narrowing` : "") +
       `, limit ${nf.format(context.maxContext)}\n`,
   );
-  if (context.rulesBytes) out.write(`Rules: ${nf.format(context.rulesBytes)} bytes from ${context.ruleFiles} file(s)\n`);
-  if (context.diffBytes) out.write(`Diff: ${nf.format(context.diffBytes)} bytes over ${context.diffFiles} file(s)\n`);
+  if (context.rulesBytes) out.write(`Rules: ${nf.format(context.rulesBytes)} bytes from ${plural(context.ruleFiles, "file")}\n`);
+  if (context.diffBytes) out.write(`Diff: ${nf.format(context.diffBytes)} bytes over ${plural(context.diffFiles, "file")}\n`);
   if (context.verbose) {
     for (const [key, text] of Object.entries(packed.sections ?? {})) {
       out.write(`  ${key}: ${nf.format(estimateTokens(byteLength(text)))} estimated tokens\n`);
     }
   }
-  if (skipped.length) out.write(`Skipped: ${nf.format(skipped.length)} non-transcript file(s), ${nf.format(skipped.reduce((sum, file) => sum + file.bytes, 0))} bytes, in child session folders\n`);
+  if (skipped.length) out.write(`Skipped: ${plural(skipped.length, "non-transcript file")}, ${nf.format(skipped.reduce((sum, file) => sum + file.bytes, 0))} bytes, in child session folders\n`);
 }
 
 function prText(pr) {
@@ -202,34 +208,86 @@ function redactContext(context, homeDir) {
   return { rules, diff: diff.text, pr: { title: title.text, body: body.text }, counts };
 }
 
+/** "1M", "1M and 200K", "1M, 500K and 200K". */
+function listBudgets(budgets) {
+  const labels = budgets.map((budget) => shortTokens(budget));
+  return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}` : labels.join("");
+}
+
+/**
+ * The calls a run plans: the whole session, then each comparison cut that is
+ * smaller than the session (largest first), each `runs` times. A cut at least
+ * as large as the transcript is skipped and sends nothing.
+ */
+export function planCalls({ packed, cuts = [], runs = 1, repair = true }) {
+  const sent = cuts.filter((cut) => !cut.skipped);
+  const auditCalls = runs * (1 + sent.length);
+  const expectedTokens = runs * (packed.estimate + sent.reduce((sum, cut) => sum + cut.pack.estimate, 0));
+  return {
+    auditCalls,
+    // A repair call goes only with an audit call whose quotes were ambiguous,
+    // so at most one per audit call. Its size depends on the candidate events
+    // (capped only by --max-context), so the figure with repair calls is a
+    // rough guide that assumes each is as large as its audit request, and
+    // counts input only: not a maximum.
+    repairCalls: repair ? auditCalls : 0,
+    expectedTokens,
+    withRepairTokens: repair ? expectedTokens * 2 : expectedTokens,
+    sentBudgets: sent.map((cut) => cut.budget),
+    skippedBudgets: cuts.filter((cut) => cut.skipped).map((cut) => cut.budget),
+  };
+}
+
+/** The "Requests:" and "Tokens:" lines of the preview, without the indent. */
+export function planLines({ plan, runs = 1, estimate, maxContext }) {
+  const cuts = plan.sentBudgets.length ? listBudgets(plan.sentBudgets) : null;
+  let what;
+  if (runs > 1) {
+    what = cuts
+      ? `${nf.format(runs)} runs each of the whole session and the ${plan.sentBudgets.length === 1 ? "cut" : "cuts"} to ${cuts}`
+      : `${nf.format(runs)} runs of the whole session`;
+  } else {
+    what = cuts ? `the whole session, then cut to ${cuts}` : "the whole session";
+  }
+  const skipped = plan.skippedBudgets.length
+    ? `; no cut to ${listBudgets(plan.skippedBudgets)}, the whole session is smaller`
+    : "";
+  const requests =
+    `Requests: ${nf.format(plan.auditCalls)} (${what}${skipped})` +
+    (plan.repairCalls ? `, plus up to ${plural(plan.repairCalls, "repair call")}` : "");
+  const total =
+    `about ${shortTokens(plan.expectedTokens)} across all calls, estimated` +
+    (plan.repairCalls ? `; about ${shortTokens(plan.withRepairTokens)} if every call needs a repair call (input only)` : "");
+  const one = `${nf.format(estimate)} (${TOKEN_LABELS.request}); limit ${nf.format(maxContext)} per request - fits`;
+  return { requests, tokens: [`Tokens: ${total}`, `        ${one}`] };
+}
+
 // What will be sent, before it is sent. Only asked when a prompt can be shown;
 // --yes skips it and a non-interactive run proceeds.
-async function confirmAudit({ options, io, packed, stats, files, context }) {
+async function confirmAudit({ options, io, packed, files, context, plan }) {
   if (options.yes || !io.prompter) return true;
   const out = io.stdout;
+  const lines = planLines({ plan, runs: options.runs, estimate: packed.estimate, maxContext: options.maxContext });
   out.write(`\nAbout to send to ${options.model} at ${options.baseUrl}:\n`);
-  out.write(`  Files:  ${nf.format(files.length)} transcript file(s)\n`);
+  out.write(`  Files:  ${plural(files.length, "transcript file")}\n`);
   out.write(`  Events: ${nf.format(packed.includedEvents)} of ${nf.format(packed.totalEvents)} included\n`);
-  const arms = 1 + (options.compare ? options.compareBudgets.length : 0);
-  const perRequest = options.repair ? 2 : 1;
-  const requests = options.runs * arms * perRequest;
-  out.write(
-    `  Requests: at most ${nf.format(requests)} (${nf.format(options.runs)} run(s) x ${nf.format(arms)} arm(s)${options.repair ? ", plus one repair call each" : ""})\n`,
-  );
-  out.write(`  Tokens: ${nf.format(packed.estimate)} (${TOKEN_LABELS.request}); at most ${nf.format(packed.estimate * requests)} across all calls, estimated; limit ${nf.format(options.maxContext)} per request - fits\n`);
-  out.write(`  Rules:  ${nf.format(context.rules.bytes)} bytes from ${nf.format(context.rules.files.length)} file(s)\n`);
-  out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${nf.format(context.diff.files.length)} file(s)\n`);
+  out.write(`  ${lines.requests}\n`);
+  for (const line of lines.tokens) out.write(`  ${line}\n`);
+  out.write(`  Rules:  ${nf.format(context.rules.bytes)} bytes from ${plural(context.rules.files.length, "file")}\n`);
+  out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${plural(context.diff.files.length, "file")}\n`);
   // Consent to send. For the person's own session there is no default: only
   // a typed y sends. The invented demo keeps the default yes. Either way an
   // answer within 200 ms of the prompt is discarded as type-ahead.
   return askYesNo(io.prompter, "Continue?", { defaultAnswer: options.inventedSession === true ? true : null, ignoreMs: 200 });
 }
 
-// Asked after the summary on a terminal when no output flag was given; any of
-// --html, --open, --format, --out or --json means the caller already decided.
+// Asked after the summary on a terminal. --open already decided (open it).
+// --html only says to write the file, so the question still decides whether
+// to open it. --format, --out and --json are scripted output choices and skip
+// it as before.
 async function askOpenReport({ options, io }) {
-  if (!io.prompter || options.html || options.open || options.format || options.outGiven || options.jsonPath) return false;
-  return askYesNo(io.prompter, "Open the report in the browser?", { defaultAnswer: true });
+  if (!io.prompter || options.open || options.format || options.outGiven || options.jsonPath) return false;
+  return askYesNo(io.prompter, "Open the report in your browser?", { defaultAnswer: true });
 }
 
 // md, json, both or none. --format and --out/--json answer without a prompt;
@@ -544,7 +602,7 @@ export async function runAudit(options, io) {
       },
     });
     if (windowed.dropped) {
-      io.stdout.write(`Window: ${nf.format(windowed.dropped)} event(s) outside the commit window left out\n`);
+      io.stdout.write(`Window: ${plural(windowed.dropped, "event")} outside the commit window left out\n`);
     }
     return { exitCode: 0, estimate: packed.estimate };
   }
@@ -555,7 +613,23 @@ export async function runAudit(options, io) {
       "SUBQ_API_KEY is not set. Export it, or run the CLI with the key in its environment; it is never read from a file in the repository.",
     );
   }
-  if (!(await confirmAudit({ options, io, packed, stats, files, context }))) {
+  // The comparison cuts are packed before the preview, so it can show what
+  // each will send; the run reuses these packs.
+  const transcriptTokens = estimateTokens(
+    redacted.events.reduce((bytes, event) => bytes + Buffer.byteLength(event.text ?? "", "utf8"), 0),
+  );
+  // Largest cut first, whatever order the flag gives: the 1M cut before the 200K cut.
+  const plannedCuts = options.compare
+    ? [...options.compareBudgets]
+        .sort((a, b) => b - a)
+        .map((budget) =>
+          budget >= transcriptTokens
+            ? { budget, skipped: true }
+            : { budget, pack: packRequest({ ...common, events: redacted.events, budget }) },
+        )
+    : [];
+  const plan = planCalls({ packed, cuts: plannedCuts, runs: options.runs, repair: options.repair });
+  if (!(await confirmAudit({ options, io, packed, files, context, plan }))) {
     io.stdout.write("Aborted: nothing was sent.\n");
     return { exitCode: 0, aborted: true };
   }
@@ -573,12 +647,8 @@ export async function runAudit(options, io) {
 
   const cuts = [];
   if (options.compare) {
-    const transcriptTokens = estimateTokens(
-      redacted.events.reduce((bytes, event) => bytes + Buffer.byteLength(event.text ?? "", "utf8"), 0),
-    );
-    // Largest cut first, whatever order the flag gives: the 1M cut before the 200K cut.
-    for (const budget of [...options.compareBudgets].sort((a, b) => b - a)) {
-      if (budget >= transcriptTokens) {
+    for (const { budget, skipped: cutSkipped, pack: cutPack } of plannedCuts) {
+      if (cutSkipped) {
         progress?.({
           phase: "skip",
           kind: "audit",
@@ -593,7 +663,6 @@ export async function runAudit(options, io) {
         });
         continue;
       }
-      const cutPack = packRequest({ ...common, events: redacted.events, budget });
       try {
         const cut = await runMany({
           packed: cutPack,
@@ -676,7 +745,22 @@ export async function runAudit(options, io) {
     findingsDropped: full.findingsDropped,
     homeDir: os.homedir(),
   });
+  const summary = {
+    verified: full.verified,
+    unverified: full.unverified,
+    comparison,
+    events: redacted.events,
+    packed,
+    estimate: packed.estimate,
+    usage: totalUsage,
+    costUSD,
+    durationMs,
+  };
+  if (options.quiet) io.stdout.write(`${oneLineSummary(summary)}\n`);
+  else io.stdout.write(summaryText({ ...summary, stream: io.stdout, env: io.env }));
   if (!options.quiet) {
+    // What was read and sent, below the result: reference detail, dimmed.
+    io.stdout.write("\n");
     printStats(io, {
       stats,
       session,
@@ -691,21 +775,9 @@ export async function runAudit(options, io) {
         diffFiles: context.diff.files.length,
         verbose: options.verbose,
       },
+      dim: true,
     });
   }
-  const summary = {
-    verified: full.verified,
-    unverified: full.unverified,
-    comparison,
-    events: redacted.events,
-    packed,
-    estimate: packed.estimate,
-    usage: totalUsage,
-    costUSD,
-    durationMs,
-  };
-  if (options.quiet) io.stdout.write(`${oneLineSummary(summary)}\n`);
-  else io.stdout.write(summaryText({ ...summary, stream: io.stdout, env: io.env }));
   const openAnswer = await askOpenReport({ options, io });
   let htmlPath = null;
   if (options.html || options.open || openAnswer) {

@@ -1,6 +1,7 @@
 // The end-of-run summary a person can read without opening the report:
 // findings by type and severity, the comparison as small bars, each finding
-// in one or two lines with how far apart its cited events are, the two token
+// in one or two lines with how far apart its cited events are (from 1K
+// tokens apart), the two token
 // figures (always labelled), time and cost.
 
 import os from "node:os";
@@ -69,10 +70,15 @@ export function evidenceSpread(finding, offsets) {
   return { events: ids.length, positions: [first, last], distance: last - first };
 }
 
-function spreadText(spread) {
+// Below this many estimated tokens apart, the distance between cited events
+// says nothing worth reading and is left out.
+export const MIN_SHOWN_DISTANCE = 1000;
+
+export function spreadText(spread) {
   if (spread.positions.length === 0) return "cites rules or the diff only";
   const [first, last] = spread.positions;
-  if (spread.distance === 0) return `1 event cited, ${shortTokens(first)} tokens into the request`;
+  if (spread.events === 1) return `1 event cited, ${shortTokens(first)} tokens into the request`;
+  if (spread.distance < MIN_SHOWN_DISTANCE) return `${spread.events} events cited`;
   return `${spread.events} events cited, ${shortTokens(spread.distance)} tokens apart (at ${shortTokens(first)} and ${shortTokens(last)})`;
 }
 
