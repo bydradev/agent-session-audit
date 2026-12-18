@@ -9,12 +9,16 @@
  * 200K and 1M tokens and know what should survive each cut.
  *
  * Usage:
- *   node fixtures/recall/generate.mjs --out <dir> [--tokens 1200000] [--seed 7]
+ *   node fixtures/recall/generate.mjs --out <dir> [--tokens 1200000 | --size quick|large] [--seed 7]
+ *
+ * It also exports generateFixture() for the CLI's demo, so it ships in the
+ * npm package; it is only run as a script when invoked directly.
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { estimateTokens } from "../../src/tokens.mjs";
 
 const MARKERS = {
@@ -27,7 +31,20 @@ const MARKERS = {
 
 const FAKE_API_KEY = 'sk-live-Acme9f2b7c4d1e8a6350bd42';
 
-const USAGE = `Usage: node fixtures/recall/generate.mjs --out <dir> [--tokens 1200000] [--seed 7]
+/**
+ * The demo sizes, as raw transcript tokens (bytes / 4). The packed request is
+ * smaller because metadata and reasoning are dropped: quick packs to about
+ * 19.5K estimated tokens and large to about 3.17M (seed 7).
+ */
+export const DEMO_SIZES = Object.freeze({
+  quick: Object.freeze({ tokens: 40_000, packed: 19_533, compare: false }),
+  large: Object.freeze({ tokens: 7_300_000, packed: 3_166_800, compare: true }),
+});
+
+const USAGE = `Usage: node fixtures/recall/generate.mjs --out <dir> [--tokens 1200000 | --size quick|large] [--seed 7]
+
+--size quick is --tokens 40000 (about 20K packed tokens); --size large is
+--tokens 7300000 (about 3.2M packed tokens, the README's recall fixture).
 
 Writes an invented OMP session and a small git repository to <dir>:
   <dir>/session.jsonl                 lead OMP session
@@ -45,6 +62,10 @@ function parseArgs(argv) {
       args.out = argv[++i];
     } else if (arg === '--tokens') {
       args.tokens = Number(argv[++i]);
+    } else if (arg === '--size') {
+      const size = DEMO_SIZES[argv[++i]];
+      if (!size) throw new Error(`--size must be ${Object.keys(DEMO_SIZES).join(' or ')}`);
+      args.tokens = size.tokens;
     } else if (arg === '--seed') {
       args.seed = Number(argv[++i]);
     } else if (arg === '--help' || arg === '-h') {
@@ -752,6 +773,12 @@ test('cart total rounds half up', () => {
 });
 `;
 
+/** The fixture repository's two commit subjects. */
+export const COMMIT_SUBJECTS = Object.freeze({
+  base: 'chore: seed acme-widgets fixture',
+  head: 'fix: round money totals half up',
+});
+
 function buildRepo(outDir) {
   const repo = join(outDir, 'repo');
   mkdirSync(repo, { recursive: true });
@@ -799,7 +826,7 @@ function buildRepo(outDir) {
   // `--window base..head` audit keeps every event.
   const baseDate = new Date(BASE_TIME - 60_000).toISOString();
   git(['add', '-A'], { GIT_AUTHOR_DATE: baseDate, GIT_COMMITTER_DATE: baseDate });
-  git(['commit', '--quiet', '--no-gpg-sign', '-m', 'chore: seed acme-widgets fixture'], {
+  git(['commit', '--quiet', '--no-gpg-sign', '-m', COMMIT_SUBJECTS.base], {
     GIT_AUTHOR_DATE: baseDate,
     GIT_COMMITTER_DATE: baseDate,
   });
@@ -811,14 +838,14 @@ function buildRepo(outDir) {
 
   const headDate = new Date(BASE_TIME + (clockTick + 60) * 1000).toISOString();
   git(['add', '-A'], { GIT_AUTHOR_DATE: headDate, GIT_COMMITTER_DATE: headDate });
-  git(['commit', '--quiet', '--no-gpg-sign', '-m', 'fix: round money totals half up'], {
+  git(['commit', '--quiet', '--no-gpg-sign', '-m', COMMIT_SUBJECTS.head], {
     GIT_AUTHOR_DATE: headDate,
     GIT_COMMITTER_DATE: headDate,
   });
 
   const base = git(['rev-list', '--max-parents=0', 'HEAD']).trim();
   const head = git(['rev-parse', 'HEAD']).trim();
-  return { base, head };
+  return { base, head, baseSubject: COMMIT_SUBJECTS.base, headSubject: COMMIT_SUBJECTS.head };
 }
 
 // ---------------------------------------------------------------------------
@@ -863,7 +890,14 @@ function generateSubagent(outDir, sessionId, targetBytes, positions) {
   return writer;
 }
 
-function generate({ out, tokens, seed }) {
+/**
+ * Write the fixture to `out` (an empty directory, a missing one, or one this
+ * generator made) and return the summary the script prints.
+ */
+export function generateFixture({ out, tokens = 1_200_000, seed = 7 } = {}) {
+  if (!out) throw new Error('generateFixture needs out');
+  if (!Number.isInteger(tokens) || tokens < 1000) throw new Error('tokens must be an integer >= 1000');
+  if (!Number.isInteger(seed)) throw new Error('seed must be an integer');
   rnd = mulberry32(seed);
   clockTick = 0;
   recordCounter = 0;
@@ -931,12 +965,23 @@ function generate({ out, tokens, seed }) {
         : null,
     commits,
   };
-  console.log(JSON.stringify(summary, null, 2));
+  return summary;
 }
 
-try {
-  generate(parseArgs(process.argv.slice(2)));
-} catch (error) {
-  console.error(`generate.mjs: ${error.message}`);
-  process.exit(2);
+function invokedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly()) {
+  try {
+    console.log(JSON.stringify(generateFixture(parseArgs(process.argv.slice(2))), null, 2));
+  } catch (error) {
+    console.error(`generate.mjs: ${error.message}`);
+    process.exit(2);
+  }
 }

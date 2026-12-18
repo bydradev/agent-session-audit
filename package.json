@@ -12,7 +12,8 @@
   },
   "files": [
     "bin",
-    "src"
+    "src",
+    "fixtures/recall/generate.mjs"
   ],
   "engines": {
     "node": ">=20"

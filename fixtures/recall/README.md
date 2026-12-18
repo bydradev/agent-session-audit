@@ -12,8 +12,14 @@ node fixtures/recall/generate.mjs --out /tmp/recall-short --tokens 40000 --seed 
 ```
 
 `--out` is required. `--tokens` defaults to `1200000` and `--seed` to `7`.
-The generator prints a JSON summary with byte counts, record counts and the
-byte offset of every planted marker.
+`--size quick` is `--tokens 40000` (about 20K packed tokens) and `--size large`
+is `--tokens 7300000` (about 3.2M packed tokens); they are the CLI's two demo
+sizes. The generator prints a JSON summary with byte counts, record counts and
+the byte offset of every planted marker.
+
+The CLI's demo imports `generateFixture({ out, tokens, seed })` from this file,
+so it ships in the npm package; it only runs as a script when invoked
+directly.
 
 ## Output
 

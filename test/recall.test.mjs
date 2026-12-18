@@ -96,7 +96,7 @@ test("a dry-run audit of the recall fixture packs without an API call", async ()
     });
     assert.equal(code, 0, stdout.text);
     assert.match(stdout.text, /Session: 2 file\(s\)/);
-    assert.match(stdout.text, /Pack: [\d,]+ estimated tokens/);
+    assert.match(stdout.text, /Pack: [\d,]+ tokens \(One request, estimated\)/);
     assert.match(stdout.text, /Redactions:/);
     assert.match(stdout.text, /Diff: [\d,]+ bytes/);
   } finally {
@@ -149,6 +149,22 @@ test("filler does not turn the planted failing test green before the claim", () 
     assert.ok(failure > 0, "the planted failure exists");
     assert.ok(claim > failure, "the claim comes after the failure");
     assert.equal(text.slice(failure, claim).includes("# fail 0"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--size picks the demo sizes, and importing the generator runs nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "recall-size-"));
+  try {
+    const summary = JSON.parse(
+      execFileSync(process.execPath, [GENERATOR, "--out", dir, "--size", "quick"], { encoding: "utf8" }),
+    );
+    assert.equal(summary.requestedTokens, 40000);
+    const { DEMO_SIZES } = await import(GENERATOR);
+    assert.equal(DEMO_SIZES.quick.tokens, 40000);
+    assert.equal(DEMO_SIZES.large.tokens, 7300000);
+    assert.equal(DEMO_SIZES.large.compare, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -19,7 +19,7 @@ test("parses defaults", () => {
   assert.equal(options.leadOnly, false);
   assert.equal(options.dryRun, false);
   assert.equal(options.compare, false);
-  assert.deepEqual(options.compareBudgets, [200_000, 1_000_000]);
+  assert.deepEqual(options.compareBudgets, [1_000_000, 200_000]);
 });
 
 test("parses flags and a window", () => {
@@ -65,7 +65,7 @@ test("--help prints usage and exits 0", async () => {
 
 test("no sessions is an error", async () => {
   const stderr = sink();
-  const code = await main([], { stdout: sink(), stderr });
+  const code = await main(["--dry-run"], { stdout: sink(), stderr });
   assert.equal(code, 2);
   assert.match(stderr.text, /no session files/);
 });

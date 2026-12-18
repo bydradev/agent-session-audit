@@ -156,14 +156,16 @@ test("comparison mode calls once per budget and reports the lost findings", asyn
     assert.equal(subq.requests.length, 3);
     const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
     assert.equal(json.comparison.length, 2);
-    assert.equal(json.comparison[0].budget, 1);
-    assert.ok(json.comparison[0].lost.length >= 1);
+    // The cuts run largest first, whatever order the flag gives.
+    assert.deepEqual(json.comparison.map((cut) => cut.budget), [2, 1]);
+    const smallest = json.comparison.find((cut) => cut.budget === 1);
+    assert.ok(smallest.lost.length >= 1);
     assert.equal(json.calls, 3);
     // A 1-token cut keeps no event, so it stops where the first event starts.
-    assert.equal(json.comparison[0].includedEvents, 0);
-    assert.ok(json.comparison[0].endOffset > 0);
-    assert.ok(json.comparison[0].endOffset < json.pack.estimate);
-    assert.deepEqual(json.comparison[0].extraFindings, []);
+    assert.equal(smallest.includedEvents, 0);
+    assert.ok(smallest.endOffset > 0);
+    assert.ok(smallest.endOffset < json.pack.estimate);
+    assert.deepEqual(smallest.extraFindings, []);
     // Three calls at 100 prompt + 10 completion each.
     assert.deepEqual(
       { prompt: json.totalUsage.prompt_tokens, completion: json.totalUsage.completion_tokens },
@@ -342,6 +344,38 @@ test("one repair call fixes an ambiguous quote", async () => {
     assert.equal(json.totalUsage.total_tokens, 220);
     // The audit call and the repair call.
     assert.equal(json.calls, 2);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("a repair skipped because its prompt is too large is shown as skipped with the reason, not done", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const words = new Map();
+  for (const event of events) {
+    for (const word of new Set(event.text.split(/\s+/))) {
+      if (word.length >= 3) words.set(word, (words.get(word) ?? 0) + 1);
+    }
+  }
+  const [word] = [...words].filter(([, count]) => count >= 2 && count < events.length).sort((a, b) => b[1] - a[1])[0];
+  const cited = events.find((event) => !event.text.includes(word));
+  // The repair prompt repeats the finding's explanation; a long one makes the
+  // repair prompt larger than the context while the audit request fits.
+  const ambiguous = finding({ evidence: [{ event_id: cited.id, quote: word }], explanation: "x".repeat(400_000) });
+  const subq = await fakeSubq(() => [ambiguous]);
+  const progress = [];
+  try {
+    await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--max-context", "70000"], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+      onProgress: (event) => progress.push(event),
+    });
+    assert.equal(subq.requests.length, 1, "no repair call");
+    const repair = progress.filter((event) => event.kind === "repair");
+    assert.deepEqual(repair.map((event) => event.phase), ["start", "skip"]);
+    assert.match(repair[1].reason, /repair prompt is [\d,]+ estimated tokens, over the 70,000 context limit/);
   } finally {
     subq.close();
     rmSync(out, { recursive: true, force: true });

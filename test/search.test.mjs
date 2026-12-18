@@ -111,7 +111,8 @@ test("--search lists runs from all five CLIs and marks the unsupported ones", as
     assert.match(text, new RegExp(`^OpenCode \\(${state("opencode")}\\)$`, "m"));
     assert.match(text, new RegExp(`^Antigravity \\(${state("antigravity")}\\)$`, "m"));
     assert.match(text, /proj/);
-    assert.match(text, /fits/);
+    // Without a terminal nothing is listed or parsed: the newest run is audited.
+    assert.match(text, /Auditing the newest session: .*proj/);
     assert.match(text, /no transcript files under ~\/\.local\/share\/opencode/);
     assert.match(text, /no transcript files under ~\/\.gemini\/antigravity-cli/);
     assert.equal(found.selected.length, 1);
@@ -133,7 +134,8 @@ test("--search lists runs from all five CLIs and marks the unsupported ones", as
 test("interactive: a yes searches a CLI and a no does not", async () => {
   const home = fakeHome();
   try {
-    const yes = scripted("y", "n", "n", "n", "n");
+    // "2": one of my own sessions, then one question per CLI.
+    const yes = scripted("2", "y", "n", "n", "n", "n", "1");
     const stdout = sink();
     const code = await main(["--dry-run"], {
       isTTY: true,
@@ -146,14 +148,19 @@ test("interactive: a yes searches a CLI and a no does not", async () => {
     assert.equal(code, 0, stdout.text);
     assert.match(stdout.text, /proj/);
     assert.match(stdout.text, /Session: 2 file\(s\)/);
-    assert.equal(yes.asked.length, 5);
-    assert.match(yes.asked[0], /OMP/);
-    assert.match(yes.asked[1], /Claude Code/);
-    assert.match(yes.asked[2], /Codex/);
-    assert.match(yes.asked[3], /OpenCode/);
-    assert.match(yes.asked[4], /Antigravity/);
+    // The guided choice, five CLI questions, the session (no default, so
+    // its number is typed), then the repository check
+    // (the session's /work/proj is not a repository here, so it asks for a path).
+    assert.match(yes.asked[0], /Choose 1 or 2/);
+    assert.match(yes.asked[1], /OMP/);
+    assert.match(yes.asked[2], /Claude Code/);
+    assert.match(yes.asked[3], /Codex/);
+    assert.match(yes.asked[4], /OpenCode/);
+    assert.match(yes.asked[5], /Antigravity/);
+    assert.match(yes.asked[6], /^Audit which session\? 1, or none: $/);
+    assert.match(yes.asked[7], /Repository path/);
 
-    const no = scripted("n", "n", "n", "n", "n");
+    const no = scripted("2", "n", "n", "n", "n", "n");
     const stdoutNo = sink();
     const stderrNo = sink();
     const codeNo = await main(["--dry-run"], {
@@ -164,10 +171,12 @@ test("interactive: a yes searches a CLI and a no does not", async () => {
       stderr: stderrNo,
       env: {},
     });
+    // Guided: no usage error, a message that says what to do next.
     assert.equal(codeNo, 2);
     assert.doesNotMatch(stdoutNo.text, /proj/);
     assert.match(stdoutNo.text, /not searched/);
-    assert.match(stderrNo.text, /no session files/);
+    assert.match(stdoutNo.text, /No sessions found in the folders searched\. Run agent-session-audit again and choose the demo/);
+    assert.equal(stderrNo.text, "");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -200,7 +209,7 @@ test("a non-TTY run does not hang and does not search", async () => {
   const stdout = sink();
   const stderr = sink();
   const code = await Promise.race([
-    main([], { stdout, stderr }),
+    main(["--dry-run"], { stdout, stderr }),
     new Promise((_, reject) => setTimeout(() => reject(new Error("main hung")), 2000)),
   ]);
   assert.equal(code, 2);
@@ -268,8 +277,8 @@ test("--yes and --format run without prompts and control what is saved", async (
     });
     assert.equal(code, 1, stdout.text);
     assert.equal(asked.length, 0);
-    assert.match(stdout.text, /Top findings:/);
-    assert.match(stdout.text, /1\. rule_break \(major\): Do not skip the check/);
+    assert.match(stdout.text, /Findings/);
+    assert.match(stdout.text, /1\. major +rule_break: Do not skip the check/);
     assert.match(stdout.text, /Report not saved \(--format none\)/);
     assert.equal(existsSync(join(out, "audit.md")), false);
     assert.equal(existsSync(join(out, "audit.json")), false);
@@ -329,7 +338,7 @@ test("top findings are redacted before they reach the terminal", async () => {
       env: { SUBQ_API_KEY: "test-key" },
     });
     assert.equal(code, 1);
-    assert.match(stdout.text, /Top findings:/);
+    assert.match(stdout.text, /1\. major +rule_break: the key/);
     assert.equal(stdout.text.includes(leaked), false);
   } finally {
     subq.close();

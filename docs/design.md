@@ -213,8 +213,9 @@ finding is right; the report and the README say so.
 
 ## Comparison mode
 
-`--compare` repeats the audit with the events cut to 200K and 1M estimated
-tokens (prefix, at event boundaries) and lists the findings each cut lost
+`--compare` repeats the audit with the events cut to 1M and 200K estimated
+tokens (prefix, at event boundaries; `--compare-budgets`, default
+`1000000,200000`, and the cuts always run largest first) and lists the findings each cut lost
 relative to the full run. `--runs N` repeats every arm N times and merges the
 evidence-checked findings, recording how many runs reported each one, so the
 comparison compares like with like. It is the evidence for the long-context claim, so
@@ -289,11 +290,135 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 | `events` | `{ [event_id]: { offset, role, tool?, text } }` for every event a verified finding or a cut run's extra finding cites (evidence with a `source` names none; an unverified finding's citation is not trusted, so its events are left out). `offset` is the estimated token position of the event's line in the full request; `role` is `user`, `assistant`, `developer`, `system`, `tool call` or `tool result`; `text` is the redacted text that was sent | `src/report.mjs` (`citedEvents`), `src/pack.mjs` (`eventTokenOffset`) |
 | `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full) | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
 
+## Guided start
+
+`agent-session-audit` with no session arguments on a terminal runs
+`src/guided.mjs`: it asks whether to audit the invented demo or one of the
+person's own sessions. Without a terminal and without arguments it prints how
+to run it and exits 2 instead of waiting for input.
+
+- Demo (`--demo quick|large` without questions): `generateFixture` from
+  `fixtures/recall/generate.mjs` (shipped in the package) writes the session,
+  its repository and two commits into a fresh `mkdtemp` directory under the OS
+  temp directory; the audit takes that repository and those commits, `large`
+  adds the comparison, and the directory is removed afterwards unless the
+  person keeps it (`--keep-demo`).
+- Own session: `src/search.mjs` asks per CLI, then lists the sessions found,
+  largest first, in pages of 20 (`m` for the next page; numbering continues).
+  Pages are cut by file size; the rows of a page are then read with the
+  transcript parsers (`estimateRuns`) and ordered by the estimated size of one
+  request without rules or diff, with a fit state (`fits`; `may not fit` within
+  5% of the limit or when the file is over 256 MiB and only a rough ratio of
+  its size is shown; `over`) and a mark over 1M tokens. Without a terminal
+  (`--search`) the newest session is audited, with no listing and no
+  transcript read for one; on a terminal `--search` runs the same
+  own-session flow (`runOwnSession`) as the guided start, revisions included.
+  A repository with no commits yet (unborn HEAD) counts as no repository for
+  inference, and its working-tree diff is taken against the empty tree.
+  Commits with the same time are ordered by ancestry, so a child is head
+  rather than its parent. Everything git- or transcript-derived that is
+  printed before the audit (listing rows, commit subjects, paths) goes
+  through `safeLine`: the request's secret and home-directory redactor, with
+  control characters removed and whitespace folded onto one line. That pass also keeps each row's
+  commit hashes, branches and time span, so the chosen session is not parsed
+  again to work out its commits. For the chosen session, `inferRevisions` in `src/repo.mjs`
+  takes the session's cwd (or the current directory when it is a checkout of
+  a repository with the same name), the session's time span, and the commit
+  hashes and created branches the transcript names, and checks each against
+  the repository with git: head is the newest commit made during the session
+  (between the first event and an hour after the last), preferring one the
+  transcript names; base is the newest commit reachable from head that is
+  older than the first event, else head's parent (the note says earlier
+  session commits are then left out), else none when head is the first commit.
+  Without a session commit, or without a base, the diff is the working tree
+  against HEAD, and a note says so. The result is shown and can be confirmed
+  or changed.
+
+A readline interface is open only while a question is asked, so the terminal
+is not in raw mode during a Savant call and Ctrl-C stops the process (the
+demo removes its directory on SIGINT, SIGHUP, SIGTERM and on exit). What is
+discarded, exactly:
+
+- Between questions, every line the terminal delivers (in cooked mode it
+  delivers a line only when Enter is pressed) goes to a listener that
+  drops it. That includes keystrokes typed while
+  the event loop was blocked by synchronous work (redacting and packing
+  before "Continue?", the size estimates before "Audit which session?"):
+  before a question opens, `ask()` waits turns of the event loop, two at a
+  time, until two pass with no input (at most forty), so those keystrokes
+  reach the listener first; then anything still in the stream's buffer is
+  read and dropped.
+- Keys typed before a question without Enter are not delivered while no
+  question is open, so nothing can drop them then. At the questions with no
+  default or a 200 ms window ("Continue?", own session or demo, and "Audit
+  which session?") consent means typed after the question appears, on every
+  platform, so `askOnce` with `typed: true` refuses them when they arrive.
+  Where they arrive depends on the platform:
+  - macOS (checked on a pty): the terminal holds them until Enter and
+    delivers them in the same read as the Enter. A listener prepended to
+    `data` notes per read whether `rl.line` was empty when the read started;
+    a non-empty line completed by a read that started on an empty line, or
+    after another line in the same read, is refused.
+  - Linux (a reviewer's probe in a container): they are delivered when
+    readline switches the terminal to raw mode, right after the prompt is
+    drawn. The same listener marks the line when any character other than
+    Enter arrives within `EARLY_MS` (200 ms) of the prompt being drawn
+    (injectable clock); when that line completes with any characters, it is
+    refused, even if Enter comes later in a read of its own.
+  A refused line gets "Type your answer after the question appears." and the
+  prompt is drawn again, empty; each redraw starts the 200 ms again. A typed answer arrives key by key and is taken;
+  a pasted `y⏎` is refused, which is acceptable for these prompts. An empty
+  line is not affected by this rule. Refusals do not count towards the
+  attempt limit, so a front-end that sends each line in one write (tmux
+  `send-keys`, Emacs shell-mode, some mobile SSH keyboards) is refused every
+  time; after the second refusal at a prompt one extra message says the
+  answer must be typed key by key and that scripts can pass session files
+  with `--yes` (for the demo, `--demo quick|large --yes`). Ctrl-C still
+  cancels.
+- At "Continue?" (own session or demo) an answer line that arrives within
+  200 ms of the prompt being drawn is dropped and the prompt is drawn again.
+- Nothing else: at other questions the next line is the answer; at these,
+  the next line typed key by key after the prompt (and, for "Continue?",
+  after 200 ms) is the answer.
+
+For one of the person's own sessions, "Continue?" (`[y/n]`) and "Audit
+which session?" have no default: only a typed `y` or `yes` sends, only a
+typed number picks a session (even when one is listed), and an empty answer
+asks again. The demo's "Continue?" (`[Y/n]`) defaults to yes; its session is
+invented. `close()` stops reading so the process can exit. Ctrl-C, Ctrl-D or
+ended input at a question is a `CancelledError`: "Cancelled." and exit 130,
+no stack.
+
+## Terminal output
+
+`runAudit` reports each Savant call through an optional `io.onProgress`
+callback (`start`, `done`, `fail`, and `skip` for a comparison cut that the
+whole session already fits). `src/terminal.mjs` turns those into one ticking
+line per call on a terminal (clipped to its width), or plain `started`/`done`
+lines when the output is not a terminal or `TERM=dumb`. A header line says the
+sizes are one request, estimated. Findings sent to the repair call are counted
+on the repair line, so the lines add up to the summary. Text from the model or
+a transcript (rules, explanations, commands, repository names, commit
+subjects) is stripped of control characters before it is printed.
+
+After the run, `src/summary.mjs` prints the findings by type and severity, the
+findings found at each context size as bars, each finding with the distance
+in estimated tokens between its cited events (their positions in the packed
+request), the time, the cost and the two token figures, labelled:
+"One request, estimated" (the full request's estimate) and "All calls,
+measured" (the API's `usage` across every call). `--quiet` prints only a one-
+line summary with the same labels. Colour is used only when the output stream
+is a terminal and `NO_COLOR` is unset or empty; anything else gets plain text
+with no escape codes.
+
+On a terminal it then asks whether to open the HTML report and what to save;
+`--html`, `--open`, `--format`, `--out` and `--json` answer without a prompt.
+
 ## Output and exit codes
 
-A Markdown report and a JSON file (`--out`, default `audit-report/`). The
-summary line gives counts by type, tokens sent, time and cost. Exit code 0
-means no verified findings, 1 means verified findings, 2 means an error.
+A Markdown report and a JSON file (`--out`, default `audit-report/`). Exit
+code 0 means no verified findings, 1 means verified findings, 2 means an
+error.
 
 ## Tests
 
