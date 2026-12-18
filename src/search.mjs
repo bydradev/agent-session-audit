@@ -16,7 +16,7 @@ import { AuditError } from "./errors.mjs";
 import { askNumber, askYesNo } from "./interactive.mjs";
 import { OUTPUT_RESERVE } from "./subq.mjs";
 import { estimateTokens } from "./tokens.mjs";
-import { cleanText, shortTokens } from "./terminal.mjs";
+import { safeLine, shortTokens } from "./terminal.mjs";
 import { buildEvents } from "./events.mjs";
 import { packRequest } from "./pack.mjs";
 import { sessionClues } from "./repo.mjs";
@@ -131,7 +131,7 @@ export async function searchSessions({
     // listed or parsed for a choice nobody makes; the audit's own request
     // preview gives the exact size.
     const selected = newestFirst([...all])[0];
-    stdout.write(`Auditing the newest session: ${formatDate(selected)}  ${selected.label}  ${cleanText(selected.repository)}\n`);
+    stdout.write(`Auditing the newest session: ${formatDate(selected)}  ${selected.label}  ${safeLine(selected.repository, { homeDir })}\n`);
     return { entries, selected: [selected], inputs: [runInput(selected)] };
   }
 
@@ -143,7 +143,7 @@ export async function searchSessions({
     const page = ordered.slice(shown.length, shown.length + DISPLAY_LIMIT);
     estimateRuns(page, { maxContext, stdout, now });
     const sorted = largestFirst(page, "tokens");
-    stdout.write(`${formatRuns(sorted, { maxContext, offset: shown.length, hidden: ordered.length - shown.length - sorted.length, header: shown.length === 0 })}\n`);
+    stdout.write(`${formatRuns(sorted, { maxContext, offset: shown.length, hidden: ordered.length - shown.length - sorted.length, header: shown.length === 0, homeDir })}\n`);
     shown.push(...sorted);
   };
   showPage();
@@ -165,7 +165,7 @@ export async function searchSessions({
     selected = shown[answer - 1];
     break;
   }
-  stdout.write(`Auditing: ${formatDate(selected)}  ${selected.label}  ${cleanText(selected.repository)}\n`);
+  stdout.write(`Auditing: ${formatDate(selected)}  ${selected.label}  ${safeLine(selected.repository, { homeDir })}\n`);
   return { entries, selected: [selected], inputs: [runInput(selected)] };
 }
 
@@ -429,7 +429,7 @@ function printListing(stdout, entries) {
  * estimated tokens of one request, whether it fits the limit, and a mark for
  * sessions over 1M tokens. `offset` continues the numbering on later pages.
  */
-export function formatRuns(runs, { maxContext = 4_000_000, hidden = 0, offset = 0, header = true } = {}) {
+export function formatRuns(runs, { maxContext = 4_000_000, hidden = 0, offset = 0, header = true, homeDir } = {}) {
   const lines = [];
   const limit = maxContext % 1_000_000 === 0 ? `${maxContext / 1_000_000}M` : nf.format(maxContext);
   lines.push("");
@@ -440,7 +440,7 @@ export function formatRuns(runs, { maxContext = 4_000_000, hidden = 0, offset = 
     const size = `${run.estimated === "rough" ? "~" : ""}${shortTokens(run.tokens)}`;
     const tokens = `${size}${run.long ? " *" : "  "}`;
     lines.push(
-      `  ${`${offset + index + 1}.`.padStart(3)}  ${formatDate(run)}  ${clip(cleanText(run.label), 11).padEnd(11)}  ${clip(cleanText(run.repository), 24).padEnd(24)}  ${tokens.padStart(11)}  ${run.fit ?? (run.fits ? "fits" : "may not fit")}`,
+      `  ${`${offset + index + 1}.`.padStart(3)}  ${formatDate(run)}  ${clip(safeLine(run.label, { homeDir }), 11).padEnd(11)}  ${clip(safeLine(run.repository, { homeDir }), 24).padEnd(24)}  ${tokens.padStart(11)}  ${run.fit ?? (run.fits ? "fits" : "may not fit")}`,
     );
   });
   if (hidden > 0) lines.push(`  … ${nf.format(hidden)} smaller session(s) not shown yet`);

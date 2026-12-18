@@ -54,9 +54,14 @@ export function eventTokenOffsets(events, packed) {
   return offsets;
 }
 
-/** How far apart a finding's cited events are, from their token offsets. */
+/**
+ * How far apart a finding's cited events are, from their token offsets.
+ * Citations whose quote was found in the rules, the diff or the PR text
+ * (`source` set by the evidence check) are not session events and are left
+ * out, as in the report's cited events.
+ */
 export function evidenceSpread(finding, offsets) {
-  const ids = [...new Set((finding?.evidence ?? []).map((item) => item.event_id).filter(Boolean))];
+  const ids = [...new Set((finding?.evidence ?? []).filter((item) => !item?.source).map((item) => item?.event_id).filter(Boolean))];
   const positions = ids.map((id) => offsets.get(id)).filter((value) => typeof value === "number");
   if (positions.length === 0) return { events: ids.length, positions: [], distance: null };
   const first = Math.min(...positions);
@@ -173,7 +178,9 @@ export function summaryText({
         .map((cut) => {
           const label = `First ${shortTokens(cut.budget)}`;
           if (cut.error) return { label, tokens: cut.budget, count: 0, note: "call failed" };
-          if (cut.skipped) return { label, tokens: cut.estimate, count: verified.length, note: "skipped: the whole session fits" };
+          // A skipped cut would have sent the whole request: its size is the
+          // whole session's request, not the transcript-only estimate.
+          if (cut.skipped) return { label, tokens: packed?.estimate ?? cut.estimate, count: verified.length, note: "skipped: the whole session fits" };
           // As on the HTML page: the bar and number are the whole-session
           // findings this cut also found (kept); then what it lost, and what
           // only this cut reported. compare.mjs decides what counts as the

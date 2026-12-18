@@ -328,9 +328,13 @@ test("formatRuns marks long sessions, continues numbering on later pages and cle
   const hostile = formatRuns([{ ...run(10, "fits"), repository: "evil\x1b]0;title\x07\x1b[31mred\x9b" }]);
   assert.doesNotMatch(hostile, /[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
   assert.match(hostile, /evil\]0;title\[31mred/);
+  // A crafted cwd cannot forge a row (newline, tab) or show a secret.
+  const forged = formatRuns([{ ...run(10, "fits"), repository: "a\n 99.  2026-01-01  forged\tsk-abcdefghijklmnopqrstuvwxyz0123" }], { homeDir: "/Users/you" });
+  assert.equal(forged.split("\n").filter((line) => /^ +\d+\. /.test(line)).length, 1);
+  assert.doesNotMatch(forged, /sk-abcdefghijklmnop/);
 });
 
-function gitRepo() {
+function gitRepo({ headSubject = "feat: the session's work" } = {}) {
   const repo = mkdtempSync(join(tmpdir(), "guided-repo-"));
   const env = {
     ...process.env,
@@ -353,7 +357,7 @@ function gitRepo() {
   const base = git(["rev-parse", "HEAD"]);
   writeFileSync(join(repo, "a.txt"), "change\n");
   git(["add", "."]);
-  git(["commit", "-qm", "feat: the session's work"], "2026-03-01T10:02:30Z");
+  git(["commit", "-qm", headSubject], "2026-03-01T10:02:30Z");
   const head = git(["rev-parse", "HEAD"]);
   return { repo, base, head };
 }
@@ -741,6 +745,63 @@ test("own session: Audit which session? has no default, an empty answer asks aga
     assert.match(stdout.text, /Please answer 1, or none\./);
     assert.match(stdout.text, /Nothing audited/);
   } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session: commit subjects and paths shown before the audit are redacted and kept on one line", async () => {
+  const key = "sk-abcdefghijklmnopqrstuvwxyz0123";
+  const { repo, head } = gitRepo({ headSubject: `feat: use ${key} for now` });
+  const home = homeWithSession(repo, ["fix it", `Committed: [main ${head.slice(0, 7)}] done`]);
+  try {
+    const { ask } = scripted("2", "y", "n", "n", "n", "n", "1", "");
+    const stdout = sink();
+    const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
+    assert.equal(code, 0, stdout.text);
+    assert.match(stdout.text, new RegExp(`Head        ${head.slice(0, 7)}  feat: use \\[REDACTED:api_key\\] for now`));
+    assert.doesNotMatch(stdout.text, new RegExp(key));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("--search on a terminal works out and confirms the repository, base and head, as the guided path does", async () => {
+  const { repo, base, head } = gitRepo();
+  const home = homeWithSession(repo, ["fix it", `Committed: [main ${head.slice(0, 7)}] feat: the session's work`]);
+  try {
+    // The session number, then "Use these?" (default yes).
+    const { ask, asked } = scripted("1", "");
+    const stdout = sink();
+    const code = await main(["--search", "omp", "--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
+    assert.equal(code, 0, stdout.text);
+    assert.match(asked[0], /^Audit which session\? 1, or none: $/);
+    assert.match(asked[1], /Use these\? \[Y\/n\]/);
+    assert.match(stdout.text, new RegExp(`Base        ${base.slice(0, 7)}`));
+    assert.match(stdout.text, new RegExp(`Head        ${head.slice(0, 7)}`));
+    // Regression: the audit ran with no repository, so no rules and no diff.
+    assert.match(stdout.text, /Rules: \d+ bytes from 1 file/);
+    assert.match(stdout.text, /Diff: \d+ bytes over 1 file/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session: a working directory with no commits yet is reported and the revisions are asked for", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "guided-unborn-"));
+  execFileSync("git", ["-C", repo, "init", "-q"]);
+  const home = homeWithSession(repo, ["start a project"]);
+  try {
+    // The session number, then "none" at the repository question.
+    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "1", "none");
+    const stdout = sink();
+    const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
+    assert.equal(code, 0, stdout.text);
+    assert.match(stdout.text, /Repository  none found  \(.*guided-unborn-.* has no commits yet\)/);
+    assert.match(asked[7], /Repository path, or none \[none\]/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });

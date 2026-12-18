@@ -311,7 +311,15 @@ to run it and exits 2 instead of waiting for input.
   5% of the limit or when the file is over 256 MiB and only a rough ratio of
   its size is shown; `over`) and a mark over 1M tokens. Without a terminal
   (`--search`) the newest session is audited, with no listing and no
-  transcript read for one. That pass also keeps each row's
+  transcript read for one; on a terminal `--search` runs the same
+  own-session flow (`runOwnSession`) as the guided start, revisions included.
+  A repository with no commits yet (unborn HEAD) counts as no repository for
+  inference, and its working-tree diff is taken against the empty tree.
+  Commits with the same time are ordered by ancestry, so a child is head
+  rather than its parent. Everything git- or transcript-derived that is
+  printed before the audit (listing rows, commit subjects, paths) goes
+  through `safeLine`: the request's secret and home-directory redactor, with
+  control characters removed and whitespace folded onto one line. That pass also keeps each row's
   commit hashes, branches and time span, so the chosen session is not parsed
   again to work out its commits. For the chosen session, `inferRevisions` in `src/repo.mjs`
   takes the session's cwd (or the current directory when it is a checkout of

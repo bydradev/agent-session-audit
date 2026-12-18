@@ -292,3 +292,58 @@ test("each cut's bar counts the whole-session findings it kept, as on the HTML p
   assert.ok(text.indexOf("First 1M") < text.indexOf("First 200K"));
   assert.doesNotMatch(text, /not in the whole-session run/);
 });
+
+test("safeLine redacts secrets and the home directory and folds lines and tabs", async () => {
+  const { safeLine } = await import("../src/terminal.mjs");
+  assert.equal(
+    safeLine("at /Users/you/work\n 2. forged\tsk-abcdefghijklmnopqrstuvwxyz0123\x1b[31m", { homeDir: "/Users/you" }),
+    "at $HOME/work 2. forged [REDACTED:api_key][31m",
+  );
+});
+
+test("evidence spread counts session events only, not quotes found in the rules, diff or PR", () => {
+  const packed = packRequest({ rules: [], events });
+  const offsets = eventTokenOffsets(events, packed);
+  // The evidence check sets `source` when the quote was found outside the
+  // session; the event id it carries is then not a cited event.
+  const finding = item({
+    evidence: [
+      { event_id: "E000001", quote: "fix the rounding" },
+      { event_id: "E000003", quote: "Run the tests.", source: "rules" },
+    ],
+  }).finding;
+  const spread = evidenceSpread(finding, offsets);
+  assert.equal(spread.events, 1);
+  assert.equal(spread.distance, 0);
+  const onlyRules = evidenceSpread(item({ evidence: [{ event_id: "E000002", quote: "x", source: "diff" }] }).finding, offsets);
+  assert.deepEqual(onlyRules, { events: 0, positions: [], distance: null });
+});
+
+test("a skipped cut's row shows the whole request's size, as its label says", async () => {
+  const packed = packRequest({ rules: [], events });
+  const verified = [item({})];
+  const comparison = [{ budget: 1_000_000, skipped: "fits", estimate: 3, kept: [verified[0].finding], lost: [], extra: [] }];
+  const text = summaryText({ verified, unverified: [], comparison, events, packed, usage: {}, stream: stream(), env: {} });
+  const row = text.split("\n").find((line) => /First 1M/.test(line));
+  const { shortTokens } = await import("../src/terminal.mjs");
+  assert.ok(row.includes(`${shortTokens(packed.estimate)} tokens`), row);
+  assert.doesNotMatch(row, / 3 tokens/);
+});
+
+test("a call skipped after its start replaces the ticking line and stops the timer", () => {
+  const out = stream({ tty: true });
+  let timers = 0;
+  const progress = createProgress({
+    stdout: out,
+    env: { TERM: "xterm" },
+    now: () => 0,
+    setTimer: () => ({ id: ++timers }),
+    clearTimer: () => (timers -= 1),
+  });
+  progress({ phase: "start", kind: "repair", arm: null, runs: 1 });
+  progress({ phase: "skip", kind: "repair", arm: null, runs: 1, reason: "the repair prompt is too large" });
+  assert.equal(timers, 0, "the ticking timer is stopped");
+  const text = out.text.replace(/\x1b\[[0-9;]*m/g, "");
+  assert.match(text, /running 0m 00s\r(\x1b\[2K)?.*skipped +the repair prompt is too large\n$/s);
+  assert.doesNotMatch(text, /done in/);
+});

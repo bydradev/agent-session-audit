@@ -388,6 +388,9 @@ async function runOne({
       repair = await repairAmbiguous({
       unverified,
       events: evidenceContext.events,
+      // The skip check reads its own maxContext; without it, it assumed 4M
+      // whatever --max-context said.
+      maxContext: options.maxContext,
       callOptions: {
         apiKey,
         baseUrl: options.baseUrl,
@@ -427,7 +430,8 @@ async function runOne({
         const rechecked = checkEvidence(finding, evidenceContext);
         (rechecked.verified ? verified : unverified).push(rechecked);
       }
-      progress?.({ phase: "done", ...repairStep, repaired: verified.length - before });
+      if (repair.skipped) progress?.({ phase: "skip", ...repairStep, reason: repair.skipped });
+      else progress?.({ phase: "done", ...repairStep, repaired: verified.length - before });
     }
   }
   return { ...response, usage, verified, unverified, findingsDropped: capped.dropped };

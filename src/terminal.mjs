@@ -5,6 +5,9 @@
 // unset or empty (https://no-color.org). Anything else (a file, a pipe, a test
 // sink) gets plain text with no escape codes at all.
 
+import os from "node:os";
+import { redactText } from "./redact.mjs";
+
 const ESC = "\x1b[";
 
 const CODES = {
@@ -49,6 +52,17 @@ export function createStyle(stream, env = process.env) {
  */
 export function cleanText(text) {
   return String(text ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
+
+/**
+ * Text from a transcript, git or a model, made safe to print on one line
+ * before anything is redacted for the request: secrets and the home
+ * directory redacted as in the request, control characters removed, and
+ * whitespace (newlines and tabs included) folded to single spaces, so a
+ * crafted value cannot forge extra rows.
+ */
+export function safeLine(text, { homeDir = os.homedir() } = {}) {
+  return cleanText(redactText(String(text ?? ""), { homeDir }).text.replace(/\s+/g, " ")).trim();
 }
 
 /** Strip ANSI escape sequences, for width calculations. */
@@ -190,7 +204,12 @@ export function createProgress({
       return;
     }
     if (event.phase === "skip") {
-      stdout.write(`${line(step, style.dim("skipped"), style.dim(event.reason ?? ""))}\n`);
+      // A call can be skipped after its start was shown (the repair prompt
+      // turned out too large): replace the ticking line.
+      const replace = live && current ? `\r${ESC}2K` : "";
+      stopTimer();
+      current = null;
+      stdout.write(`${replace}${line(step, style.dim("skipped"), style.dim(event.reason ?? ""))}\n`);
       return;
     }
     const started = current?.started ?? now();

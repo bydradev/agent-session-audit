@@ -5,7 +5,7 @@ import { AuditError } from "./errors.mjs";
 import { runAudit } from "./audit.mjs";
 import { createPrompter } from "./interactive.mjs";
 import { searchSessions } from "./search.mjs";
-import { runDemo, runGuided } from "./guided.mjs";
+import { runDemo, runGuided, runOwnSession } from "./guided.mjs";
 import { createProgress } from "./terminal.mjs";
 
 export const USAGE = `Usage: agent-session-audit [options] [<session-file-or-dir>...]
@@ -255,6 +255,11 @@ export async function main(argv, io = {}) {
     }
     if (options.sessions.length === 0 && !options.search && prompter) {
       return await runGuided(options, runIo);
+    }
+    // --search on a terminal: the same own-session flow as the guided start,
+    // so the repository, base and head are worked out and confirmed.
+    if (options.sessions.length === 0 && options.search && prompter) {
+      return await runOwnSession(options, runIo);
     }
     if (options.sessions.length === 0) {
       if (options.search || prompter) {

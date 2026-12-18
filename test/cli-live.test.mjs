@@ -350,6 +350,38 @@ test("one repair call fixes an ambiguous quote", async () => {
   }
 });
 
+test("a repair skipped because its prompt is too large is shown as skipped with the reason, not done", async () => {
+  const out = mkdtempSync(join(tmpdir(), "audit-out-"));
+  const words = new Map();
+  for (const event of events) {
+    for (const word of new Set(event.text.split(/\s+/))) {
+      if (word.length >= 3) words.set(word, (words.get(word) ?? 0) + 1);
+    }
+  }
+  const [word] = [...words].filter(([, count]) => count >= 2 && count < events.length).sort((a, b) => b[1] - a[1])[0];
+  const cited = events.find((event) => !event.text.includes(word));
+  // The repair prompt repeats the finding's explanation; a long one makes the
+  // repair prompt larger than the context while the audit request fits.
+  const ambiguous = finding({ evidence: [{ event_id: cited.id, quote: word }], explanation: "x".repeat(400_000) });
+  const subq = await fakeSubq(() => [ambiguous]);
+  const progress = [];
+  try {
+    await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--max-context", "70000"], {
+      stdout: sink(),
+      stderr: sink(),
+      env: { SUBQ_API_KEY: "test-key" },
+      onProgress: (event) => progress.push(event),
+    });
+    assert.equal(subq.requests.length, 1, "no repair call");
+    const repair = progress.filter((event) => event.kind === "repair");
+    assert.deepEqual(repair.map((event) => event.phase), ["start", "skip"]);
+    assert.match(repair[1].reason, /repair prompt is [\d,]+ estimated tokens, over the 70,000 context limit/);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 test("merging keeps a finding that verified in only one of the runs", async () => {
   const out = mkdtempSync(join(tmpdir(), "audit-out-"));
   const good = finding();

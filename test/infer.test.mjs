@@ -179,3 +179,38 @@ test("a session whose commit is the repository's first has no base, with a note"
     rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("two session commits in the same second: the child is head, not its parent", async () => {
+  const { repo, commit } = makeRepo();
+  try {
+    const before = commit("a.txt", "chore: start", T0 - 3_600_000);
+    const parent = commit("b.txt", "feat: first", T0 + 120_000);
+    const child = commit("c.txt", "feat: second", T0 + 120_000);
+    // The transcript names the parent before the child, and so does a log
+    // sorted by time only.
+    for (const texts of [[`[main ${parent.slice(0, 7)}] first`, `[main ${child.slice(0, 7)}] second`], ["no hashes"]]) {
+      const result = await inferRevisions({ repoPath: repo, events: events([...texts, "done"]) });
+      assert.equal(result.head.sha, child, texts.join(" "));
+      assert.equal(result.base.sha, before);
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("a repository with no commits yet is no repository for inference, and its diff is against the empty tree", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "infer-unborn-"));
+  try {
+    execFileSync("git", ["-C", repo, "init", "-q"]);
+    writeFileSync(join(repo, "new.txt"), "hello\n");
+    const result = await inferRevisions({ repoPath: repo, events: events(["start", "done"]) });
+    assert.equal(result.repo, null);
+    assert.ok(result.unborn);
+    const { collectDiff } = await import("../src/repo.mjs");
+    const diff = await collectDiff({ repoPath: repo });
+    assert.deepEqual(diff.files, ["new.txt"]);
+    assert.match(diff.diff, /Untracked files:\n  new\.txt/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});

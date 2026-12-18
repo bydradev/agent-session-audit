@@ -13,7 +13,7 @@ import { loadEvents, runAudit } from "./audit.mjs";
 import { askNumber, askYesNo } from "./interactive.mjs";
 import { describeRevision, inferRevisions, sessionClues } from "./repo.mjs";
 import { searchSessions } from "./search.mjs";
-import { cleanText, createStyle } from "./terminal.mjs";
+import { createStyle, safeLine } from "./terminal.mjs";
 import { DEMO_SIZES, generateFixture } from "../fixtures/recall/generate.mjs";
 
 export { DEMO_SIZES };
@@ -132,7 +132,12 @@ export async function runDemo(options, io) {
   }
 }
 
-async function runOwnSession(options, io) {
+/**
+ * One of the person's own sessions: search (per CLI, or the CLIs --search
+ * names), pick one, work out and confirm the repository, base and head
+ * (unless --repo or --pr gives them), then audit.
+ */
+export async function runOwnSession(options, io) {
   requireKey(options, io);
   const found = await searchSessions({
     search: options.search,
@@ -159,8 +164,8 @@ async function runOwnSession(options, io) {
   return (await runAudit(next, io)).exitCode;
 }
 
-function describe(info) {
-  return info ? `${info.short}  ${cleanText(info.subject)}` : "none";
+function describe(info, homeDir) {
+  return info ? `${safeLine(info.short, { homeDir })}  ${safeLine(info.subject, { homeDir })}` : "none";
 }
 
 /**
@@ -182,8 +187,10 @@ export async function chooseRevisions({ run, input, options, io }) {
   if (io.cwd) candidates.push({ path: io.cwd, why: "the current directory", matchName: run?.repository });
   let inferred = null;
   let why = "";
+  let unborn = null;
   for (const candidate of candidates) {
     const result = await inferRevisions({ repoPath: candidate.path, clues });
+    if (result.unborn && !candidate.matchName) unborn ??= result.unborn;
     if (!result.repo) continue;
     if (candidate.matchName && path.basename(result.repo) !== candidate.matchName) continue;
     inferred = result;
@@ -193,13 +200,17 @@ export async function chooseRevisions({ run, input, options, io }) {
 
   out.write("\n");
   if (inferred) {
-    out.write(`  Repository  ${cleanText(tildify(inferred.repo, homeDir))}  ${style.dim(`(${why})`)}\n`);
-    out.write(`  Base        ${describe(inferred.base)}  ${style.dim(inferred.baseReason ? `(${inferred.baseReason})` : "")}\n`);
-    out.write(`  Head        ${describe(inferred.head)}  ${style.dim(inferred.headReason ? `(${inferred.headReason})` : "")}\n`);
-    if (inferred.note) out.write(`  Note: ${inferred.note}\n`);
+    // Printed before the audit redacts anything: git and transcript text goes
+    // through the same redactor, on one line each.
+    out.write(`  Repository  ${safeLine(tildify(inferred.repo, homeDir), { homeDir })}  ${style.dim(`(${why})`)}\n`);
+    out.write(`  Base        ${describe(inferred.base, homeDir)}  ${style.dim(inferred.baseReason ? `(${safeLine(inferred.baseReason, { homeDir })})` : "")}\n`);
+    out.write(`  Head        ${describe(inferred.head, homeDir)}  ${style.dim(inferred.headReason ? `(${safeLine(inferred.headReason, { homeDir })})` : "")}\n`);
+    if (inferred.note) out.write(`  Note: ${safeLine(inferred.note, { homeDir })}\n`);
     if (await askYesNo(io.prompter, "  Use these?", { defaultAnswer: true })) {
       return revisionsFor(inferred.repo, inferred.base, inferred.head);
     }
+  } else if (unborn) {
+    out.write(`  Repository  none found  ${style.dim(`(${safeLine(tildify(unborn, homeDir), { homeDir })} has no commits yet)`)}\n`);
   } else {
     out.write(`  Repository  none found  ${style.dim("(the session's working directory is not a git repository on this machine)")}\n`);
   }
@@ -220,13 +231,14 @@ async function askRevisions({ io, defaults }) {
   let repo = null;
   for (let attempt = 0; attempt < 3 && repo === null; attempt += 1) {
     const answer = (
-      await prompter.ask(`  Repository path, or none${defaultRepo ? ` [${tildify(defaultRepo, homeDir)}]` : " [none]"}: `)
+      await prompter.ask(`  Repository path, or none${defaultRepo ? ` [${safeLine(tildify(defaultRepo, homeDir), { homeDir })}]` : " [none]"}: `)
     ).trim();
     const value = answer === "" ? defaultRepo : answer === "none" ? "" : answer.replace(/^~(?=$|\/)/, homeDir);
     if (value === "") return revisionsFor(null);
     const inferredAgain = await inferRevisions({ repoPath: path.resolve(io.cwd ?? process.cwd(), value), events: [] });
     if (inferredAgain.repo) repo = inferredAgain.repo;
-    else io.stdout.write(`  Not a git repository: ${cleanText(value)}. Give a path to a git checkout, or none.\n`);
+    else if (inferredAgain.unborn) io.stdout.write(`  ${safeLine(value, { homeDir })} has no commits yet. Give a path to a git checkout with commits, or none.\n`);
+    else io.stdout.write(`  Not a git repository: ${safeLine(value, { homeDir })}. Give a path to a git checkout, or none.\n`);
   }
   if (repo === null) throw new AuditError("no repository given");
   const sameRepo = defaults?.repo === repo;
@@ -238,7 +250,7 @@ async function askRevisions({ io, defaults }) {
       if (answer === "none") return null;
       const info = await describeRevision(repo, answer);
       if (info) return info;
-      io.stdout.write(`  Not a commit in ${cleanText(tildify(repo, homeDir))}: ${cleanText(answer)}. Give a hash, branch or tag, or none.\n`);
+      io.stdout.write(`  Not a commit in ${safeLine(tildify(repo, homeDir), { homeDir })}: ${safeLine(answer, { homeDir })}. Give a hash, branch or tag, or none.\n`);
     }
     throw new AuditError(`no valid ${label.toLowerCase()} commit given`);
   };

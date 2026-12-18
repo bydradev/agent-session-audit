@@ -137,7 +137,8 @@ export function collectRules(repoPath) {
  * Without them: the working tree against HEAD (`git diff HEAD`), files from
  * `git diff --name-only HEAD` plus untracked files, and untracked file names
  * appended to the diff under an `Untracked files:` heading (names only, no
- * content). `commits` is empty in that mode.
+ * content). `commits` is empty in that mode. In a repository with no commits
+ * yet (an unborn HEAD) the working tree is compared with the empty tree.
  *
  * The diff is capped at 8 MiB: git itself is the only other limit, and when
  * the output is larger the first 8 MiB are kept with `truncated: true`. The
@@ -176,9 +177,10 @@ export async function collectDiff({ repoPath, base, head } = {}) {
     return { diff, files: splitLines(filesOut), commits: splitLines(commitsOut), truncated };
   }
 
+  const against = (await hasCommits(repoPath)) ? 'HEAD' : await emptyTree(repoPath);
   const [diffOut, filesOut, untrackedOut] = await Promise.all([
-    runGit(repoPath, ['diff', 'HEAD']),
-    runGit(repoPath, ['diff', '--name-only', 'HEAD']),
+    runGit(repoPath, ['diff', against]),
+    runGit(repoPath, ['diff', '--name-only', against]),
     runGit(repoPath, ['ls-files', '--others', '--exclude-standard']),
   ]);
   const untracked = splitLines(untrackedOut);
@@ -365,6 +367,44 @@ function runGitInput(repoPath, args, input) {
   });
 }
 
+/** Whether HEAD names a commit (false in a repository with no commits yet). */
+export async function hasCommits(repoPath) {
+  try {
+    await runGit(repoPath, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The empty tree's id in this repository's hash format (SHA-1 or SHA-256).
+async function emptyTree(repoPath) {
+  return (await runGitInput(repoPath, ['hash-object', '-t', 'tree', '--stdin'], '')).trim();
+}
+
+/** Whether `ancestor` is reachable from `descendant`. */
+async function isAncestor(repoPath, ancestor, descendant) {
+  try {
+    await runGit(repoPath, ['merge-base', '--is-ancestor', ancestor, descendant]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The newest commit; commits with the same time (git dates have one-second
+// resolution) are ordered by ancestry, so a child wins over its parent.
+async function newestCommit(repoPath, commits) {
+  const sorted = [...commits].sort((a, b) => b.time - a.time);
+  if (sorted.length === 0) return null;
+  let best = sorted[0];
+  for (const commit of sorted.slice(1)) {
+    if (commit.time !== best.time) break;
+    if (commit.sha !== best.sha && (await isAncestor(repoPath, best.sha, commit.sha))) best = commit;
+  }
+  return best;
+}
+
 /** The top-level directory of the git work tree containing `path`, or null. */
 export async function gitToplevel(path) {
   if (!path) return null;
@@ -480,20 +520,23 @@ function iso(ms) {
 export async function inferRevisions({ repoPath, events, clues: given, slackMs = HOUR_MS }) {
   const repo = await gitToplevel(repoPath);
   if (!repo) return { repo: null, base: null, head: null, baseReason: '', headReason: '', note: '' };
+  // A repository with no commits yet has nothing to diff against: treat it as
+  // no repository, so the person is asked (and `unborn` says why).
+  if (!(await hasCommits(repo))) {
+    return { repo: null, unborn: repo, base: null, head: null, baseReason: '', headReason: '', note: '' };
+  }
   const clues = given ?? sessionClues(events);
   const named = await resolveCommits(repo, [...clues.hashes, ...clues.branches]);
   const hasSpan = clues.start !== null;
   const inSpan = (commit) =>
     !hasSpan || (commit.time >= clues.start && commit.time <= clues.end + slackMs);
-  const newest = (commits) => commits.sort((a, b) => b.time - a.time)[0] ?? null;
-
-  let head = newest([...named.values()].filter(inSpan));
+  let head = await newestCommit(repo, [...named.values()].filter(inSpan));
   let headReason = head ? 'the newest commit made during the session that the transcript names' : '';
   if (!head && hasSpan) {
     const local = parseLog(
       await runGit(repo, ['log', '--branches', `--since=${iso(clues.start)}`, `--until=${iso(clues.end + slackMs)}`, '--format=%H%x09%cI%x09%s']),
     );
-    head = newest(local);
+    head = await newestCommit(repo, local);
     if (head) headReason = 'the newest local commit made during the session';
   }
   if (!head) {
