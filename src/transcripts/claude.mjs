@@ -13,6 +13,7 @@
 // (system, summary, attachment, api-request, ...) is storage metadata.
 
 export const name = "claude";
+export const label = "Claude Code";
 
 const ROLE_MAP = {
   user: "user",
@@ -83,6 +84,7 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
         );
         break;
       case "thinking":
+      case "redacted_thinking":
         // Private reasoning is dropped; droppedForRecord counts it.
         break;
       case "tool_use": {
@@ -125,7 +127,8 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
 
 /**
  * Bytes and categories of what parseRecord dropped for one record, so the
- * caller can report them. Categories: metadata, reasoning, binary.
+ * caller can report them. Categories: metadata, reasoning, binary and
+ * toolDetails.
  */
 export function droppedForRecord(record) {
   if (!record || typeof record !== "object") return [];
@@ -141,6 +144,9 @@ export function droppedForRecord(record) {
     for (const block of contentBlocks(record.message.content)) {
       collectDropped(block, add);
     }
+    // `toolUseResult` is Claude Code's structured copy of a tool result for
+    // its own display; the tool output itself is in the tool_result block.
+    if (record.toolUseResult !== undefined) add("toolDetails", jsonBytes(record.toolUseResult));
   }
 
   return [...totals].map(([category, bytes]) => ({ category, bytes }));
@@ -221,7 +227,7 @@ function contentBlocks(content) {
 
 function collectDropped(block, add) {
   if (!block || typeof block !== "object") return;
-  if (block.type === "thinking") {
+  if (block.type === "thinking" || block.type === "redacted_thinking") {
     add("reasoning", jsonBytes(block));
     return;
   }

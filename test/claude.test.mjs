@@ -349,3 +349,21 @@ test("an isMeta user record is conversation, not metadata", () => {
   assert.equal(events[0].text, "Skill instructions the agent received");
   assert.equal(droppedByCategory(record).metadata, undefined);
 });
+
+test("redacted thinking counts as reasoning, not binary", () => {
+  const record = {
+    type: "assistant",
+    uuid: "u1",
+    sessionId: "s1",
+    message: {
+      role: "assistant",
+      content: [
+        { type: "redacted_thinking", data: "opaque-redacted-reasoning" },
+        { type: "text", text: "Done." },
+      ],
+    },
+  };
+  const dropped = Object.fromEntries(claude.droppedForRecord(record).map(({ category, bytes }) => [category, bytes]));
+  assert.deepEqual(dropped, { reasoning: Buffer.byteLength(JSON.stringify(record.message.content[0]), "utf8") });
+  assert.deepEqual(claude.parseRecord(record).map((event) => event.text), ["Done."]);
+});

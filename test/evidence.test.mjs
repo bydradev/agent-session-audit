@@ -58,7 +58,12 @@ test("accepts a quote from the rules, diff or PR text", () => {
     const result = checkEvidence(finding({ evidence: [{ event_id: "E000001", quote }] }), { events, rules, diff, prText });
     assert.equal(result.verified, true, `${quote}: ${result.reasons.join("; ")}`);
     assert.deepEqual(result.quoteLocations, [where]);
+    // The evidence names its source; the cited event id stays as given.
+    assert.equal(result.finding.evidence[0].source, where);
+    assert.equal(result.finding.evidence[0].event_id, "E000001");
   }
+  const inEvent = checkEvidence(finding(), { events, rules, diff, prText });
+  assert.equal(inEvent.finding.evidence[0].source, undefined);
 });
 
 test("relocates a quote found word for word in another event", () => {

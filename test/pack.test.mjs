@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildNarrowingError, cutEventsToBudget, packRequest } from "../src/pack.mjs";
-import { byteLength } from "../src/tokens.mjs";
+import { buildNarrowingError, cutEventsToBudget, eventTokenOffset, packRequest } from "../src/pack.mjs";
+import { byteLength, estimateTokens } from "../src/tokens.mjs";
 
 function event(index, text, extra = {}) {
   return {
@@ -137,4 +137,41 @@ test("buildNarrowingError reports the estimate, the limit and both narrowings", 
   assert.match(error.message, /4,000,000/);
   assert.match(error.message, /--window <base>\.\.<head>/);
   assert.match(error.message, /--lead-only/);
+});
+
+test("packRequest splits the estimate into events, rules, diff, PR text and instructions", () => {
+  const packed = packRequest({
+    rules: [{ path: "AGENTS.md", text: "Always run tests." }],
+    events: [event(1, "hello"), event(2, "world")],
+    diff: "+ added line",
+    pr: { title: "Fix", body: "Fixes it." },
+  });
+  assert.equal(packed.eventsTokens, estimateTokens(packed.sections.sessionEvents));
+  assert.equal(packed.rulesTokens, estimateTokens(packed.sections.repositoryRules));
+  assert.equal(packed.diffTokens, estimateTokens(packed.sections.finalDiff));
+  assert.equal(packed.prTokens, estimateTokens(packed.sections.pullRequestClaims));
+  assert.ok(packed.instructionsTokens > 0);
+  assert.equal(
+    packed.eventsTokens + packed.rulesTokens + packed.diffTokens + packed.prTokens + packed.instructionsTokens,
+    packed.estimate,
+  );
+  const bare = packRequest({ rules: [], events: [event(1, "hello")] });
+  assert.equal(bare.diffTokens, 0);
+  assert.equal(bare.prTokens, 0);
+});
+
+test("event offsets point at each event's line in the request", () => {
+  const events = [event(1, "first"), event(2, "sécond, with a multibyte character"), event(3, "third", { tool: "bash" })];
+  const packed = packRequest({ rules: [{ path: "AGENTS.md", text: "rule" }], events, diff: "+x" });
+  const request = Buffer.from(packed.messages[0].content + packed.messages[1].content, "utf8");
+  let previous = -1;
+  for (const item of events) {
+    const at = packed.eventByteOffsets.get(item.id);
+    assert.equal(request.subarray(at, at + 9).toString("utf8"), `[${item.id}]`);
+    assert.ok(at > previous);
+    previous = at;
+    assert.equal(eventTokenOffset(packed, item.id), estimateTokens(at));
+  }
+  assert.ok(eventTokenOffset(packed, "E000003") < packed.estimate);
+  assert.equal(eventTokenOffset(packed, "E999999"), null);
 });

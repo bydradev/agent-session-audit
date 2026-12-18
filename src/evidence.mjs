@@ -92,6 +92,8 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
   const rulesJoined = ruleTexts(rules).join("\n");
   for (const [index, item] of corrected.evidence?.entries() ?? []) {
     const label = `evidence ${index + 1}`;
+    // A re-check (after a repair) decides the source again.
+    delete item.source;
     const eventId = item?.event_id;
     const quote = item?.quote;
     if (typeof eventId !== "string" || !EVENT_ID.test(eventId)) {
@@ -111,15 +113,21 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
       quoteLocations.push(`${eventId}`);
       continue;
     }
+    // A quote that is not in the cited event but in material sent with every
+    // request is evidence from that source; `source` says which, and the
+    // cited event id is kept as the model gave it.
     if (includes(rulesJoined, quote)) {
+      item.source = "rules";
       quoteLocations.push("rules");
       continue;
     }
     if (includes(diff, quote)) {
+      item.source = "diff";
       quoteLocations.push("diff");
       continue;
     }
     if (includes(prText, quote)) {
+      item.source = "pr";
       quoteLocations.push("pr");
       continue;
     }

@@ -19,6 +19,7 @@
 // `parent_thread_id` points at the parent's thread id.
 
 export const name = "codex";
+export const label = "Codex";
 
 const ROLE_MAP = {
   user: "user",
@@ -187,7 +188,8 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
 
 /**
  * Bytes and categories of what parseRecord dropped for one record, so the
- * caller can report them. Categories: metadata, reasoning, binary.
+ * caller can report them. Categories: metadata, reasoning, binary and
+ * toolDetails.
  */
 export function droppedForRecord(record) {
   if (!record || typeof record !== "object") return [];
@@ -201,6 +203,12 @@ export function droppedForRecord(record) {
     const payload = record.payload;
     if (payload.type === "message" || payload.type === "agent_message") {
       for (const block of contentBlocks(payload.content)) collectDropped(block, add);
+    } else if (
+      (payload.type === "function_call_output" || payload.type === "custom_tool_call_output") &&
+      Array.isArray(payload.output)
+    ) {
+      // The text blocks are the kept output; images and other blocks are not.
+      for (const block of payload.output) collectDropped(block, add);
     } else if (payload.type === "reasoning") {
       add("reasoning", jsonBytes(payload));
     } else if (
@@ -213,13 +221,42 @@ export function droppedForRecord(record) {
     ) {
       add("metadata", jsonBytes(record));
     }
+  } else if (record.type === "event_msg" && record.payload && typeof record.payload === "object") {
+    add(eventMessageCategory(record.payload), jsonBytes(record));
   } else {
-    // session_meta, turn_context, event_msg (token_count, ...), token_usage_record,
-    // world_state, inter_agent_communication_metadata.
+    // session_meta, turn_context, token_usage_record, world_state,
+    // inter_agent_communication_metadata.
     add("metadata", jsonBytes(record));
   }
 
   return [...totals].map(([category, bytes]) => ({ category, bytes }));
+}
+
+// event_msg records are Codex's display stream. A finished tool item repeats
+// the tool's output for display (a command's aggregated_output, a patch, an
+// MCP result): tool details. Reasoning items and events repeat reasoning. The
+// rest (token counts, task and settings events, and the display copies of
+// user and agent messages) is storage metadata.
+const TOOL_EVENT_TYPES = new Set([
+  "exec_command_end",
+  "exec_command_output_delta",
+  "patch_apply_end",
+  "mcp_tool_call_end",
+  "web_search_end",
+  "view_image_tool_call",
+]);
+const TOOL_ITEM_TYPES = new Set(["CommandExecution", "FileChange", "McpToolCall", "WebSearch"]);
+const REASONING_EVENT_TYPES = new Set(["agent_reasoning", "agent_reasoning_raw_content", "agent_reasoning_delta"]);
+
+function eventMessageCategory(payload) {
+  if (TOOL_EVENT_TYPES.has(payload.type)) return "toolDetails";
+  if (REASONING_EVENT_TYPES.has(payload.type)) return "reasoning";
+  if (payload.type === "item_completed" || payload.type === "item_started" || payload.type === "item_updated") {
+    const itemType = payload.item?.type;
+    if (TOOL_ITEM_TYPES.has(itemType)) return "toolDetails";
+    if (itemType === "Reasoning") return "reasoning";
+  }
+  return "metadata";
 }
 
 /**

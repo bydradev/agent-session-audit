@@ -53,9 +53,11 @@ function renderDiff(diff) {
   return `## Final diff\n\n${fence(diff, "diff")}`;
 }
 
+const EVENTS_HEADING = "## Session events\n\n";
+
 function renderEvents(events) {
   const body = events.length === 0 ? "(no events)" : events.map(formatEvent).join("\n");
-  return `## Session events\n\n${body}`;
+  return `${EVENTS_HEADING}${body}`;
 }
 
 /**
@@ -141,15 +143,49 @@ export function packRequest({
   const totalBytes = byteLength(system) + byteLength(userText);
   const estimate = estimateTokens(totalBytes);
 
+  // The token split of the request. Instructions are the system prompt plus
+  // the section separators: the remainder, so the parts add up to the estimate.
+  const tokensOf = (key) => (sections[key] === undefined ? 0 : estimateTokens(byteLength(sections[key])));
+  const split = {
+    eventsTokens: tokensOf("sessionEvents"),
+    rulesTokens: tokensOf("repositoryRules"),
+    diffTokens: tokensOf("finalDiff"),
+    prTokens: tokensOf("pullRequestClaims"),
+  };
+  split.instructionsTokens = estimate - split.eventsTokens - split.rulesTokens - split.diffTokens - split.prTokens;
+
+  // Byte position of each event line in the request (system prompt first,
+  // then the user message), for the report's token offsets.
+  const eventsStart =
+    byteLength(system) + byteLength(userText) - byteLength(sections.sessionEvents) + byteLength(EVENTS_HEADING);
+  const eventByteOffsets = new Map();
+  let position = eventsStart;
+  cut.events.forEach((event, index) => {
+    const line = formatEvent(event, index);
+    eventByteOffsets.set(event.id ?? `E${String(index + 1).padStart(6, "0")}`, position);
+    position += byteLength(line) + 1;
+  });
+
   return {
     messages,
     sections,
     estimate,
+    ...split,
+    eventByteOffsets,
     includedEvents: cut.events.length,
     droppedEvents: cut.droppedEvents,
     totalEvents: allEvents.length,
     overLimit: estimate + outputReserve > maxContext,
   };
+}
+
+/**
+ * Estimated token position of an event in a packed request: the tokens of
+ * everything before its line. Null when the event was not in the request.
+ */
+export function eventTokenOffset(packed, eventId) {
+  const bytes = packed?.eventByteOffsets?.get(eventId);
+  return bytes === undefined ? null : estimateTokens(bytes);
 }
 
 /**

@@ -55,17 +55,63 @@ Dropped, and counted by category:
 - storage metadata records (`session`, `session_init`, `custom`,
   `custom_message`, `model_usage`, `model_change`, `thinking_level_change`,
   `title`, `title_change`, `change`, `compaction`);
-- encrypted or private reasoning (assistant `thinking` blocks);
-- binary and base64 payloads (non-text content blocks, and `data:…;base64,`
-  bodies inside text).
+- encrypted or private reasoning (assistant `thinking` and Claude Code
+  `redacted_thinking` blocks, Codex `reasoning` items and reasoning display
+  events, and the `reasoning` items of OMP's `providerPayload`);
+- binary and base64 payloads (non-text content blocks, including images in a
+  Codex tool output array, and `data:…;base64,` bodies inside text, counted
+  net of the `[base64 data dropped]` marker that replaces them);
+- tool result details: the structured copy of a tool result a CLI keeps for
+  its own display (OMP `message.details`: execution traces, an edit's old and
+  new text, diffs; Claude Code's record-level `toolUseResult`; Codex
+  `event_msg` records for a finished command, patch, MCP call or web search,
+  such as `item_completed` with a `CommandExecution` item and its
+  `aggregated_output`). The tool output itself is in the message content and
+  is kept. Codex's display copies of user and agent messages stay storage
+  metadata;
+- provider replay copies: the rest of OMP's `message.providerPayload`, the
+  provider's second copy of the turn's text and tool calls.
 
 An output byte-for-byte identical to an earlier event's output is replaced by
 `[output identical to E000045]`. The reference is an event, not a copy, so the
 report can say how many bytes that saved. Tool outputs are the only deduped
 text; a repeated user or assistant message stays as written.
 
-The parser reports bytes before and after, event count, dropped counts per
-category and referenced count.
+The parser reports the event count, the referenced count and where every
+byte of the transcript files went.
+
+### Byte accounting
+
+`bytesTotal` is the UTF-8 size of the transcript files as read (decompressed
+for `.jsonl.zst`). It splits into parts that add up to it exactly:
+
+| Field | What it counts |
+| --- | --- |
+| `bytesKept` | the text of the events that are sent, before redaction (it includes the short `[output identical to …]` and `[base64 data dropped]` markers) |
+| `bytesStructure` | everything else in conversation records: JSON syntax and escaping, field names, ids, timestamps, roles, model names, usage counters, line breaks. It is the remainder |
+| `bytesToolDetails` | tool result details (see above) |
+| `bytesProviderCopy` | provider replay copies (see above) |
+| `bytesMetadata` | storage metadata records |
+| `bytesReasoning` | private reasoning |
+| `bytesBinary` | binary and base64 payloads |
+| `bytesRepeated` | outputs replaced by a reference to an identical earlier output, less the reference text that replaces them |
+| `bytesNarrowed` | event text that `--window` left out |
+| `bytesOvercounted` | by how much the named parts exceed the total; 0 in a correct run |
+
+At runtime no part is ever negative: if the named parts exceed the total (a
+counting bug), `bytesStructure` is 0 and `bytesOvercounted` says by how much,
+and the terminal, the Markdown and the page show it instead of hiding it.
+The tests check, for every transcript fixture of every format, that the parts
+add up to the file size exactly and that `bytesOvercounted` is 0; the runtime
+does not prove that for an unseen transcript, it only reports it.
+
+Files `--lead-only` never read and non-transcript files skipped in a child
+folder are not part of `bytesTotal`; the narrowing and the skipped list report
+them. Before this accounting the summary listed only metadata, reasoning and
+binary bytes, so most of an OMP session went unexplained: the tool result
+details are often the largest part of the file, followed by the record
+structure and the provider replay copies (whose encrypted reasoning is now
+counted as reasoning).
 
 ### Transcript formats
 
@@ -174,14 +220,74 @@ evidence-checked findings, recording how many runs reported each one, so the
 comparison compares like with like. It is the evidence for the long-context claim, so
 it is part of the product, not an extra.
 
+A cut's finding counts as the same as a full-run finding when it has the same
+type and rule and cites at least one of the same events (`matchFindings` in
+`src/compare.mjs`). Findings are paired one to one in two passes: first those
+with identical keys (type, normalized rule, first quote), then those with the
+same type and normalized rule. Both passes need a shared session event id;
+only when one of the two cites no session event (its evidence is all from the
+rules, the diff or the PR text, which never counts as shared) is an identical
+key enough. Each pass takes the largest pairing it can (augmenting paths),
+trying findings in report order so the result is the same every time. So a
+cut that quotes another line of the same break first still keeps the finding,
+and two separate breaks of one rule, which cite different events, stay two
+findings even when their first quotes read the same.
+
+Keys are unique within `findings.verified`, and a cut's extra findings never
+reuse a verified key or each other's: a repeated key gets `#2`, `#3` in report
+order (`uniqueKeys`).
+`kept` and `lost` hold the full-run findings' keys from `findings.verified`;
+`extra` holds the cut findings' keys. The page lists cuts largest first
+whatever their order in `comparison`.
+
 ## HTML report
 
-`--html [path]` writes one self-contained page (inline CSS only, no network
-requests and no external assets), by default to a timestamped file in the OS
-temp directory, outside any repository. `--open` opens it in the browser.
-`buildHtml({ report, events, generatedAt })` in `src/html.mjs` is the page
-builder, so a local server can reuse it later. Every string from a transcript
-is HTML-escaped: transcripts are untrusted input.
+`--html [path]` writes one self-contained page, by default to a timestamped
+file in the OS temp directory, outside any repository. `--open` opens it in
+the browser. The page is `src/report-template.html`, shipped in the package:
+inline CSS, one inline script, a strict Content-Security-Policy
+(`default-src 'none'`, inline styles, and only the page script, pinned by its
+SHA-256 hash), no network requests and no external assets. `buildHtml({
+report })` in `src/html.mjs` replaces the template's sample JSON in
+`<script type="application/json" id="audit-data">` with the report JSON below
+and the template's `script-src 'unsafe-inline'` (kept so the template can be
+previewed on its own) with `script-src 'sha256-…'` computed from the page
+script, so a local server can reuse it later. Like `audit.json` and
+`audit.md`, the file is written with mode 0600: it holds redacted excerpts of
+the cited events.
+
+Transcripts are untrusted input. The JSON is written with `<`, `>`, `&`,
+U+2028 and U+2029 as `\u` escapes, so no value can close the script element,
+and the page script builds every node with `createElement` and `textContent`:
+it never parses a value as HTML (no `innerHTML`, `insertAdjacentHTML`,
+`document.write` or `eval`; a test checks the shipped script).
+
+The page shows the session as a strip from 0 to the context limit with each
+finding's evidence at its token offset, a switch per comparison cut that
+shades what the cut never read and dims the findings it lost, the findings
+and their evidence (the whole cited event on demand), the unverified findings,
+the findings only a cut run reported, and the byte, token and narrowing
+figures, failed or skipped cuts, findings dropped by the cap and the number of
+runs when there were several. The wording is the approved template's; text
+was added only for cases the template had no wording for.
+
+## Report JSON
+
+`audit.json` and the HTML page's data block hold the same object. Every string
+in it is redacted again before it is written. Fields beyond the obvious ones
+(`model`, `usage`, `totalUsage`, `durationMs`, `costUSD`, `pricing`, `runs`):
+
+| Field | Meaning | Computed in |
+| --- | --- | --- |
+| `contextLimit` | the model's context limit, from `--max-context` (default 4,000,000) | `src/audit.mjs` |
+| `source` | `cli` (the lead file's format label: OMP, Claude Code, Codex), `repository` (the `--repo` directory's basename, never a path; null without `--repo`) and `files` (transcript files read, as `session.files`; skipped non-transcript files are not counted) | `src/audit.mjs`, format `label` in `src/transcripts/*` |
+| `session` | `files`, `records`, `events`, `repeatedOutputs` and the byte accounting above; the first version's fields keep their names; their values follow the refined categories (base64 markers are no longer counted as binary, Claude `redacted_thinking` is reasoning, Codex tool display records are tool details): `inputBytes` (re-serialized record bytes), `keptBytes` (event text plus 64 bytes per event), `droppedBytes` and `dropped.{metadata,reasoning,binary}`, `references`, `referencedBytes` | `src/events.mjs` (`buildEvents`, `narrowBytes`), `src/report.mjs` (`sessionSummary`) |
+| `pack` | `estimate` and its split: `eventsTokens`, `rulesTokens`, `diffTokens`, `prTokens` (each section's estimate) and `instructionsTokens` (the system prompt and separators: the remainder, so the split adds up to `estimate`); `includedEvents`, `droppedEvents`, `totalEvents` | `src/pack.mjs` |
+| `calls` | Savant requests made: every run of every arm plus repair calls, failed ones included (the client's automatic retry is not counted) | `src/audit.mjs` |
+| `narrowing` | null, or `{ kind: "window" \| "lead-only", … }` or `{ kind: "window+lead-only", parts }`; a window part has `range` (`base..head`), `droppedEvents`, `droppedBytes`; a lead-only part `droppedFiles`, `droppedBytes` | `src/audit.mjs` |
+| `findings.verified[]`, `findings.unverified[]` | the findings, each with `key` (the comparison key, unique in the list: a repeat gets `#2`, `#3`) and evidence items `{ event_id, quote, relocated_from?, repaired_from?, source? }`; `source` is `rules`, `diff` or `pr` when the quote is not in the cited event but in that material | `src/report.mjs`, `src/evidence.mjs` |
+| `events` | `{ [event_id]: { offset, role, tool?, text } }` for every event a verified finding or a cut run's extra finding cites (evidence with a `source` names none; an unverified finding's citation is not trusted, so its events are left out). `offset` is the estimated token position of the event's line in the full request; `role` is `user`, `assistant`, `developer`, `system`, `tool call` or `tool result`; `text` is the redacted text that was sent | `src/report.mjs` (`citedEvents`), `src/pack.mjs` (`eventTokenOffset`) |
+| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full) | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
 
 ## Output and exit codes
 
