@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { PassThrough, Writable } from "node:stream";
 import { test } from "node:test";
 import { main } from "../src/cli.mjs";
-import { askChoice, askNumber, askYesNo, CancelledError, createPrompter } from "../src/interactive.mjs";
+import { askChoice, askNumber, askYesNo, CancelledError, createPrompter, TYPED_ONLY_HELP } from "../src/interactive.mjs";
 
 // A terminal-like input and output, so readline runs in terminal mode and
 // would put the input into raw mode.
@@ -317,5 +317,33 @@ test("questions with a default still take a whole line in one read", async () =>
   terminal.input.write("2\r");
   assert.equal(await answer, 2);
   assert.doesNotMatch(terminal.text, /Type your answer/);
+  prompter.close();
+});
+
+test("after the second whole-line refusal at a prompt it says how to proceed, keeps refusing, and Ctrl-C still cancels", async () => {
+  const terminal = fakeTerminal();
+  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true });
+  const answer = askYesNo(prompter, "Continue?", { defaultAnswer: null });
+  answer.catch(() => {});
+  while (!terminal.text.includes("Continue? [y/n] ")) await tick();
+  const count = (text) => terminal.text.split(text).length - 1;
+  // A front-end that sends each line in one write (tmux send-keys, Emacs shell-mode).
+  terminal.input.write("y\r");
+  await tick();
+  assert.equal(count("Type your answer after the question appears."), 1);
+  assert.equal(count("must be typed key by key"), 0);
+  terminal.input.write("y\r");
+  await tick();
+  assert.equal(count("must be typed key by key"), 1);
+  assert.match(terminal.text, /pass session files with --yes \(agent-session-audit <session\.jsonl> --yes\)/);
+  assert.match(terminal.text, /for the demo: agent-session-audit --demo quick\|large --yes/);
+  assert.ok(terminal.text.includes(TYPED_ONLY_HELP));
+  terminal.input.write("y\r");
+  await tick();
+  assert.equal(count("Type your answer after the question appears."), 3, "still refused");
+  assert.equal(count("must be typed key by key"), 1, "said once");
+  assert.equal(count("Continue? [y/n] "), 4);
+  terminal.input.write("\x03");
+  await assert.rejects(answer, CancelledError);
   prompter.close();
 });

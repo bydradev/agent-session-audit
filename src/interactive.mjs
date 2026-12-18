@@ -56,6 +56,14 @@ export function isInteractive(io = {}) {
  * as well, which is acceptable for the questions that use this.
  */
 export const TYPE_AFTER_PROMPT = "  Type your answer after the question appears.";
+// Shown once, after the second refusal at a prompt: some front-ends (Emacs
+// shell-mode, tmux send-keys, some mobile SSH keyboards) send a whole line in
+// one write and are refused every time. They are still refused; this says
+// what works instead. Ctrl-C still cancels.
+export const TYPED_ONLY_HELP =
+  "  This answer must be typed key by key in a terminal; a whole line sent at once is refused.\n" +
+  "  To run without this question, pass session files with --yes (agent-session-audit <session.jsonl> --yes),\n" +
+  "  or for the demo: agent-session-audit --demo quick|large --yes";
 
 function askOnce(input, output, question, { ignoreMs = 0, typed = false, now = Date.now } = {}) {
   return new Promise((resolve, reject) => {
@@ -74,6 +82,7 @@ function askOnce(input, output, question, { ignoreMs = 0, typed = false, now = D
       chunk.linesDone = 0;
     };
     if (typed) input.prependListener("data", onData);
+    let refusals = 0;
     let settled = false;
     const finish = (error, answer) => {
       if (settled) return;
@@ -97,7 +106,9 @@ function askOnce(input, output, question, { ignoreMs = 0, typed = false, now = D
         return;
       }
       if (sameRead) {
+        refusals += 1;
         output.write(`${TYPE_AFTER_PROMPT}\n`);
+        if (refusals === 2) output.write(`${TYPED_ONLY_HELP}\n`);
         rl.prompt();
         return;
       }

@@ -340,9 +340,15 @@ discarded, exactly:
   time, until two pass with no input (at most forty), so those keystrokes
   reach the listener first; then anything still in the stream's buffer is
   read and dropped.
-- Keys typed before a question without Enter are not delivered, so nothing
-  can drop them; they arrive with the next Enter, in the same read. So for
-  the questions with no default or a 200 ms window ("Continue?", own session
+- Keys typed before a question without Enter are not delivered while no
+  question is open, so nothing can drop them. What happens next depends on
+  the platform. On macOS (checked on a pty) the terminal holds them until
+  Enter and they arrive with it, in the same read, so the rule below refuses
+  the answer. On Linux (a reviewer's probe in a container) they are
+  delivered when readline switches the terminal to raw mode and appear after
+  the prompt (`Continue? [y/n] y`) as if typed there; Enter then takes what
+  is shown. That is accepted: the person sees the answer before pressing
+  Enter. For the questions with no default or a 200 ms window ("Continue?", own session
   or demo, and "Audit which session?"), `askOnce` with `typed: true` notes
   per read whether the line was empty when the read started (a listener
   prepended to `data`, reading `rl.line`). A non-empty line completed by a
@@ -350,7 +356,13 @@ discarded, exactly:
   read, is dropped with "Type your answer after the question appears." and
   the prompt is drawn again. A typed answer arrives key by key and is taken;
   a pasted `y⏎` is refused, which is acceptable for these prompts. An empty
-  line is not affected by this rule.
+  line is not affected by this rule. Refusals do not count towards the
+  attempt limit, so a front-end that sends each line in one write (tmux
+  `send-keys`, Emacs shell-mode, some mobile SSH keyboards) is refused every
+  time; after the second refusal at a prompt one extra message says the
+  answer must be typed key by key and that scripts can pass session files
+  with `--yes` (for the demo, `--demo quick|large --yes`). Ctrl-C still
+  cancels.
 - At "Continue?" (own session or demo) an answer line that arrives within
   200 ms of the prompt being drawn is dropped and the prompt is drawn again.
 - Nothing else: at other questions the next line is the answer; at these,
