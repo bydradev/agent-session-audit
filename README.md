@@ -98,7 +98,7 @@ Add `--html [path]` to also write one self-contained HTML report: the session as
 node fixtures/recall/generate.mjs --out /tmp/recall --tokens 3600000 --seed 7
 ```
 
-`--size quick` (40K raw, about 20K packed) and `--size large` (7.3M raw, about 3.2M packed) are the two demo sizes. `--tokens` counts raw transcript bytes / 4; the packed transcript is smaller because metadata and reasoning are dropped, so the 3.6M raw run packs to about 1.56M tokens. The README in `fixtures/recall/` documents the five plants.
+`--size quick` (40K raw, about 20K packed) and `--size large` (7.3M raw, about 3.2M packed) are the two demo sizes. `--tokens` counts raw transcript bytes / 4; the packed transcript is smaller because metadata and reasoning are dropped, so the 3.6M raw run packs to about 1.55M tokens. Nothing in the session names a plant; the generator writes where each plant is, by file, byte offset and event id, to `answer-key.json` next to the transcripts, which the CLI never reads or sends. `node fixtures/recall/score.mjs answer-key.json audit.json` reports which plants each arm found by the events its verified findings cite. The README in `fixtures/recall/` documents the five plants and the scoring.
 
 ### Recall results
 

@@ -302,7 +302,11 @@ to run it and exits 2 instead of waiting for input.
   its repository and two commits into a fresh `mkdtemp` directory under the OS
   temp directory; the audit takes that repository and those commits, `large`
   adds the comparison, and the directory is removed afterwards unless the
-  person keeps it (`--keep-demo`).
+  person keeps it (`--keep-demo`). The generator also writes
+  `answer-key.json` there, which places the five plants by file, byte offset
+  and event id; the session text names no plant. Discovery reads only
+  `*.jsonl` files, so the key is never read or sent, and
+  `fixtures/recall/score.mjs` scores an `audit.json` against it.
 - Own session: `src/search.mjs` asks per CLI, then lists the sessions found,
   largest first, in pages of 20 (`m` for the next page; numbering continues).
   Pages are cut by file size; the rows of a page are then read with the
