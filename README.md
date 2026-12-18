@@ -10,11 +10,11 @@ Try it without cloning: `npx github:bydradev/agent-session-audit` (see [Quick st
 
 | Arm | Plants found per run | Mean | Range |
 | --- | --- | ---: | --- |
-| Full transcript | 4, 5, 5, 5, 5 | 4.8 | 4–5 |
+| Full transcript | 4, 4, 4, 5, 3 | 4.0 | 3–5 |
 | Cut to 1M tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 |
-| Cut to 200K tokens | 1, 1, 2, 2, 1 | 1.4 | 1–2 |
+| Cut to 200K tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 |
 
-On a ~3.2M-token session the full transcript found most of the five planted violations while both cuts found far fewer; the 200K mean sitting slightly above the 1M mean is within run-to-run variation, and five runs cannot rank the two cuts. [Full results and limits](#recall-results).
+On an invented ~3.2M-token session with five planted violations, the full transcript found 4.0 of them per run on average, and both cuts found only the one plant that lies inside them. Nothing sent to Savant names a plant or says the session is a test. [Full results and limits](#recall-results).
 
 ## How this uses Savant
 
@@ -23,12 +23,12 @@ The audit is one long-context request, not a map-reduce over chunks:
 - **What is sent:** the repository's `AGENTS.md`/`CLAUDE.md`/skills, the PR title and body (optional), the final diff, and every conversation event of the session numbered `E000001`, `E000002`, … Tool calls, commands and full tool outputs are kept. Only storage metadata, private reasoning, binary/base64 payloads, the CLI's display copies of tool results, provider replay copies and the records' own structure (ids, timestamps, usage counters) are dropped, and a byte-identical repeated output becomes a reference to the earlier event instead of a copy. The report accounts for every byte of the transcript files. Secrets and the home directory are redacted from every section before packing, and the report gives counts, never their content.
 - **No truncation:** if the estimated tokens plus the response reserve exceed the 4M context, the run stops with exit code 2 and offers two narrowings (`--window <base>..<head>` or `--lead-only`). It never trims silently, and the report says which narrowing was used and how much was left out.
 - **Structured output:** Savant returns JSON matching a strict schema (`rule_break`, `overstated_claim`, `skipped_check`, each with severity, the quoted rule, event-id evidence, a missing check and an explanation) through `response_format: json_schema` on `/v1/chat/completions`. Responses are streamed, because a non-streaming 1.4M-token request was cut after about five minutes.
-- **Measured size:** the two recall fixtures pack to about 1.56M and 3.18M estimated tokens in one request (from 3.6M and 7.3M raw transcript tokens), and a real six-file session packs to 1,408,003. The estimate is bytes / 4 × 1.25; the API's `usage` is the measured figure (for example 1,693,075 prompt tokens for one 1.56M-estimate call).
+- **Measured size:** the two recall fixtures pack to about 1.55M and 3.17M estimated tokens in one request (from 3.6M and 7.3M raw transcript tokens), and a real six-file session packs to 1,408,003. The estimate is bytes / 4 × 1.25; the API's `usage` is the measured figure (for example 1,684,786 prompt tokens for one 1,554,064-estimate call).
 - **Evidence, not just output:** each cited event id must exist, each quote must appear in the cited event, a rule file, the diff or the PR text, and a named missing check must really be absent. A quote found word for word in exactly one other event is relocated and marked; several matches leave the finding unverified with the reason, and one repair call then asks Savant for a longer exact quote (`--no-repair` disables it).
 
 ### What a small-context run loses
 
-`--compare` repeats the same audit with the transcript cut to 1M and then 200K tokens, at event boundaries, and lists which findings each cut lost. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events, so a cut that quotes another line of the same break first still keeps it, while two separate breaks of one rule stay two findings, even when quoted with the same text. On the invented recall fixtures the full transcript verified all five planted violations in most runs while the cuts kept far fewer (tables below). That difference is the point of the project: the audit is only as good as the context it can see. The budget applies to the events only: the rules and the diff are identical in every arm.
+`--compare` repeats the same audit with the transcript cut to 1M and then 200K tokens, at event boundaries, and lists which findings each cut lost. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events, so a cut that quotes another line of the same break first still keeps it, while two separate breaks of one rule stay two findings, even when quoted with the same text. On the invented recall fixtures the full transcript found most of the five planted violations while the cuts found far fewer (tables below). That difference is the point of the project: the audit is only as good as the context it can see. The budget applies to the events only: the rules and the diff are identical in every arm.
 
 ## Quick start
 
@@ -66,7 +66,7 @@ Lines finished with Enter while no question is open (while the tool is preparing
 
 On the terminal both are labelled wherever they appear: the request preview, the progress lines and the comparison bars (whose sizes are one request each, estimated), and the summary.
 
-- **One request, estimated:** the size of one full request (rules, diff and every event), estimated before sending as bytes / 4 × 1.25. This is the figure that has to fit the 4M context; the large demo is 3,166,800.
+- **One request, estimated:** the size of one full request (rules, diff and every event), estimated before sending as bytes / 4 × 1.25. This is the figure that has to fit the 4M context; the large demo is 3,165,167.
 - **All calls, measured:** the API's own `usage` total across every call of the run, including the comparison cuts and any repair call. With the comparison it adds up three requests, so it is larger than the first figure.
 
 ### Scripts
@@ -102,19 +102,30 @@ node fixtures/recall/generate.mjs --out /tmp/recall --tokens 3600000 --seed 7
 
 ### Recall results
 
-Earlier recall runs, before quotes were required to be exact, are in [docs/recall-history.md](docs/recall-history.md).
+Five runs per fixture on 2026-12-18, one comparison each (whole session, then cut to 1M and 200K tokens), scored with `fixtures/recall/score.mjs`. A plant counts as found when a verified finding has the plant's type and cites one of the plant's own events; for a cut, the plant's claim or action must also be inside the cut. A cut's score includes the whole-session findings it kept and the findings only it reported. The last column counts verified findings that match no plant.
 
-Five runs with exact-quote prompting and relocation, one comparison each:
+On the ~1.55M-token fixture (3.6M raw, 29,282 events; the 1M cut holds plants 1, 2, 4 and 5, the 200K cut plant 1):
 
-| Arm | Plants found per run | Mean | Range |
-| --- | --- | ---: | --- |
-| Full transcript | 5, 5, 5, 5, 5 | 5.0 | 5–5 |
-| Cut to 1M tokens | 4, 5, 5, 4, 5 | 4.6 | 4–5 |
-| Cut to 200K tokens | 1, 1, 1, 2, 1 | 1.2 | 1–2 |
+| Arm | Plants found per run | Mean | Range | Matching no plant |
+| --- | --- | ---: | --- | ---: |
+| Full transcript | 5, 5, 4, 4, 5 | 4.6 | 4–5 | 0 |
+| Cut to 1M tokens | 4, 4, 4, 4, 3 | 3.8 | 3–4 | 3 |
+| Cut to 200K tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 3 |
 
-No verified finding in any arm or run matched none of the five plants. Only the full-transcript arm is consistent across all five runs (all five plants every time); the 1M and 200K cuts range from 4–5 and 1–2, so their results are not consistent. At this ~1.56M-token transcript the gap against the 1M cut is small (4.6 against 5.0 mean plants), because most of the session still fits in 1M. Each comparison run sent about 3.18M tokens over three calls and cost $0.00. Five runs per cell is still a small sample: treat this as indicative, not a benchmark.
+On the ~3.17M-token fixture (7.3M raw, 59,179 events; both cuts hold plant 1 only), the table at the top:
 
-On the 3.2M fixture (table at the top), the 1M cut found the same single plant in every run - the first, at 84K tokens - while the full transcript averaged 4.8, and no verified finding matched none of the plants.
+| Arm | Plants found per run | Mean | Range | Matching no plant |
+| --- | --- | ---: | --- | ---: |
+| Full transcript | 4, 4, 4, 5, 3 | 4.0 | 3–5 | 0 |
+| Cut to 1M tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 6 |
+| Cut to 200K tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 2 |
+
+- Every plant a cut holds except plant 2 was found by that cut in every run. At 1.55M most of the session fits in 1M, so the gap against the 1M cut is small (4.6 against 3.8); at 3.17M the 1M cut sees only the first plant.
+- Plant 2 is the hardest even for the whole session: the claim "All tests pass now" comes hundreds of thousands of tokens after the failing test it contradicts. The full transcript found it in 3 of 5 runs at 1.55M and 1 of 5 at 3.17M; at 3.17M it also missed plant 5 once.
+- Every finding that matches no plant cites an event inside its cut: a skipped typecheck before a pull request the cut never sees opened, or, in the 3.17M 1M cut, an "overstated claim" about a line of narration next to a failing test run. Some of these cite plant 2's events under another type, or plant 2's failing test while its claim lies beyond the cut; neither counts. No `rule_break` was reported for plant 3, so the strict type rule changed no score.
+- Each 1.55M run made 3 or 4 calls (one per arm, plus a repair call when a quote was ambiguous), about 3.2M tokens in all, in 136–269 s; each 3.17M run made 3 calls, about 4.95–5.01M tokens, in 112–408 s. All cost $0.00. Five runs per fixture is a small sample: treat this as indicative, not a benchmark.
+
+Earlier runs are in [docs/recall-history.md](docs/recall-history.md). Their fixture gave the auditor hints (a marker naming each violation, then wording saying the session was a test), so their numbers are not comparable with these.
 
 One plant can be found without the transcript beyond the cut: plant 3 is a skipped check, so the rule (always sent) plus the absence of the command from the cut's event list is enough. The cuts' extra findings are therefore not proof that a smaller context saw more of the session.
 
@@ -140,10 +151,10 @@ These vary a lot between invocations: the same session produced 0, 2 and 4 verif
 | | |
 | --- | --- |
 | Model | `subq-savant-1.4` (alias `subq-savant-latest`) |
-| Pricing | **$0.00** measured; the equivalent at SubQ's published list price is also $0.00, because input, cached input and output are all Free (docs.subq.ai/using-the-api/models, checked 2026-12-16) |
-| Latest recall run | 214 s for three calls (full + 1M + 200K) |
-| Tokens | 3,178,298 across all calls: 1,693,075 prompt + 5,179 completion for the full call, the rest in the 1M and 200K calls |
-| Five-run experiment | 5 × 3 calls, about 3.18M tokens per run (15.9M in total), 110–330 s per run, $0.00 |
+| Pricing | **$0.00** measured; the equivalent at SubQ's published list price is also $0.00, because input, cached input and output are all Free (docs.subq.ai/using-the-api/models, checked 2026-12-18) |
+| Recall run, 1.55M fixture | 136–269 s for 3 or 4 calls (whole session, 1M, 200K, and a repair call when needed); about 3.2M tokens, of which 1,684,786 prompt tokens for the whole-session call |
+| Recall run, 3.17M fixture | 112–408 s for 3 calls; about 4.95–5.01M tokens, of which 3,433,404 prompt tokens for the whole-session call |
+| Five-run experiments | 10 runs, 32 calls, about 40.9M tokens in total, $0.00 |
 | Repair run (real session) | 9 audit calls + repairs, 7,599,447 tokens, 48 min, $0.00 |
 
 Token usage comes from the API's `usage` field, not from the estimate.
