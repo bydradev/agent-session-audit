@@ -28,17 +28,18 @@ const nf = new Intl.NumberFormat("en-US");
 
 // Reports hold redacted excerpts of the session, so only the owner may read
 // them. `mode` applies only when the file is created, so an existing file is
-// tightened before anything is written to it. A file the user can write but
-// does not own cannot be tightened: warn and still write it, so a finished
-// audit is never lost over a permission.
+// tightened before anything is written to it. A file that cannot be
+// tightened (another user's, or on a filesystem without permissions): warn
+// and still write it, so a finished audit is never lost over a permission.
 function writePrivate(file, data, io) {
   const fd = openSync(file, "w", 0o600);
   try {
     try {
       fchmodSync(fd, 0o600);
     } catch (error) {
-      if (error?.code !== "EPERM") throw error;
-      io?.stderr?.write(`warning: could not make ${file} private (owned by another user); check its permissions\n`);
+      // EPERM: owned by another user; ENOTSUP and the like: a filesystem
+      // without permissions. Either way the content still gets written.
+      io?.stderr?.write(`warning: could not make ${file} private (${error?.code ?? error}); check its permissions\n`);
     }
     writeFileSync(fd, data);
   } finally {
