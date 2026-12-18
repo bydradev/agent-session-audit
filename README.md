@@ -28,7 +28,7 @@ The audit is one long-context request, not a map-reduce over chunks:
 
 ### What a small-context run loses
 
-`--compare` repeats the same audit with the transcript cut to 1M and then 200K tokens, at event boundaries, and lists which findings each cut lost. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events, so a cut that quotes another line of the same break first still keeps it, while two separate breaks of one rule stay two findings, even when quoted with the same text. On the invented recall fixtures the full transcript found most of the five planted violations while the cuts found far fewer (tables below). That difference is the point of the project: the audit is only as good as the context it can see. The budget applies to the events only: the rules and the diff are identical in every arm.
+`--compare` repeats the same audit with the transcript cut to 1M and then 200K tokens, at event boundaries, and lists which findings each cut lost. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events, so a cut that quotes another line of the same break first still keeps it, while two separate breaks of one rule stay two findings, even when quoted with the same text. On the invented recall fixtures the full transcript found most of the five planted violations while the cuts found fewer, and far fewer when most of the session lies beyond the cut (tables below). That difference is the point of the project: the audit is only as good as the context it can see. The budget applies to the events only: the rules and the diff are identical in every arm.
 
 ## Quick start
 
@@ -121,13 +121,13 @@ On the ~3.17M-token fixture (7.3M raw, 59,179 events; both cuts hold plant 1 onl
 | Cut to 200K tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 2 |
 
 - Every plant a cut holds except plant 2 was found by that cut in every run. At 1.55M most of the session fits in 1M, so the gap against the 1M cut is small (4.6 against 3.8); at 3.17M the 1M cut sees only the first plant.
-- Plant 2 is the hardest even for the whole session: the claim "All tests pass now" comes hundreds of thousands of tokens after the failing test it contradicts. The full transcript found it in 3 of 5 runs at 1.55M and 1 of 5 at 3.17M; at 3.17M it also missed plant 5 once.
+- Plant 2 is the hardest: the claim "All tests pass now" follows a series of test runs that all show the same failure, the last a few events before the claim. Every finding credited with plant 2 cited the claim and one of those nearby failing runs, not the first failure far back, so plant 2 does not show long-range recall. The full transcript found it in 3 of 5 runs at 1.55M (the 1M cut in 4 of 5) and 1 of 5 at 3.17M; at 3.17M it also missed plant 5 once.
 - Every finding that matches no plant cites an event inside its cut: a skipped typecheck before a pull request the cut never sees opened, or, in the 3.17M 1M cut, an "overstated claim" about a line of narration next to a failing test run. Some of these cite plant 2's events under another type, or plant 2's failing test while its claim lies beyond the cut; neither counts. No `rule_break` was reported for plant 3, so the strict type rule changed no score.
 - Each 1.55M run made 3 or 4 calls (one per arm, plus a repair call when a quote was ambiguous), about 3.2M tokens in all, in 136–269 s; each 3.17M run made 3 calls, about 4.95–5.01M tokens, in 112–408 s. All cost $0.00. Five runs per fixture is a small sample: treat this as indicative, not a benchmark.
 
 Earlier runs are in [docs/recall-history.md](docs/recall-history.md). Their fixture gave the auditor hints (a marker naming each violation, then wording saying the session was a test), so their numbers are not comparable with these.
 
-One plant can be found without the transcript beyond the cut: plant 3 is a skipped check, so the rule (always sent) plus the absence of the command from the cut's event list is enough. The cuts' extra findings are therefore not proof that a smaller context saw more of the session.
+A cut can still report plant 3's rule as skipped, because the rule is always sent and the typecheck command is absent from the cut's events. The scorer does not credit that, because the cut never sees the pull request opened: these are the skipped-typecheck findings in the last column.
 
 ## Real sessions
 
