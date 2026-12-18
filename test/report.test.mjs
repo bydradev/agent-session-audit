@@ -70,6 +70,7 @@ function input(overrides = {}) {
 test("markdown has the summary, the findings and their evidence", () => {
   const { markdown } = buildReport(input());
   assert.match(markdown, /# Agent session audit/);
+  assert.match(markdown, /\| One request, estimated \| [\d,]+ tokens/);
   assert.match(markdown, /\| rule_break \| 1 \| 0 \|/);
   assert.match(markdown, /### 1\. rule_break \(major\)/);
   assert.match(markdown, /Never force-push shared branches/);
@@ -274,4 +275,10 @@ test("an overcount is named in the bytes line", () => {
   const line = sessionBytesLine({ bytesTotal: 100, bytesKept: 90, bytesStructure: 0, bytesMetadata: 30, bytesOvercounted: 20 });
   assert.match(line, /the parts exceed the total by 20 bytes \(a counting bug, please report it\)$/);
   assert.equal(sessionBytesLine({ bytesTotal: 100, bytesKept: 100, bytesOvercounted: 0 }).includes("exceed"), false);
+});
+
+test("markdown labels the all-calls token total as measured", () => {
+  const { markdown } = buildReport({ ...input(), totalUsage: { prompt_tokens: 12, completion_tokens: 3 } });
+  assert.match(markdown, /\| All calls, measured \| 12 prompt \+ 3 completion \|/);
+  assert.doesNotMatch(markdown, /Tokens \(/);
 });

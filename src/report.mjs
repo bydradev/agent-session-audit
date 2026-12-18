@@ -178,8 +178,9 @@ export function buildReport(input) {
     u?.prompt_tokens === undefined
       ? "not reported by the API"
       : `${nf.format(u.prompt_tokens)} prompt + ${nf.format(u.completion_tokens ?? 0)} completion`;
-  const runsLabel = (input.runs ?? 1) > 1 ? `full arm, ${input.runs} runs` : "full call";
-  lines.push(`| Tokens (${runsLabel}) | ${nf.format(input.pack.estimate)} estimated${input.contextLimit ? ` of the ${nf.format(input.contextLimit)} limit` : ""}; ${usageText(usage)} |`);
+  const runsLabel = (input.runs ?? 1) > 1 ? `Full session, ${input.runs} runs, measured` : "Full session call, measured";
+  lines.push(`| One request, estimated | ${nf.format(input.pack.estimate)} tokens${input.contextLimit ? ` of the ${nf.format(input.contextLimit)} limit` : ""} |`);
+  lines.push(`| ${runsLabel} | ${usageText(usage)} |`);
   if (input.pack.eventsTokens !== undefined) {
     lines.push(
       `| Request split | ${nf.format(input.pack.eventsTokens)} events, ${nf.format(input.pack.rulesTokens ?? 0)} rules, ${nf.format(input.pack.diffTokens ?? 0)} diff, ${nf.format(input.pack.prTokens ?? 0)} PR text, ${nf.format(input.pack.instructionsTokens ?? 0)} instructions (estimated tokens) |`,
@@ -187,7 +188,7 @@ export function buildReport(input) {
   }
   if (input.calls !== undefined) lines.push(`| Calls | ${nf.format(input.calls)} to Savant |`);
   if (input.totalUsage) {
-    lines.push(`| Tokens (all calls) | ${usageText(input.totalUsage)} |`);
+    lines.push(`| All calls, measured | ${usageText(input.totalUsage)} |`);
   }
   lines.push(`| Time | ${((input.durationMs ?? 0) / 1000).toFixed(1)} s |`);
   lines.push(`| Cost | $${(input.costUSD ?? 0).toFixed(2)} (SubQ list price; free at the time of writing) |`);
