@@ -405,3 +405,36 @@ test("each redraw starts the 200 ms window again", async () => {
   assert.equal(await answer, true);
   prompter.close();
 });
+
+test("the redraw after a refusal starts the 200 ms window again within the same question", { timeout: 5000 }, async () => {
+  const terminal = fakeTerminal();
+  let clock = 0;
+  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true, now: () => clock });
+  const answer = askYesNo(prompter, "Continue?", { defaultAnswer: null });
+  answer.catch(() => {});
+  const prompts = () => terminal.text.split("Continue? [y/n] ").length - 1;
+  const hints = () => terminal.text.split("Type your answer after the question appears.").length - 1;
+  while (prompts() < 1) await tick();
+  // First refusal: a key within 200 ms of the prompt, Enter later.
+  clock += 50;
+  terminal.input.write("y");
+  await tick();
+  clock += 1000;
+  terminal.input.write("\r");
+  while (prompts() < 2) await tick();
+  assert.equal(hints(), 1);
+  // A key within 200 ms of the redraw is early too, so this line is refused as well.
+  clock += 50;
+  terminal.input.write("y");
+  await tick();
+  clock += 1000;
+  terminal.input.write("\r");
+  while (prompts() < 3) await tick();
+  assert.equal(hints(), 2);
+  // Typed after the window: taken.
+  clock += 1000;
+  await typeKeys(terminal.input, "y\r");
+  assert.equal(await answer, true);
+  assert.equal(prompts(), 3);
+  prompter.close();
+});
