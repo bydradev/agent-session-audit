@@ -331,19 +331,31 @@ is not in raw mode during a Savant call and Ctrl-C stops the process (the
 demo removes its directory on SIGINT, SIGHUP, SIGTERM and on exit). What is
 discarded, exactly:
 
-- Between questions, every complete or partial line the terminal delivers
-  goes to a listener that drops it. That includes keystrokes typed while
+- Between questions, every line the terminal delivers (in cooked mode it
+  delivers a line only when Enter is pressed) goes to a listener that
+  drops it. That includes keystrokes typed while
   the event loop was blocked by synchronous work (redacting and packing
   before "Continue?", the size estimates before "Audit which session?"):
   before a question opens, `ask()` waits turns of the event loop, two at a
   time, until two pass with no input (at most forty), so those keystrokes
   reach the listener first; then anything still in the stream's buffer is
   read and dropped.
+- Keys typed before a question without Enter are not delivered, so nothing
+  can drop them; they arrive with the next Enter, in the same read. So for
+  the questions with no default or a 200 ms window ("Continue?", own session
+  or demo, and "Audit which session?"), `askOnce` with `typed: true` notes
+  per read whether the line was empty when the read started (a listener
+  prepended to `data`, reading `rl.line`). A non-empty line completed by a
+  read that started on an empty line, or after another line in the same
+  read, is dropped with "Type your answer after the question appears." and
+  the prompt is drawn again. A typed answer arrives key by key and is taken;
+  a pasted `y⏎` is refused, which is acceptable for these prompts. An empty
+  line is not affected by this rule.
 - At "Continue?" (own session or demo) an answer line that arrives within
   200 ms of the prompt being drawn is dropped and the prompt is drawn again.
-- Nothing else: once a question is open and 200 ms have passed (for
-  "Continue?"), the next line typed is the answer. A line typed after a
-  question's prompt appears is never discarded.
+- Nothing else: at other questions the next line is the answer; at these,
+  the next line typed key by key after the prompt (and, for "Continue?",
+  after 200 ms) is the answer.
 
 For one of the person's own sessions, "Continue?" (`[y/n]`) and "Audit
 which session?" have no default: only a typed `y` or `yes` sends, only a

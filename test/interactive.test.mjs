@@ -41,6 +41,14 @@ function scripted(...answers) {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+// Write each key as its own read, as a person typing does.
+async function typeKeys(input, text) {
+  for (const key of text) {
+    input.write(key);
+    await tick();
+  }
+}
+
 // Ask, wait until the prompt is on screen (input before that is type-ahead
 // and is discarded on purpose), then act like the person.
 async function askAndThen(prompter, terminal, question, act, options) {
@@ -174,7 +182,8 @@ test("a stray Enter during the demo set-up does not consent to sending", async (
     [/Choose 1 or 2 \[1\]: $/, "1\n"],
     [/Choose 1 or 2 \[1\]: $/, "1\n"],
     [/Generating the invented demo session/, "\n", { gap: true }],
-    // Answered after the 200 ms window in which an answer is discarded.
+    // Answered after the 200 ms window in which an answer is discarded, and
+    // typed key by key (n, then Enter), as a person types.
     [/Continue\? \[Y\/n\] $/, "n\n", { delayMs: 250 }],
   ];
   let seen = 0;
@@ -185,7 +194,7 @@ test("a stray Enter during the demo set-up does not consent to sending", async (
       answers.shift();
       seen += 1;
       if (next[2]?.gap) terminal.input.write(next[1]);
-      else if (next[2]?.delayMs) setTimeout(() => terminal.input.write(next[1]), next[2].delayMs);
+      else if (next[2]?.delayMs) setTimeout(() => typeKeys(terminal.input, next[1]), next[2].delayMs);
       else setImmediate(() => terminal.input.write(next[1]));
     }
     callback();
@@ -258,4 +267,55 @@ test("a question without a default asks again on an empty answer", async () => {
   const number = prompterFor(scripted("", "2"));
   assert.equal(await askNumber(number.prompter, "Which? ", 3, { defaultValue: null }), 2);
   assert.deepEqual(number.said, ["  Please answer a number from 1 to 3."]);
+});
+
+test("an answer whose keys arrive in the same read as its Enter is not taken (it was typed before the question)", async () => {
+  for (const [question, ask, typedAnswer] of [
+    ["Continue? [y/n] ", (prompter) => askYesNo(prompter, "Continue?", { defaultAnswer: null }), true],
+    ["Continue? [Y/n] ", (prompter) => askYesNo(prompter, "Continue?", { defaultAnswer: true, ignoreMs: 200 }), false],
+    ["Audit which session? ", (prompter) => askNumber(prompter, "Audit which session? ", 3, { defaultValue: null }), 2],
+  ]) {
+    const terminal = fakeTerminal();
+    let clock = 0;
+    const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true, now: () => clock });
+    const answer = ask(prompter);
+    answer.catch(() => {});
+    while (!terminal.text.includes(question)) await tick();
+    clock += 1000;
+    // A key typed before the question without Enter stays in the terminal's
+    // line buffer and arrives with the Enter pressed after the prompt: one read.
+    const early = typedAnswer === 2 ? "1\r" : "y\r";
+    terminal.input.write(early);
+    await tick();
+    assert.match(terminal.text, /Type your answer after the question appears\./, question);
+    assert.equal(terminal.text.split(question).length - 1, 2, `${question} is drawn again`);
+    // Typed key by key after the prompt: taken.
+    await typeKeys(terminal.input, typedAnswer === 2 ? "2\r" : typedAnswer ? "y\r" : "n\r");
+    assert.equal(await answer, typedAnswer, question);
+    prompter.close();
+  }
+});
+
+test("a pasted answer and its Enter in one read is not taken either, and nor is a second line in that read", async () => {
+  const terminal = fakeTerminal();
+  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true });
+  const answer = askYesNo(prompter, "Continue?", { defaultAnswer: null });
+  while (!terminal.text.includes("Continue? [y/n] ")) await tick();
+  terminal.input.write("n\ry\r");
+  await tick();
+  assert.equal(terminal.text.split("Type your answer after the question appears.").length - 1, 2);
+  await typeKeys(terminal.input, "n\r");
+  assert.equal(await answer, false);
+  prompter.close();
+});
+
+test("questions with a default still take a whole line in one read", async () => {
+  const terminal = fakeTerminal();
+  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true });
+  const answer = askNumber(prompter, "Choose 1 or 2 [1]: ", 2);
+  while (!terminal.text.includes("Choose 1 or 2 [1]: ")) await tick();
+  terminal.input.write("2\r");
+  assert.equal(await answer, 2);
+  assert.doesNotMatch(terminal.text, /Type your answer/);
+  prompter.close();
 });

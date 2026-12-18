@@ -47,18 +47,38 @@ export function isInteractive(io = {}) {
  * returning. An answer line that arrives within `ignoreMs` of the prompt
  * being drawn is discarded and the prompt is drawn again: nobody reads and
  * answers that fast, so it was typed before the question was seen.
+ *
+ * With `typed: true` an answer line whose characters all arrived in the same
+ * read as its Enter is discarded too, with a hint, and the prompt is drawn
+ * again. Keys typed before the question without Enter stay in the terminal's
+ * line buffer, where nothing can discard them, and arrive together with the
+ * next Enter; a typed answer arrives key by key. A pasted "y⏎" is rejected
+ * as well, which is acceptable for the questions that use this.
  */
-function askOnce(input, output, question, { ignoreMs = 0, now = Date.now } = {}) {
+export const TYPE_AFTER_PROMPT = "  Type your answer after the question appears.";
+
+function askOnce(input, output, question, { ignoreMs = 0, typed = false, now = Date.now } = {}) {
   return new Promise((resolve, reject) => {
     if (input.readableEnded || input.destroyed) {
       reject(new CancelledError());
       return;
     }
     const rl = readline.createInterface({ input, output });
+    // Per read from the terminal: was the line empty when it arrived, and how
+    // many lines has it completed so far. A non-empty line completed by a read
+    // that started on an empty line (or after another line in the same read)
+    // was not typed key by key after the prompt.
+    const chunk = { startedEmpty: false, linesDone: 0 };
+    const onData = () => {
+      chunk.startedEmpty = rl.line === "";
+      chunk.linesDone = 0;
+    };
+    if (typed) input.prependListener("data", onData);
     let settled = false;
     const finish = (error, answer) => {
       if (settled) return;
       settled = true;
+      input.removeListener("data", onData);
       rl.removeListener("close", onClose);
       rl.close();
       if (error) reject(error);
@@ -70,7 +90,14 @@ function askOnce(input, output, question, { ignoreMs = 0, now = Date.now } = {})
     rl.setPrompt(question);
     const shownAt = now();
     rl.on("line", (line) => {
+      const sameRead = typed && line !== "" && (chunk.startedEmpty || chunk.linesDone > 0);
+      chunk.linesDone += 1;
       if (now() - shownAt < ignoreMs) {
+        rl.prompt();
+        return;
+      }
+      if (sameRead) {
+        output.write(`${TYPE_AFTER_PROMPT}\n`);
         rl.prompt();
         return;
       }
@@ -156,12 +183,15 @@ export function createPrompter(io = {}) {
  * `defaultAnswer: null` there is no default and an empty answer asks again
  * (the hint is then "[y/n]"). Anything else but y/n asks again. `ignoreMs`
  * discards answer lines typed within that long of the prompt appearing.
+ * Without a default, or with `ignoreMs`, an answer must be typed key by key
+ * after the prompt (see askOnce's `typed`).
  */
 export async function askYesNo(prompter, question, { defaultAnswer = false, ignoreMs = 0 } = {}) {
   if (!prompter) return defaultAnswer ?? false;
   const hint = defaultAnswer === null ? "[y/n]" : defaultAnswer ? "[Y/n]" : "[y/N]";
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const answer = (await prompter.ask(`${question} ${hint} `, ignoreMs ? { ignoreMs } : undefined)).trim().toLowerCase();
+    const typed = defaultAnswer === null || ignoreMs > 0;
+    const answer = (await prompter.ask(`${question} ${hint} `, typed ? { ignoreMs, typed } : undefined)).trim().toLowerCase();
     if (answer === "" && defaultAnswer !== null) return defaultAnswer;
     if (answer === "y" || answer === "yes") return true;
     if (answer === "n" || answer === "no") return false;
@@ -192,13 +222,14 @@ export async function askChoice(prompter, question, choices, { defaultChoice } =
  * Ask for a number from 1 to `count`. Empty takes `defaultValue` (with
  * `defaultValue: null` an empty answer asks again); an answer in
  * `extra` (such as "m" or "none") is returned as is; anything else asks again
- * and says what is valid.
+ * and says what is valid. Without a default the answer must be typed key by
+ * key after the prompt (see askOnce's `typed`).
  */
 export async function askNumber(prompter, question, count, { defaultValue = 1, extra = [] } = {}) {
   const range = count === 1 ? "1" : count === 2 ? "1 or 2" : `a number from 1 to ${count}`;
   const valid = `${range}${extra.length ? `, or ${extra.join(" or ")}` : ""}`;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const answer = (await prompter.ask(question)).trim().toLowerCase();
+    const answer = (await prompter.ask(question, defaultValue === null ? { typed: true } : undefined)).trim().toLowerCase();
     if (answer === "" && defaultValue !== null) return defaultValue;
     if (extra.includes(answer)) return answer;
     const value = Number(answer);
