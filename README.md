@@ -146,7 +146,7 @@ These vary a lot between invocations: the same session produced 0, 2 and 4 verif
 
 ## Sample report
 
-`docs/sample-report.md` is the Markdown report of the same large-demo run as the screenshot: the invented ~3.17M-token session with four verified findings and none unverified (it missed plant 2), and the 1M and 200K cuts keeping one each. The session is invented and public-safe. A real session from a public repository is preferred when one can be made public-safe.
+`docs/sample-report.md` is the Markdown report of the same large-demo run as the screenshot, a separate run after the five above (it made one repair call, so 4 calls and about 5.05M tokens): the invented ~3.17M-token session with four verified findings and none unverified (it missed plant 2), and the 1M and 200K cuts keeping one each. The session is invented and public-safe. A real session from a public repository is preferred when one can be made public-safe.
 
 ## Measured cost and time
 

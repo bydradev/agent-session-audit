@@ -13,11 +13,11 @@ export const DEFAULT_MODEL = "subq-savant-1.4";
 export const MAX_CONTEXT = 4_000_000;
 export const OUTPUT_RESERVE = 65_536;
 
-// docs.subq.ai/using-the-api/models, read 2026-12-16: Savant 1.4 lists every
+// docs.subq.ai/using-the-api/models, read 2026-12-18: Savant 1.4 lists every
 // rate as Free, and rates are the same at any prompt length.
 export const PRICING = Object.freeze({
   source: "https://docs.subq.ai/using-the-api/models",
-  checked: "2026-12-16",
+  checked: "2026-12-18",
   inputPerMTok: 0,
   cachedInputPerMTok: 0,
   outputPerMTok: 0,

@@ -527,7 +527,8 @@ function fillerStep(writer) {
     const output = testLog ? passingTestLog(n) : buildLog(n);
     const run = () => emitBash(writer, command, output, { i: 'Running the checks' });
     // A failing run between plant 2's failure and its claim shows the same
-    // failure, so citing it counts as finding plant 2.
+    // failure. It is a supporting event: a finding that cites it together
+    // with the claim is credited with plant 2.
     if (testLog && brokenTest) inPlant(2, run, 'supporting');
     else run();
   } else if (roll < 0.96) {
