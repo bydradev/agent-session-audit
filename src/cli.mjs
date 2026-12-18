@@ -264,6 +264,10 @@ export async function main(argv, io = {}) {
           maxContext: options.maxContext,
           stdout,
         });
+        if (found.reason === "none-chosen") {
+          stdout.write("\nNothing audited. Run agent-session-audit again to choose another session or the demo.\n");
+          return 0;
+        }
         options = { ...options, sessions: found.inputs };
       } else {
         stderr.write("No terminal: not searching for sessions; pass --search <cli,...|all> or session files.\n");

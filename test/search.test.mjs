@@ -111,7 +111,8 @@ test("--search lists runs from all five CLIs and marks the unsupported ones", as
     assert.match(text, new RegExp(`^OpenCode \\(${state("opencode")}\\)$`, "m"));
     assert.match(text, new RegExp(`^Antigravity \\(${state("antigravity")}\\)$`, "m"));
     assert.match(text, /proj/);
-    assert.match(text, /fits/);
+    // Without a terminal nothing is listed or parsed: the newest run is audited.
+    assert.match(text, /Auditing the newest session: .*proj/);
     assert.match(text, /no transcript files under ~\/\.local\/share\/opencode/);
     assert.match(text, /no transcript files under ~\/\.gemini\/antigravity-cli/);
     assert.equal(found.selected.length, 1);

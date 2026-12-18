@@ -203,7 +203,8 @@ to run it and exits 2 instead of waiting for input.
   request without rules or diff, with a fit state (`fits`; `may not fit` within
   5% of the limit or when the file is over 256 MiB and only a rough ratio of
   its size is shown; `over`) and a mark over 1M tokens. Without a terminal
-  (`--search`) the newest session is audited. That pass also keeps each row's
+  (`--search`) the newest session is audited, with no listing and no
+  transcript read for one. That pass also keeps each row's
   commit hashes, branches and time span, so the chosen session is not parsed
   again to work out its commits. For the chosen session, `inferRevisions` in `src/repo.mjs`
   takes the session's cwd (or the current directory when it is a checkout of
@@ -220,7 +221,11 @@ to run it and exits 2 instead of waiting for input.
 
 A readline interface is open only while a question is asked, so the terminal
 is not in raw mode during a Savant call and Ctrl-C stops the process (the
-demo removes its directory on SIGINT). Ctrl-C, Ctrl-D or ended input at a
+demo removes its directory on SIGINT). Between questions the input keeps
+flowing into a listener that discards it, and input still buffered when a
+question opens is dropped, so an answer (above all "Continue?", which sends
+the request and defaults to yes) is only taken from what was typed after the
+question appeared. `close()` stops reading so the process can exit. Ctrl-C, Ctrl-D or ended input at a
 question is a `CancelledError`: "Cancelled." and exit 130, no stack.
 
 ## Terminal output

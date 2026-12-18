@@ -261,7 +261,14 @@ test("listed sizes come from the parsers: large first, with fits, may not fit, o
   const home = listingHome();
   try {
     const stdout = sink();
-    const found = await searchSessions({ search: "omp", homeDir: home, maxContext: 1_050_000, stdout });
+    // On a terminal: list, then pick #1 (the largest).
+    const found = await searchSessions({
+      search: "omp",
+      homeDir: home,
+      maxContext: 1_050_000,
+      stdout,
+      prompter: { ask: async () => "1", say: () => {} },
+    });
     const rows = stdout.text.split("\n").filter((line) => /^ +\d+\. /.test(line));
     assert.equal(rows.length, 4);
     // Packs to about 1.03M: over a 1,050,000 limit less the response reserve.
@@ -275,9 +282,9 @@ test("listed sizes come from the parsers: large first, with fits, may not fit, o
     assert.match(stdout.text, /est\. tokens: one request, estimated from the transcript/);
     assert.match(stdout.text, /\* over 1M tokens/);
     assert.match(stdout.text, /4 session\(s\)/);
-    // Without a terminal the newest session is picked, as before; its line has no token figure.
-    assert.equal(found.selected[0].repository, "small");
-    assert.match(stdout.text, /Auditing the newest session: 2026-01-04  OMP  small\n/);
+    // The chosen line has no token figure that could contradict the request preview.
+    assert.equal(found.selected[0].repository, "big");
+    assert.match(stdout.text, /Auditing: 2026-01-01  OMP  big\n/);
     assert.doesNotMatch(stdout.text, /\/Users\/you\/work/);
     // The listing pass kept the clues for working out base and head.
     assert.equal(typeof found.selected[0].clues.start, "number");
@@ -590,6 +597,36 @@ test("own session: a session that made the repository's first commit says there 
     assert.match(stdout.text, /Note: The head is the repository's first commit, so there is no base commit: the diff will be the working tree against HEAD/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("--search without a terminal audits the newest session and parses no transcript for a listing", async () => {
+  const home = listingHome();
+  try {
+    const stdout = sink();
+    const found = await searchSessions({ search: "omp", homeDir: home, maxContext: 4_000_000, stdout });
+    assert.equal(found.selected[0].repository, "small");
+    assert.match(stdout.text, /Auditing the newest session: 2026-01-04  OMP  small\n/);
+    // Regression: the 20 largest sessions were parsed only to print a table nobody chose from.
+    assert.doesNotMatch(stdout.text, /est\. tokens/);
+    for (const run of found.entries[0].runs) assert.equal(run.estimated, null, run.repository);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("--search on a terminal: choosing none ends with a message and exit 0, as in the guided path", async () => {
+  const home = listingHome();
+  try {
+    const { ask } = scripted("none");
+    const stdout = sink();
+    const stderr = sink();
+    const code = await main(["--search", "omp", "--dry-run"], { ask, homeDir: home, stdout, stderr, env: {} });
+    assert.equal(code, 0);
+    assert.match(stdout.text, /Nothing audited\. Run agent-session-audit again/);
+    assert.equal(stderr.text, "");
+  } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });

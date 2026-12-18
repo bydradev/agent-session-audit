@@ -12,6 +12,12 @@
 // CancelledError (exit 130) instead of a stack trace. A readline interface is
 // open only while a question is asked, so between questions (during a Savant
 // call) the terminal is not in raw mode and Ctrl-C stops the process.
+//
+// Between questions the input keeps flowing into a listener that discards it,
+// and anything still buffered when a question opens is dropped: an answer is
+// only ever taken from what was typed after its question appeared. Without
+// that, a stray Enter typed during a run would answer the next question, and
+// "Continue?" (consent to send) defaults to yes.
 
 import readline from "node:readline/promises";
 import { AuditError } from "./errors.mjs";
@@ -83,7 +89,37 @@ export function createPrompter(io = {}) {
   }
   if (!isInteractive(io)) return null;
   const input = io.stdin ?? process.stdin;
-  return { ask: (question) => askOnce(input, output, question), say, close() {} };
+  const discard = () => {};
+  let closed = false;
+  const startDiscarding = () => {
+    if (closed || input.readableEnded || input.destroyed) return;
+    input.on("data", discard);
+    input.resume();
+  };
+  const stopDiscarding = () => {
+    input.removeListener("data", discard);
+    input.pause();
+    // Drop what arrived before the question was shown (type-ahead).
+    while (input.readableLength > 0 && input.read() !== null);
+  };
+  startDiscarding();
+  return {
+    ask: async (question) => {
+      stopDiscarding();
+      try {
+        return await askOnce(input, output, question);
+      } finally {
+        startDiscarding();
+      }
+    },
+    say,
+    // Stop reading so the process can exit.
+    close() {
+      closed = true;
+      input.removeListener("data", discard);
+      input.pause();
+    },
+  };
 }
 
 /** Ask a yes/no question. An empty answer takes `defaultAnswer`; anything else but y/n asks again. */

@@ -126,6 +126,15 @@ export async function searchSessions({
   const all = entries.flatMap((entry) => entry.runs).filter((run) => run.supported);
   if (all.length === 0) return { entries, selected: [], inputs: [], reason: "none-found" };
 
+  if (!interactive) {
+    // Scripts keep the behaviour they had: the newest session. Nothing is
+    // listed or parsed for a choice nobody makes; the audit's own request
+    // preview gives the exact size.
+    const selected = newestFirst([...all])[0];
+    stdout.write(`Auditing the newest session: ${formatDate(selected)}  ${selected.label}  ${cleanText(selected.repository)}\n`);
+    return { entries, selected: [selected], inputs: [runInput(selected)] };
+  }
+
   // Pages of 20, largest file first; each page's sizes are estimated with the
   // parsers and the page is then ordered by that estimate.
   const ordered = largestFirst(all, "fileTokens");
@@ -139,14 +148,7 @@ export async function searchSessions({
   };
   showPage();
 
-  let selected;
-  if (!interactive) {
-    // Scripts keep the behaviour they had: the newest session.
-    selected = newestFirst([...all])[0];
-    stdout.write(`Auditing the newest session: ${formatDate(selected)}  ${selected.label}  ${cleanText(selected.repository)}\n`);
-    return { entries, selected: [selected], inputs: [runInput(selected)] };
-  }
-  selected = shown[0];
+  let selected = shown[0];
   if (all.length > 1) {
     for (;;) {
       const more = shown.length < ordered.length;

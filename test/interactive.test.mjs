@@ -125,3 +125,84 @@ test("invalid answers are asked again with what is valid", async () => {
   const stubborn = prompterFor(scripted("x", "x", "x", "x", "x"));
   await assert.rejects(askNumber(stubborn.prompter, "Choose: ", 2), /no valid answer; answer 1 or 2/);
 });
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("type-ahead never answers a question: input from before it was asked is discarded", async () => {
+  const terminal = fakeTerminal();
+  const prompter = createPrompter({ stdin: terminal.input, stdout: terminal.output, isTTY: true });
+  // Typed before the question, in the same tick (still buffered when it opens).
+  terminal.input.write("\n");
+  const first = prompter.ask("Continue? ");
+  setImmediate(() => terminal.input.write("n\n"));
+  assert.equal(await first, "n", "a buffered Enter must not answer Continue? with its default");
+
+  // Typed in the gap between questions (during a run): drained, not kept.
+  terminal.input.write("j\n");
+  await tick();
+  await tick();
+  const second = prompter.ask("Save the report as [m]arkdown, [j]son, [b]oth or [n]othing? ");
+  setImmediate(() => terminal.input.write("m\n"));
+  assert.equal(await second, "m");
+  // Between questions the terminal is in cooked mode (Ctrl-C raises SIGINT).
+  assert.equal(terminal.input.isRaw, false);
+  prompter.close();
+  assert.equal(terminal.input.isPaused(), true, "close() stops reading so the process can exit");
+  terminal.input.write("x");
+  await tick();
+  assert.equal(terminal.input.readableLength, 1, "nothing reads the input after close()");
+});
+
+test("a stray Enter during the demo set-up does not consent to sending", async () => {
+  const { createServer } = await import("node:http");
+  const { mkdtempSync, readdirSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests += 1;
+    response.writeHead(500).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const root = mkdtempSync(join(tmpdir(), "guided-root-"));
+  const terminal = fakeTerminal();
+  // Answer each question when it appears; while the demo is being generated
+  // (between questions) the person double-taps Enter.
+  const answers = [
+    [/Choose 1 or 2 \[1\]: $/, "1\n"],
+    [/Choose 1 or 2 \[1\]: $/, "1\n"],
+    [/Generating the invented demo session/, "\n", { gap: true }],
+    [/Continue\? \[Y\/n\] $/, "n\n"],
+  ];
+  let seen = 0;
+  terminal.output._write = function (chunk, encoding, callback) {
+    terminal.output.text = (terminal.output.text ?? "") + chunk;
+    const next = answers[0];
+    if (next && next[0].test(String(chunk))) {
+      answers.shift();
+      seen += 1;
+      if (next[2]?.gap) terminal.input.write(next[1]);
+      else setImmediate(() => terminal.input.write(next[1]));
+    }
+    callback();
+  };
+  try {
+    let stderr = "";
+    const code = await main(["--base-url", `http://127.0.0.1:${server.address().port}/v1`], {
+      stdin: terminal.input,
+      stdout: terminal.output,
+      stderr: { write: (chunk) => (stderr += chunk) },
+      isTTY: true,
+      env: { SUBQ_API_KEY: "test-key" },
+      tmpDir: root,
+    });
+    assert.equal(seen, 4, terminal.output.text);
+    assert.equal(code, 0, stderr);
+    assert.match(terminal.output.text, /Aborted: nothing was sent/);
+    assert.equal(requests, 0);
+    assert.deepEqual(readdirSync(root), []);
+  } finally {
+    server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -96,7 +96,9 @@ export async function runDemo(options, io) {
         ...options,
         sessions: [dir],
         repo: path.join(dir, "repo"),
-        // Shown instead of the temporary path where the report names the repository.
+        // A display name for the demo repository. Nothing on this branch reads
+        // it (runAudit ignores unknown options); it is passed for the report
+        // code that names the repository.
         repoName: "acme-widgets (invented)",
         base,
         head,
