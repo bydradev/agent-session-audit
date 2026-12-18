@@ -161,8 +161,9 @@ export function buildReport(input) {
   // that finding has in findings.verified, so repeated keys stay apart.
   const verifiedKey = new Map(fullFindings.map((finding, index) => [finding, verified[index].key]));
   const fullKey = (finding) => verifiedKey.get(finding) ?? findingKey(finding);
-  const unverified = input.results.unverified.map((item) => ({
-    ...withKey(item.finding ?? item),
+  const unverifiedKeyed = withUniqueKeys(input.results.unverified.map((item) => item.finding ?? item));
+  const unverified = input.results.unverified.map((item, index) => ({
+    ...unverifiedKeyed[index],
     reasons: item.reasons ?? [],
   }));
   const session = input.sessionSummary ?? sessionSummary(input.session);

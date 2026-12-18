@@ -297,3 +297,14 @@ test("a cut's extra finding never reuses a verified finding's key", () => {
   assert.notEqual(json.comparison[0].extra[0], verifiedKey);
   assert.equal(json.comparison[0].extraFindings[0].key, json.comparison[0].extra[0]);
 });
+
+test("unverified findings get unique keys too", () => {
+  const failed = { type: "rule_break", severity: "major", rule: "Never force-push", explanation: "x", evidence: [{ event_id: "E000009", quote: "git push --force" }] };
+  const { json } = buildReport(
+    input({ results: { verified: [], unverified: [{ finding: failed, reasons: ["a"] }, { finding: failed, reasons: ["b"] }] } }),
+  );
+  const keys = json.findings.unverified.map((finding) => finding.key);
+  assert.equal(new Set(keys).size, 2);
+  assert.equal(keys[1], `${keys[0]}#2`);
+  assert.deepEqual(json.findings.unverified.map((finding) => finding.reasons), [["a"], ["b"]]);
+});
