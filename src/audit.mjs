@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { closeSync, fchmodSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
-import { AuditError } from "./errors.mjs";
+import { AuditError, MISSING_KEY } from "./errors.mjs";
 import { detectFormat, discoverSessionFiles, readTranscript } from "./transcripts/index.mjs";
 import { buildEvents, narrowBytes, restoreMissingReferences } from "./events.mjs";
 import {
@@ -772,9 +772,7 @@ export async function runAudit(options, io) {
 
   const apiKey = io.env.SUBQ_API_KEY;
   if (!apiKey) {
-    throw new AuditError(
-      "SUBQ_API_KEY is not set. Set it in this shell, then run again:\n  export SUBQ_API_KEY=<your key>\nIt is read from the environment only, never from a file in the repository. --dry-run needs no key.",
-    );
+    throw new AuditError(MISSING_KEY);
   }
   // The comparison cuts are packed before the preview, so it can show what
   // each will send; the run reuses these packs.

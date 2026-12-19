@@ -713,6 +713,10 @@ test("the guided start checks the key before the first menu and says how to set 
   assert.equal(asked.length, 0, "no question is asked without a key");
   assert.doesNotMatch(stdout.text, /What would you like to audit/);
   assert.match(stderr.text, /SUBQ_API_KEY is not set\. Set it in this shell, then run again:\n  export SUBQ_API_KEY=<your key>\n/);
+  // Session files without a key get the same message, from runAudit.
+  const files = sink();
+  assert.equal(await main([FIXTURE, "--yes"], { stdout: sink(), stderr: files, env: {} }), 2);
+  assert.match(files.text, /SUBQ_API_KEY is not set\. Set it in this shell, then run again:\n  export SUBQ_API_KEY=<your key>\n/);
   // An empty key is no key.
   const empty = scripted("2");
   assert.equal(await main([], { ask: empty.ask, stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "" } }), 2);
