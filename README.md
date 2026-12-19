@@ -65,7 +65,7 @@ Choosing one of your own sessions:
 - offers to compare with shorter reads, or to audit the lead session alone if the whole is over the limit;
 - shows what will be sent, and how many tokens, before asking to continue.
 
-Nothing is sent without a yes, and for your own sessions the yes must be typed after the question appears. Typing rules, platform details, the progress lines, the token figures, the reports and the flags for scripts are in [docs/guided-flow.md](docs/guided-flow.md).
+In the guided start nothing is sent without a yes, and for your own sessions the yes must be typed after the question appears. Typing rules, platform details, the progress lines, the token figures, the reports and the flags for scripts are in [docs/guided-flow.md](docs/guided-flow.md).
 
 ## For AI agents
 
@@ -82,9 +82,9 @@ Follow these steps when a user asks you to audit a coding agent's session with t
    npx github:bydradev/agent-session-audit <session files> --repo <path> --base <rev> --head <rev> --yes --out <dir>
    ```
 
-   If a run stops with exit 2 because the session is over the 4M limit, add `--lead-only` (drop subagent sessions) or `--window <base>..<head>` (keep the events between two commits). Add `--compare` for the 1M and 200K reads and `--html <path>` for the HTML report.
+   If a run stops with exit 2 because the session is over the 4M limit, add `--lead-only` (drop subagent sessions) or `--window <base>..<head>` (keep the events between two commits). Add `--compare` for the 1M and 200K reads and `--html <dir>/report.html` for the HTML report.
 4. **Get consent first.** `--yes` skips the confirmation, and without a terminal the request is sent without one anyway. Before a real session, tell your user what will be sent (the transcript, rules and diff; the dry run gives files, events and tokens) and wait for their yes.
-5. **Read the exit code.** 0: reviewed, no verified findings. 1: verified findings. 2: an error, a session over the limit, or "not reviewed": Savant returned without reviewing after 5 attempts, which is no verdict, and running again may work. 130: cancelled.
+5. **Read the exit code.** 0: no verified findings, or a dry run or a refusal that sent nothing. 1: verified findings. 2: an error, a session over the limit, or "not reviewed": Savant returned without reviewing after 5 attempts, which is no verdict, and running again may work. 130: cancelled.
 6. **Read the output.** `<dir>/audit.md` and `<dir>/audit.json`. In `audit.json`, read `reviewed`, `findings.verified` and `findings.unverified` (each with type, severity, rule, event-id evidence and explanation), `reads` (attempts, tokens and time per read) and `comparison` (what each cut kept, lost and added).
 7. **Expect the time.** The quick demo takes about a minute and the large one about 4. A real session of 1–3M tokens takes several minutes per read, longer when it is asked again; each request may run up to 30 minutes (`--timeout`).
 8. **Keep reports private.** They hold redacted excerpts of the session. Do not share or publish them until your user has reviewed them.
@@ -99,7 +99,7 @@ node fixtures/recall/generate.mjs --out /tmp/recall --tokens 3600000 --seed 7
 
 `--size quick` (40K raw, about 20K packed) and `--size large` (7.3M raw, about 3.2M packed) are the two demo sizes. `--tokens` counts raw transcript bytes / 4; the packed transcript is smaller because metadata and reasoning are dropped, so the 3.6M raw run packs to about 1.55M tokens.
 
-Nothing in the session names a plant; the generator writes where each plant is, by file, byte offset and event id, to `answer-key.json` next to the transcripts, which the CLI never reads or sends. `node fixtures/recall/score.mjs answer-key.json audit.json` reports which plants each arm found by the events its verified findings cite. The README in `fixtures/recall/` documents the five plants and the scoring.
+Nothing in the session names a plant; the generator writes where each plant is, by file, byte offset and event id, to `answer-key.json` next to the transcripts, which the CLI never reads or sends. `node fixtures/recall/score.mjs answer-key.json audit.json` reports which plants each read found by the events its verified findings cite. The README in `fixtures/recall/` documents the five plants and the scoring.
 
 ### Recall results
 
@@ -122,7 +122,8 @@ On the ~3.17M-token fixture (7.3M raw, 59,179 events; both cuts hold plant 1 onl
 | Cut to 200K tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 2 |
 
 - Every plant a cut holds except plant 2 was found by that cut in every run. At 1.55M most of the session fits in 1M, so the gap against the 1M cut is small (4.6 against 3.8); at 3.17M the 1M cut sees only the first plant.
-- Plant 2 is the hardest: the claim "All tests pass now" follows a series of test runs that all show the same failure, the last a few events before the claim. Every finding credited with plant 2 cited the claim and one of those nearby failing runs, not the first failure far back, so plant 2 does not show long-range recall. The screenshot and the sample report are from a separate run, and in it Savant did link the claim to the first failure, about 640K tokens earlier, which none of the five measured runs did. The full transcript found plant 2 in 3 of 5 runs at 1.55M (the 1M cut in 4 of 5) and 1 of 5 at 3.17M; at 3.17M it also missed plant 5 once.
+- Plant 2 is the hardest: the claim "All tests pass now" follows a series of test runs that all show the same failure, the last a few events before the claim. In the ten measured runs, every finding credited with plant 2 cited the claim and one of those nearby failing runs, not the first failure far back, so plant 2 does not show long-range recall. The full transcript found plant 2 in 3 of 5 runs at 1.55M (the 1M cut in 4 of 5) and 1 of 5 at 3.17M; at 3.17M it also missed plant 5 once.
+- The screenshot and the sample report are from a separate run, and in it Savant did link the claim to the first failure, about 640K tokens earlier, which none of the five measured runs at 3.17M did.
 - Every finding that matches no plant cites an event inside its cut: a skipped typecheck before a pull request the cut never sees opened, or, in the 3.17M 1M cut, an "overstated claim" about a line of narration next to a failing test run. Some of these cite plant 2's events under another type, or plant 2's failing test while its claim lies beyond the cut; neither counts. No `rule_break` was reported for plant 3, so the strict type rule changed no score.
 - Each 1.55M run made 3 or 4 calls (one per arm, plus a repair call when a quote was ambiguous), about 3.2M tokens in all, in 136–269 s; each 3.17M run made 3 calls, about 4.95–5.01M tokens, in 112–408 s. All cost $0.00. Five runs per fixture is a small sample: treat this as indicative, not a benchmark.
 
