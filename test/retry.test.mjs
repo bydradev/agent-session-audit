@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { main } from "../src/cli.mjs";
-import { answeredAtOnce } from "../src/audit.mjs";
+import { answeredAtOnce, atOnceThreshold } from "../src/audit.mjs";
 import { buildEvents } from "../src/events.mjs";
 import { createPacer } from "../src/pace.mjs";
 import { REPEATED_QUESTION } from "../src/pack.mjs";
@@ -100,7 +100,7 @@ test("a first answer with findings makes exactly one request, without the repeat
   assert.equal(run.json.reads.length, 1);
   assert.deepEqual(
     { ...run.json.reads[0], attempts: undefined },
-    { arm: "full", budget: null, label: "Whole session", reviewed: true, attempts: undefined, repairCalls: 0, promptTokens: 100, completionTokens: 10, seconds: run.json.reads[0].seconds },
+    { arm: "full", budget: null, label: "Whole session", reviewed: true, atOnceBelow: 1000, attempts: undefined, repairCalls: 0, promptTokens: 100, completionTokens: 10, seconds: run.json.reads[0].seconds },
   );
   assert.equal(run.json.reads[0].attempts.length, 1);
   assert.equal(run.json.reads[0].attempts[0].answeredAtOnce, false);
@@ -176,6 +176,15 @@ test("an empty answer with 1,000 or more completion tokens is a reviewed 'no fin
   assert.match(run.stdout, /no verified findings/);
   assert.equal(answeredAtOnce({ findings: [], usage: { completion_tokens: 999 } }), true);
   assert.equal(answeredAtOnce({ findings: [], usage: { completion_tokens: 1000 } }), false);
+  // Up to 500K estimated tokens the bar is 1,000; over it, 5,000.
+  assert.equal(answeredAtOnce({ findings: [], usage: { completion_tokens: 999 } }, 400_000), true);
+  assert.equal(answeredAtOnce({ findings: [], usage: { completion_tokens: 1000 } }, 400_000), false);
+  assert.equal(answeredAtOnce({ findings: [], usage: { completion_tokens: 4999 } }, 500_000), false);
+  assert.equal(answeredAtOnce({ findings: [], usage: { completion_tokens: 4999 } }, 600_000), true);
+  assert.equal(answeredAtOnce({ findings: [], usage: { completion_tokens: 5000 } }, 600_000), false);
+  assert.equal(answeredAtOnce({ findings: [], usage: { completion_tokens: 1822 } }, 2_300_000), true);
+  assert.equal(atOnceThreshold(500_000), 1000);
+  assert.equal(atOnceThreshold(500_001), 5000);
   assert.equal(answeredAtOnce({ findings: [FINDING], usage: { completion_tokens: 5 } }), false);
   // No measured usage: nothing to judge by, so the answer stands.
   assert.equal(answeredAtOnce({ findings: [], usage: {} }), false);
@@ -218,11 +227,11 @@ test("in the guided flow a never-reviewed session is a plain message, still exit
   }
 });
 
-test("the pacer keeps any 60-second window at or under 4.5M estimated input tokens", async () => {
+test("the pacer keeps any 60-second window at or under 4.0M estimated input tokens", async () => {
   let clock = 0;
   const waits = [];
   const pacer = createPacer({ now: () => clock, sleep: async (ms) => { clock += ms; } });
-  // A 2.3M request answered in 10 s, then two retries: the third would pass 4.5M.
+  // A 2.3M request answered in 10 s, then two retries: the second would already pass 4.0M.
   assert.equal(await pacer.wait(2_300_000), 0);
   clock += 10_000;
   assert.equal(pacer.delayFor(2_300_000), 50_000);
@@ -234,8 +243,8 @@ test("the pacer keeps any 60-second window at or under 4.5M estimated input toke
   assert.equal(await pacer.wait(2_300_000, (ms) => waits.push(ms)), 55_000);
   assert.equal(clock, 120_000);
   // Small requests fit beside a large one.
-  assert.equal(pacer.delayFor(2_000_000), 0);
-  assert.equal(pacer.delayFor(2_200_001), 60_000);
+  assert.equal(pacer.delayFor(1_700_000), 0);
+  assert.equal(pacer.delayFor(1_700_001), 60_000);
 });
 
 test("a run that must wait says so in the progress line", { timeout: 20_000 }, async () => {

@@ -1,11 +1,13 @@
 // Pacing for Savant requests. SubQ allows 5M input tokens per minute
 // (docs.subq.ai rate limits, read 2026-12-19); a 2.3M-token request answered
 // in 10 s followed at once by two retries would pass it and get HTTP 429. The
-// pacer keeps every 60-second window at or under 4.5M estimated input tokens
+// estimate runs about 8% under the measured count, so the pacer keeps every
+// 60-second window at or under 4.0M estimated input tokens (about 4.3M
+// measured)
 // by waiting before a request when needed. The clock and sleep are injected,
 // so tests never wait.
 
-export const PACE_LIMIT_TOKENS = 4_500_000;
+export const PACE_LIMIT_TOKENS = 4_000_000;
 export const PACE_WINDOW_MS = 60_000;
 
 const realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

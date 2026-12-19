@@ -190,17 +190,22 @@ export function summaryText({
 
   if (comparison.length) {
     const rows = [
-      { label: "Whole session", tokens: packed?.estimate, count: verified.length, note: reviewed ? "" : "not reviewed" },
+      // count null: nothing was reviewed, so no count is shown (never a 0).
+      { label: "Whole session", tokens: packed?.estimate, count: reviewed ? verified.length : null, note: reviewed ? "" : "not reviewed" },
       ...[...comparison]
         .sort((a, b) => b.budget - a.budget)
         .map((cut) => {
           const label = `First ${shortTokens(cut.budget)}`;
-          if (cut.notRun) return { label, tokens: cut.budget, count: 0, note: "not run" };
-          if (cut.notReviewed) return { label, tokens: cut.estimate ?? cut.budget, count: 0, note: "not reviewed: every attempt answered at once" };
+          if (cut.notRun) return { label, tokens: cut.budget, count: null, note: "not run" };
+          if (cut.notReviewed) return { label, tokens: cut.estimate ?? cut.budget, count: null, note: "not reviewed: every attempt answered at once" };
           if (cut.error) return { label, tokens: cut.budget, count: 0, note: "call failed" };
           // A skipped cut would have sent the whole request: its size is the
           // whole session's request, not the transcript-only estimate.
-          if (cut.skipped) return { label, tokens: packed?.estimate ?? cut.estimate, count: verified.length, note: "skipped: the whole session fits" };
+          if (cut.skipped) {
+            return reviewed
+              ? { label, tokens: packed?.estimate ?? cut.estimate, count: verified.length, note: "skipped: the whole session fits" }
+              : { label, tokens: packed?.estimate ?? cut.estimate, count: null, note: "skipped: the whole session fits; not reviewed" };
+          }
           // As on the HTML page: the bar and number are the whole-session
           // findings this cut also found (kept); then what it lost, and what
           // only this cut reported. compare.mjs decides what counts as the
@@ -211,13 +216,13 @@ export function summaryText({
           return { label, tokens: cut.estimate, count: kept, note: notes.join(", ") };
         }),
     ];
-    const max = Math.max(1, ...rows.map((row) => row.count));
+    const max = Math.max(1, ...rows.map((row) => row.count ?? 0));
     out.push("");
     out.push(`  ${style.bold("Found at each context size")}  ${style.dim("(sizes: one request, estimated)")}`);
     for (const row of rows) {
       const size = row.tokens ? `${shortTokens(row.tokens)} tokens` : "";
       out.push(
-        `    ${row.label.padEnd(15)} ${size.padEnd(14)} ${bar(style, row.count, max)} ${String(row.count).padStart(2)}${row.note ? `  ${style.dim(row.note)}` : ""}`,
+        `    ${row.label.padEnd(15)} ${size.padEnd(14)} ${bar(style, row.count ?? 0, max)} ${(row.count === null ? "–" : String(row.count)).padStart(2)}${row.note ? `  ${style.dim(row.note)}` : ""}`,
       );
     }
   }

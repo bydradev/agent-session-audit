@@ -147,7 +147,9 @@ records are storage metadata: they are dropped and counted, so the
 `session-owner` account and organization ids are never sent. OMP keeps a
 lead's children in a directory named after the session id or, in current
 versions, after the lead file without `.jsonl` (`<timestamp>_<id>/`); both are
-searched. Every `.jsonl` there is a child: `__advisor.jsonl` is an OMP
+searched; a directory name taken from the file name that is not a safe path
+segment (for example one with a space) is skipped, not an error. Every
+`.jsonl` there is a child: `__advisor.jsonl` is an OMP
 transcript and is read, and `changes.jsonl` is a storage file that the audit
 skips and reports as skipped.
 
@@ -228,9 +230,13 @@ Savant often answers a long request almost at once without reviewing it:
 and `{"findings":[]}`. Measured on 2026-12-19 on a real ~2.3M-token Claude
 Code session, 7 of 10 calls did this; every call that reasoned (13K–37K
 completion tokens) returned findings, and effort `max` answered at once in 2
-of 2. So an answer with **no findings and under 1,000 completion tokens**
-(`usage.completion_tokens` as the API measured it; `answeredAtOnce` in
-`src/audit.mjs`) is no answer. Each audit read (the whole session, and each
+of 2. So an answer with **no findings and few completion tokens**
+(`usage.completion_tokens` as the API measured it; `answeredAtOnce` and
+`atOnceThreshold` in `src/audit.mjs`) is no answer: under 5,000 for a request
+over 500K estimated tokens (that read's packed estimate), under 1,000 for a
+smaller one. The larger bar came from a live run on the ~2.3M-token session
+that returned 1,822 completion tokens and no findings and was accepted under
+the 1,000 rule, while every reviewed call there used 13K or more. Each audit read (the whole session, and each
 comparison cut in each run) is asked again, up to 5 attempts in all. Repair
 calls are not. Attempt 1 is the packed request, byte for byte as before, so a
 read that returns findings on its first call makes one request, as every
@@ -240,8 +246,8 @@ read of the published recall runs did. Attempts 2–5 append a "Task
 against the rules; report every rule_break, overstated_claim and
 skipped_check the transcript supports with event ids and exact quotes, as
 JSON in the given format; an empty list only if nothing is wrong. An empty
-answer with 1,000 or more completion tokens is a reviewed "no findings" and
-is not retried; an answer without a measured `completion_tokens` stands.
+answer at or above the threshold is a reviewed "no findings" and is not
+retried; an answer without a measured `completion_tokens` stands.
 
 If every attempt at a read answers at once, the read is not reviewed:
 
@@ -260,11 +266,28 @@ If every attempt at a read answers at once, the read is not reviewed:
 With `--runs N`, a read counts as reviewed when any run of it was; the runs
 that were not add no findings.
 
+A retry adds the repeated question (about 150 tokens). When the retry would
+not fit `--max-context` with the output reserve, the read gets one attempt
+only, and an answer given at once leaves it not reviewed (the progress line
+says why) instead of failing. A read that fails with an error after earlier
+attempts keeps their usage: a failed cut's `usage` still counts in
+`totalUsage` and the cost.
+
+When the whole session is not reviewed, nothing on the page, in the Markdown
+or in the terminal shows a count that reads like a verdict: the figure, the
+type chips and the bars show "–" or "not reviewed", the Markdown summary row
+is "(not reviewed)" and the unverified section says "Not reviewed.". The
+recall scorer (`fixtures/recall/score.mjs`) refuses such an audit.
+
+Comparison matching and `--runs` merging count a `found_in_output` event as
+cited, so a finding kept on the command event matches the same finding citing
+the output directly.
+
 Pacing: SubQ allows 5M input tokens per minute; a 2.3M-token request answered
 in 10 s and two immediate retries would get HTTP 429. One pacer per run
 (`src/pace.mjs`) records the estimated input of every request sent (audit,
 retry and repair calls, and the client's own retry) and waits before a
-request until the last 60 seconds hold at most 4.5M estimated tokens with it
+request until the last 60 seconds hold at most 4.0M estimated tokens with it (the estimate runs about 8% under the measured count, so this is about 4.3M measured)
 (a single request over the limit waits for an empty window). The wait is
 shown on the call's progress line ("waiting 50s to stay under SubQ's 5M input
 tokens a minute"). The clock and sleep are injectable, so tests never wait.
@@ -294,7 +317,8 @@ A quote missing from a cited tool-call event but found in that call's own
 output event is accepted and marked `found_in_output` with the output's id;
 the cited `event_id` is kept. Call and output are linked by the parser's
 tool-call id (the internal `callId`, see Transcript formats), within one
-transcript file. An output replaced by `[output identical to E…]` is matched
+transcript file: the first output after the call with that id, since ids can
+repeat in a long session. An output replaced by `[output identical to E…]` is matched
 against the event it references. This check runs right after the cited-event
 check, before the rules, diff and PR text, relocation and the ambiguity rule,
 so a command's output repeated after other commands does not make the
@@ -388,7 +412,7 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 | `findings.verified[]`, `findings.unverified[]` | the findings, each with `key` (the comparison key, unique in the list: a repeat gets `#2`, `#3`) and evidence items `{ event_id, quote, found_in_output?, relocated_from?, repaired_from?, source? }`; `found_in_output` is the id of the cited command's output event that holds the quote; `source` is `rules`, `diff` or `pr` when the quote is not in the cited event but in that material | `src/report.mjs`, `src/evidence.mjs` |
 | `events` | `{ [event_id]: { offset, role, tool?, text } }` for every event a verified finding or a cut run's extra finding cites (and every `found_in_output` event) (evidence with a `source` names none; an unverified finding's citation is not trusted, so its events are left out). `offset` is the estimated token position of the event's line in the full request; `role` is `user`, `assistant`, `developer`, `system`, `tool call` or `tool result`; `text` is the redacted text that was sent | `src/report.mjs` (`citedEvents`), `src/pack.mjs` (`eventTokenOffset`) |
 | `reviewed` | false when every attempt at the whole session answered at once (see Answers given at once); then nothing in the report says "no findings" | `src/audit.mjs` |
-| `reads[]` | one entry per audit read in run order (the whole session first, then each cut largest first; with `--runs N`, each run of an arm is a read): `{ arm: "full" \| "cut", budget: null \| number, label: "Whole session" \| "First 1M" \| … (with " (run k of N)" when `--runs` is over 1), reviewed, attempts: [{ promptTokens, completionTokens, seconds, findings, answeredAtOnce, questionRepeated }], repairCalls, promptTokens, completionTokens, seconds }`. An attempt's `findings` is the count Savant returned (before the evidence check); its token figures are the API's measured usage (null when not reported). The read's last three fields are totals over its attempts and repair calls. A read that failed with an error has no entry | `src/audit.mjs` (`runOne`, `runMany`) |
+| `reads[]` | one entry per audit read in run order (the whole session first, then each cut largest first; with `--runs N`, each run of an arm is a read): `{ arm: "full" \| "cut", budget: null \| number, atOnceBelow: 1000 \| 5000 (the threshold that applied), label: "Whole session" \| "First 1M" \| … (with " (run k of N)" when `--runs` is over 1), reviewed, attempts: [{ promptTokens, completionTokens, seconds, findings, answeredAtOnce, questionRepeated }], repairCalls, promptTokens, completionTokens, seconds }`. An attempt's `findings` is the count Savant returned (before the evidence check); its token figures are the API's measured usage (null when not reported). The read's last three fields are totals over its attempts and repair calls. A read that failed with an error has no entry | `src/audit.mjs` (`runOne`, `runMany`) |
 | `rulesSource` | `{ kind: "commit", rev, short }` when the rules were read at the head commit, `{ kind: "working-tree" }` otherwise, null without `--repo` | `src/audit.mjs`, `src/repo.mjs` |
 | `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full); `notReviewed: true` when every attempt at the cut answered at once, `notRun: true` when the cut was not sent because the whole session was not reviewed (both with `error` saying so) | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
 
@@ -535,7 +559,9 @@ audit call needed a repair call as large as its request; it counts input only
 and is a guide, not a maximum: a repair prompt holds every candidate event of
 every ambiguous quote and is capped only by `--max-context`. The repair call
 count is a maximum (at most one per audit call). Then the one request against
-the limit. `planCalls` and `planLines` in `src/audit.mjs` build it;
+the limit, then a "Retries:" line with the upper bound if Savant answers
+without reviewing: up to 5 attempts per read, so up to five times the audit
+requests and their input tokens. `planCalls` and `planLines` in `src/audit.mjs` build it;
 the cut packs made for it are the ones the run sends.
 
 On a terminal it then asks "Open the report in your browser?" and what to

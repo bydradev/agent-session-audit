@@ -236,7 +236,9 @@ export function createProgress({
       const tail =
         event.phase === "retry"
           ? `attempt ${event.attempt} of ${event.attempts} answered at once (empty, ${tokens}); asking again, attempt ${event.attempt + 1} of ${event.attempts}`
-          : `attempt ${event.attempt} of ${event.attempts} answered at once too (${tokens}); not reviewed`;
+          : event.reason
+            ? `attempt ${event.attempt} of ${event.attempts} answered at once (${tokens}); not reviewed: ${event.reason}`
+            : `attempt ${event.attempt} of ${event.attempts} answered at once too (${tokens}); not reviewed`;
       stdout.write(`${prefix}${line(step, style.yellow(`answered in ${elapsed}`), tail)}\n`);
       return;
     }

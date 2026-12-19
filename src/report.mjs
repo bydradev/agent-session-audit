@@ -258,13 +258,14 @@ export function buildReport(input) {
   for (const type of types) {
     lines.push(`| ${type} | ${nf.format(byType[type] ?? 0)} | ${nf.format(unverifiedByType[type] ?? 0)} |`);
   }
-  if (types.length === 0) lines.push("| (none) | 0 | 0 |");
+  if (input.reviewed === false) lines.push("| (not reviewed) | – | – |");
+  else if (types.length === 0) lines.push("| (none) | 0 | 0 |");
   lines.push("");
 
   lines.push("## Verified findings", "");
   if (input.reviewed === false) {
     lines.push(
-      `**${NOT_REVIEWED}.** Every attempt answered at once, with an empty list in under ${nf.format(1000)} output tokens, so this is not a verdict on the session. Running the audit again may work.`,
+      `**${NOT_REVIEWED}.** Every attempt answered at once, with an empty list in under ${nf.format(input.reads?.find((read) => read.arm === "full")?.atOnceBelow ?? 1000)} output tokens, so this is not a verdict on the session. Running the audit again may work.`,
       "",
     );
   } else if (verified.length === 0) {
@@ -286,7 +287,9 @@ export function buildReport(input) {
     "These failed the local evidence check and are kept out of the main list. The check proves the evidence exists, not that a finding is right.",
     "",
   );
-  if (unverified.length === 0) {
+  if (input.reviewed === false) {
+    lines.push("Not reviewed.", "");
+  } else if (unverified.length === 0) {
     lines.push("None.", "");
   } else {
     for (const finding of unverified) {

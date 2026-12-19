@@ -36,7 +36,7 @@ async function fakeSubq(findings = []) {
       const id = `resp_${requests.length}`;
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write(`data: ${JSON.stringify({ id, choices: [{ delta: { content: JSON.stringify({ findings }) } }] })}\n\n`);
-      response.write(`data: ${JSON.stringify({ id, choices: [], usage: findings.length ? { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } : { prompt_tokens: 100, completion_tokens: 1500, total_tokens: 1600 } })}\n\n`);
+      response.write(`data: ${JSON.stringify({ id, choices: [], usage: findings.length ? { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } : { prompt_tokens: 100, completion_tokens: 6000, total_tokens: 6100 } })}\n\n`);
       response.end("data: [DONE]\n\n");
     });
   });
@@ -116,7 +116,7 @@ test("a guided demo runs, shows progress and the summary, then asks to open, sav
     assert.match(stdout.text, /Reading the whole session +19\.5K tokens +done in \d+s +0 findings reported/);
     assert.match(stdout.text, /Result +no verified findings, 0 unverified/);
     assert.match(stdout.text, /One request, estimated/);
-    assert.match(stdout.text, /1,600 +All calls, measured/);
+    assert.match(stdout.text, /6,100 +All calls, measured/);
     assert.match(stdout.text, /Report not saved\.\n/);
     const html = stdout.text.match(/HTML report: (.+)\n/)[1];
     assert.ok(existsSync(html));
@@ -173,7 +173,7 @@ test("--demo large runs the whole session, then the 1M cut, then the 200K cut ag
   const subq = await fakeSubq();
   try {
     const stdout = sink();
-    // A fake server answers at once, so the three requests (about 4.5M
+    // A fake server answers at once, so the three requests (about 4.4M
     // estimated tokens) fall in one minute: a pacer with a fake clock keeps
     // the test from really waiting.
     let clock = 0;
@@ -198,7 +198,7 @@ test("--demo large runs the whole session, then the 1M cut, then the 200K cut ag
     assert.match(stdout.text, /Whole session +3\.\d\dM tokens/);
     assert.match(stdout.text, /First 1M +1\.\d\dM tokens/);
     assert.match(stdout.text, /First 200K +2\d\dK tokens/);
-    assert.match(stdout.text, /4,800 +All calls, measured/);
+    assert.match(stdout.text, /18,300 +All calls, measured/);
     assert.deepEqual(readdirSync(root), []);
   } finally {
     subq.close();
@@ -461,7 +461,7 @@ test("--quiet prints only the one-line summary, with both token labels", async (
     assert.equal(code, 0);
     assert.match(
       stdout.text,
-      /^no verified findings; One request, estimated: [\d,]+ tokens; All calls, measured: 1,600 tokens; \$0\.00; [\d.]+ s; 0 unverified\n/,
+      /^no verified findings; One request, estimated: [\d,]+ tokens; All calls, measured: 6,100 tokens; \$0\.00; [\d.]+ s; 0 unverified\n/,
     );
     assert.doesNotMatch(stdout.text, /Reading the whole session/);
   } finally {

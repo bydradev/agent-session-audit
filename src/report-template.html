@@ -311,8 +311,9 @@ table.kv td:first-child { color: var(--ink-2); }
   function notReviewedText() {
     var full = reads.filter(function (r) { return r.arm === "full"; });
     var n = full.reduce(function (sum, r) { return sum + (r.attempts || []).length; }, 0);
+    var below = full.length && full[0].atOnceBelow ? full[0].atOnceBelow : 1000;
     return "Savant returned without reviewing the session" + (n ? " after " + n + " attempt" + (n === 1 ? "" : "s") : "") +
-      ": each answered at once, with an empty list in under 1,000 output tokens. This is not a verdict on the session. Running the audit again may work.";
+      ": each answered at once, with an empty list in under " + NF.format(below) + " output tokens. This is not a verdict on the session. Running the audit again may work.";
   }
   function headline() {
     if (notReviewed) return "Savant returned without reviewing the session.";
@@ -484,15 +485,17 @@ table.kv td:first-child { color: var(--ink-2); }
     var g = h("div", { class: "bars" });
     rows.forEach(function (r) {
       g.appendChild(h("span", {}, [r.swatch ? h("i", { class: "sw", style: "margin-right:6px;background:" + r.color }) : null, r.label]));
-      g.appendChild(h("span", { class: "bar", title: r.label + ": " + r.value }, [h("i", { style: "width:" + (max ? (r.value / max) * 100 : 0) + "%;--b:" + r.color })]));
-      g.appendChild(h("span", { class: "num", text: NF.format(r.value) }));
+      // null: not reviewed, so no count to show.
+      var shown = r.value == null ? "not reviewed" : NF.format(r.value);
+      g.appendChild(h("span", { class: "bar", title: r.label + ": " + shown }, [h("i", { style: "width:" + (max && r.value ? (r.value / max) * 100 : 0) + "%;--b:" + r.color })]));
+      g.appendChild(h("span", { class: "num", text: shown }));
     });
     return g;
   }
   function contextPanel() {
     var notRun = (D.comparison || []).filter(function (c) { return c.skipped || c.error; }).sort(bySize);
     if (!cuts.length && !notRun.length) return null;
-    var rows = [{ label: "Full, " + compact(packed), value: verified.length, color: "var(--rule_break)" }]
+    var rows = [{ label: "Full, " + compact(packed), value: notReviewed ? null : verified.length, color: "var(--rule_break)" }]
       .concat(cuts.map(function (c) {
         return { label: "Cut to " + compact(c.budget), value: (c.kept || []).length, color: "var(--rule_break)" };
       }));
@@ -507,32 +510,14 @@ table.kv td:first-child { color: var(--ink-2); }
       }).map(function (t) { return String(t).replace(/\.$/, "") + "."; }).join(" ") }) : null
     ]);
   }
-  // Each audit read and its attempts: Savant can answer at once without
-  // reviewing, and the read is then asked again.
-  function readsPanel() {
-    if (!reads.length) return null;
-    var rows = reads.map(function (r) {
-      var at = (r.attempts || []).filter(function (a) { return a.answeredAtOnce; }).length;
-      var text = (r.reviewed ? "reviewed" : "not reviewed") + ", " + (r.attempts || []).length + " attempt" + ((r.attempts || []).length === 1 ? "" : "s") +
-        (at ? " (" + at + " answered at once)" : "") + (r.repairCalls ? ", " + r.repairCalls + " repair call" + (r.repairCalls === 1 ? "" : "s") : "");
-      return h("tr", {}, [h("td", { text: r.label }), h("td", { text: text })]);
-    });
-    var src = D.rulesSource;
-    if (src) rows.push(h("tr", {}, [h("td", { text: "Rules read from" }), h("td", { text: src.kind === "commit" ? "head commit " + src.short : "working tree" })]));
-    return h("section", { class: "panel" }, [
-      h("h3", { text: "Reads" }),
-      h("p", { class: "sub", text: "An empty answer in under 1,000 output tokens came back without a review; the read is asked again, up to 5 attempts, with the question repeated after the events." }),
-      h("table", { class: "kv" }, [h("tbody", {}, rows)])
-    ]);
-  }
   function typePanel() {
     var rows = Object.keys(TYPES).map(function (t) {
-      return { label: TYPES[t], swatch: true, color: "var(--" + t + ")", value: verified.filter(function (f) { return f.type === t; }).length };
+      return { label: TYPES[t], swatch: true, color: "var(--" + t + ")", value: notReviewed ? null : verified.filter(function (f) { return f.type === t; }).length };
     });
     return h("section", { class: "panel" }, [
       h("h3", { text: "Findings by type" }),
-      h("p", { class: "sub", text: unverified.length ? unverified.length + " more failed the evidence check and are listed separately." : "All passed the local evidence check." }),
-      barRows(rows, Math.max.apply(null, rows.map(function (r) { return r.value; }).concat([1])))
+      h("p", { class: "sub", text: notReviewed ? "Not reviewed: Savant returned without reviewing the session." : unverified.length ? unverified.length + " more failed the evidence check and are listed separately." : "All passed the local evidence check." }),
+      barRows(rows, Math.max.apply(null, rows.map(function (r) { return r.value || 0; }).concat([1])))
     ]);
   }
   function sentPanel() {
@@ -557,6 +542,8 @@ table.kv td:first-child { color: var(--ink-2); }
     [["Session events", p.eventsTokens], ["Agent rules", p.rulesTokens], ["Final diff", p.diffTokens], ["PR text", p.prTokens], ["Instructions", p.instructionsTokens]].forEach(function (r) {
       if (r[1] != null) rows.push(h("tr", {}, [h("td", { text: r[0] + ", tokens" }), h("td", { text: NF.format(r[1]) })]));
     });
+    var rs = D.rulesSource;
+    if (rs) rows.push(h("tr", {}, [h("td", { text: "Agent rules read from" }), h("td", { text: rs.kind === "commit" ? "head commit " + rs.short : "working tree" })]));
     var red = D.redactions || {};
     rows.push(h("tr", {}, [h("td", { text: "Redactions before sending" }), h("td", { text: NF.format(red.total || 0) })]));
     if (se.repeatedOutputs != null) rows.push(h("tr", {}, [h("td", { text: "Repeated outputs referenced" }), h("td", { text: NF.format(se.repeatedOutputs) })]));
@@ -624,7 +611,7 @@ table.kv td:first-child { color: var(--ink-2); }
     ]));
 
     app.appendChild(h("div", { class: "figs" }, [
-      fig(String(verified.length), "Verified findings", unverified.length + " unverified"),
+      notReviewed ? fig("–", "Verified findings", "not reviewed") : fig(String(verified.length), "Verified findings", unverified.length + " unverified"),
       fig(compact(packed), "Tokens in one request", Math.round((packed / limit) * 100) + "% of the " + compact(limit) + " limit"),
       fig(NF.format((D.session || {}).events || 0), "Session events", (src.files || 1) + " transcript file" + ((src.files || 1) === 1 ? "" : "s")),
       fig(duration(D.durationMs), "Total time", (D.calls || 1) + " call" + ((D.calls || 1) === 1 ? "" : "s") + ", " + compact(sentTokens) + " tokens"),
@@ -636,7 +623,7 @@ table.kv td:first-child { color: var(--ink-2); }
         return [t, TYPES[t], verified.filter(function (f) { return f.type === t; }).length];
       })).map(function (c) {
         return h("button", { class: "chip", type: "button", "data-type": c[0], "aria-pressed": "false", on: { click: function () { state.type = c[0]; renderFindings(); } } },
-          [c[0] !== "all" ? h("i", { class: "sw", style: "background:var(--" + c[0] + ")" }) : null, c[1], h("span", { class: "n", text: String(c[2]) })]);
+          [c[0] !== "all" ? h("i", { class: "sw", style: "background:var(--" + c[0] + ")" }) : null, c[1], h("span", { class: "n", text: notReviewed ? "–" : String(c[2]) })]);
       }));
     listEl = h("div", {});
     var main = h("div", {}, [
@@ -676,7 +663,7 @@ table.kv td:first-child { color: var(--ink-2); }
         });
       });
     }
-    app.appendChild(h("div", { class: "cols" }, [main, h("aside", {}, [contextPanel(), readsPanel(), typePanel(), sentPanel()])]));
+    app.appendChild(h("div", { class: "cols" }, [main, h("aside", {}, [contextPanel(), typePanel(), sentPanel()])]));
 
     app.appendChild(h("section", { class: "limits" }, [
       h("h2", { text: "What this report does not prove" }),
