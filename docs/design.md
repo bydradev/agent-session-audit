@@ -410,8 +410,10 @@ in `src/schema.mjs`; the page script keeps a copy), while `findings.verified`
 in the JSON keeps the model's. A severity filter sits beside the type filter and the two
 combine; a mark on the strip clears both before it jumps to its finding.
 
-Without a verified finding nothing is marked on the strip, so the legend and
-the sentence about marks and arcs are left out.
+Without a verified finding nothing is marked on the strip, so the sentences
+about marks and arcs and the finding-type legend keys are left out; with
+comparison cuts the sentence about choosing a context size and the "Where a
+smaller context stops" key stay, and without cuts there is no lede or legend.
 
 An arc joins a finding's first and last cited events on the strip only when
 its ends are at least 12 pixels apart at the drawn width (the strip is redrawn

@@ -156,6 +156,10 @@ test("headline: no findings at all (the template's wording)", () => {
   // Unverified findings draw no marks either.
   const setAside = rendered({ findings: { verified: [], unverified: [{ ...finding(), reasons: ["x"] }] } }).app;
   assert.equal(select(setAside, "p", "lede").length + select(setAside, "div", "legend").length, 0);
+  // With cuts but no findings, only the context-size sentence and the cut key stay.
+  const cutsOnly = rendered({ comparison: [{ budget: 200, estimate: 210, endOffset: 230, includedEvents: 1, kept: [], lost: [], extra: [], extraFindings: [] }] }).app;
+  assert.deepEqual(texts(cutsOnly, "p", "lede"), ["Choose a context size to see what a smaller context would never have read."]);
+  assert.deepEqual(select(cutsOnly, "span", "key").map((key) => key.textContent), ["Where a smaller context stops"]);
   // With a verified finding both are back.
   const one = rendered({ findings: { verified: [finding()], unverified: [] } }).app;
   assert.match(texts(one, "p", "lede")[0], /^Each mark below is a place in the session/);

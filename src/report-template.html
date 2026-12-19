@@ -647,8 +647,11 @@ table.kv td:first-child { color: var(--ink-2); }
     ]));
 
     app.appendChild(h("h1", { text: headline() }));
-    // Marks and arcs are drawn for verified findings only; without any, the sentence and the legend explain nothing.
-    if (verified.length) app.appendChild(h("p", { class: "lede", text: "Each mark below is a place in the session that a finding rests on. An arc joins a claim to the output that contradicts it. Choose a context size to see what a smaller context would never have read." }));
+    // Marks and arcs are drawn for verified findings only; without any, their sentences and legend keys are left out.
+    // The context-size sentence and the cut key stay while there are cuts to choose.
+    var marksText = "Each mark below is a place in the session that a finding rests on. An arc joins a claim to the output that contradicts it. ";
+    var sizeText = "Choose a context size to see what a smaller context would never have read.";
+    if (verified.length || cuts.length) app.appendChild(h("p", { class: "lede", text: (verified.length ? marksText : "") + sizeText }));
 
     var segButtons = [["full", "Whole session"]].concat(cuts.map(function (c) { return [String(c.budget), "First " + compact(c.budget)]; }));
     var seg = h("div", { class: "seg", role: "group", "aria-label": "Context size" }, segButtons.map(function (b) {
@@ -659,7 +662,7 @@ table.kv td:first-child { color: var(--ink-2); }
       } } });
     }));
     svg = s("svg", { id: "strip", role: "img", "aria-label": "Where each finding's evidence sits in the session" });
-    var legend = h("div", { class: "legend" }, Object.keys(TYPES).map(function (t) {
+    var legend = h("div", { class: "legend" }, (verified.length ? Object.keys(TYPES) : []).map(function (t) {
       return h("span", { class: "key" }, [h("i", { class: "sw", style: "background:var(--" + t + ")" }), TYPES[t]]);
     }).concat([h("span", { class: "key" }, [h("i", { class: "sw line" }), "Where a smaller context stops"])]));
     app.appendChild(h("section", { class: "strip-card" }, [
@@ -667,7 +670,7 @@ table.kv td:first-child { color: var(--ink-2); }
         h("div", {}, [h("h2", { text: "The session, start to end" }), h("p", { text: compact(packed) + " of " + compact(limit) + " tokens used, in one request" })]),
         cuts.length ? seg : null
       ]),
-      svg, verified.length ? legend : null
+      svg, verified.length || cuts.length ? legend : null
     ]));
 
     app.appendChild(h("div", { class: "figs" }, [
