@@ -28,9 +28,10 @@ const SLACK_WEBHOOK = /https:\/\/hooks\.slack\.com\/(?:services|workflows|trigge
 // only the password goes.
 // The scheme starts at a word boundary, so a long run of letters is scanned
 // once, not from every position in it.
-// "?" and "#" end the authority, so a port followed by a query or fragment
-// holding "@" (host:8080?to=a@b) is not read as a password.
-const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>?#]*:)([^\s/@'"<>?#]+)(@)/gi;
+// "?" and "#" end a host, so the user part never holds them; a password may
+// (generated ones often do), but a port followed by a query or fragment
+// holding "@" (host:8080?to=a@b) is skipped where the match is checked.
+const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>?#]*:)([^\s/@'"<>]+)(@)/gi;
 
 // Names whose value is a secret: an identifier ending in one of these words
 // (PASSWORD, DB_PASSWORD, apiKey, GITHUB_TOKEN, aws_secret_access_key...).
@@ -94,7 +95,7 @@ const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*P
 // token-shaped value. After an Authorization header, any value is a secret.
 // The header's value stops at a quote or backslash (it sits inside quoted or
 // escaped text) and is never a marker an earlier pass left.
-const BEARER = /(authorization:\s*bearer\s+)(?!\[REDACTED:)[^\s"'\\]+|\bbearer\s+([A-Za-z0-9._~+/=-]{16,})/gi;
+const BEARER = /(authorization:\s*bearer\s+["']?)(?!\[REDACTED:)[^\s"'\\]+|\bbearer\s+([A-Za-z0-9._~+/=-]{16,})/gi;
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
 function bump(counts, category) {
@@ -255,7 +256,7 @@ function redactPlain(text, homeDir) {
   });
 
   out = out.replace(URL_PASSWORD, (match, prefix, password, at) => {
-    if (/^\$(?:[A-Za-z_][A-Za-z0-9_]*$|[{(])|^%[A-Za-z_][A-Za-z0-9_]*%$|^\{\{|^\[REDACTED:|^\*+$/.test(password) || PLACEHOLDERS.has(password.toLowerCase())) return match;
+    if (/^\$(?:[A-Za-z_][A-Za-z0-9_]*$|[{(])|^%[A-Za-z_][A-Za-z0-9_]*%$|^\{\{|^\[REDACTED:|^\*+$|^\d+[?#]/.test(password) || PLACEHOLDERS.has(password.toLowerCase())) return match;
     bump(counts, "url_password");
     return `${prefix}[REDACTED:url_password]${at}`;
   });

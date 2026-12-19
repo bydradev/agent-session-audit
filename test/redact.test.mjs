@@ -345,6 +345,20 @@ test("a port followed by a query or fragment holding @ is not a URL password", (
   }
 });
 
+test("a URL password holding # or ? is still redacted", () => {
+  for (const [text, want] of [
+    ["redis://:my#secret99@localhost:6379", "redis://:[REDACTED:url_password]@localhost:6379"],
+    ["postgres://admin:Pa?ss9word@db/app", "postgres://admin:[REDACTED:url_password]@db/app"],
+  ]) {
+    assert.equal(redactText(text, {}).text, want);
+  }
+});
+
+test("a quoted bearer header value is redacted", () => {
+  assert.equal(redactText('Authorization: Bearer "abcd1234efgh5678"', {}).text, 'Authorization: Bearer "[REDACTED:bearer]"');
+  assert.equal(redactText("Authorization: Bearer 'abcd1234'", {}).text, "Authorization: Bearer '[REDACTED:bearer]'");
+});
+
 test("a bearer header in an escaped JSON string is counted once and keeps its closing quote", () => {
   const text = JSON.stringify({ command: 'curl -H "Authorization: Bearer abcdef1234567890"' });
   const result = redactText(text, {});
