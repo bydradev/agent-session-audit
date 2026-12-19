@@ -468,6 +468,11 @@ test("a failed repair keeps the audit and its unverified findings", async () => 
     assert.equal(json.findings.verified.length, 0);
     assert.equal(json.findings.unverified.length, 1);
     assert.ok(json.findings.unverified[0].reasons.some((reason) => /repair call failed/.test(reason)));
+    // The read records its own failed repair call, and the table says so.
+    assert.equal(json.reads[0].repairCalls, 1);
+    assert.equal(json.reads[0].repairFailed, 1);
+    assert.equal(json.reads[0].repairSkipped, 0);
+    assert.match(readFileSync(join(out, "audit.md"), "utf8"), /\| 1 \(1 failed\) \|/);
     // The failed repair's usage is counted too: 110 + 110.
     assert.equal(json.totalUsage.total_tokens, 220);
     assert.equal(json.calls, 2);

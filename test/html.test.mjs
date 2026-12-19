@@ -440,6 +440,14 @@ test("a report from before reads existed shows the all-calls figure and no per-r
     return select(table, "tbody")[0].children[0].children.at(-1).textContent;
   };
   assert.equal(noRepairCell({ repair: true }), "none needed");
+  // A read's own skipped or failed repair decides, whatever the whole session's findings say.
+  const cell = (read) => {
+    const table = select(rendered({ reads: [{ ...READS[0], ...read }], repair: true }).app, "table", "grid")[0];
+    return select(table, "tbody")[0].children[0].children.at(-1).textContent;
+  };
+  assert.equal(cell({ repairSkipped: 1, repairFailed: 0 }), "skipped");
+  assert.equal(cell({ repairCalls: 1, repairSkipped: 0, repairFailed: 1 }), "1 (1 failed)");
+  assert.equal(cell({ repairSkipped: 0, repairFailed: 0 }), "none needed");
   assert.equal(noRepairCell({ repair: false }), "none", "--no-repair");
   assert.equal(noRepairCell({}), "none", "a report that does not say");
   assert.equal(noRepairCell({ repair: true, findings: { verified: [], unverified: [{ ...finding(), reasons: ["repair not run: too large"] }] } }), "none");

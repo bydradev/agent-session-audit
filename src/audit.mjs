@@ -512,7 +512,7 @@ async function runOne({
 }) {
   const beforeSendFor = (current) => (tokens) =>
     pacer.wait(tokens, (ms) => progress?.({ phase: "wait", ...current, seconds: Math.ceil(ms / 1000) }));
-  const read = { reviewed: false, atOnceBelow: atOnceThreshold(packed.estimate), attempts: [], repairCalls: 0, promptTokens: 0, completionTokens: 0, seconds: 0 };
+  const read = { reviewed: false, atOnceBelow: atOnceThreshold(packed.estimate), attempts: [], repairCalls: 0, repairSkipped: 0, repairFailed: 0, promptTokens: 0, completionTokens: 0, seconds: 0 };
   const count = (usage, seconds) => {
     read.promptTokens += usage?.prompt_tokens ?? 0;
     read.completionTokens += usage?.completion_tokens ?? 0;
@@ -621,6 +621,7 @@ async function runOne({
       // were sent for repair get the extra reason.
       counter.calls += 1;
       read.repairCalls += 1;
+      read.repairFailed += 1;
       count(error?.usage, (Date.now() - repairStarted) / 1000);
       usage = addUsage(usage, error?.usage ?? {});
       unverified = unverified.map((item) =>
@@ -630,6 +631,7 @@ async function runOne({
       );
     }
     if (repair?.skipped) {
+      read.repairSkipped += 1;
       unverified = unverified.map((item) =>
         item.ambiguities?.length > 0
           ? { ...item, reasons: [...item.reasons, `repair not run: ${repair.skipped}`] }

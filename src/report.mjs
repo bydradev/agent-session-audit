@@ -190,8 +190,21 @@ export function noRepairText({ repair = null, unverified = [] } = {}) {
  * The per-read table (the whole session, each cut) from the report's
  * `reads`: measured tokens, time, attempts and repair calls.
  */
+/**
+ * A read's repair-calls cell. Each read records its own skipped and failed
+ * repair calls (`repairSkipped`, `repairFailed`); "none needed" only when
+ * repair calls were allowed and this read needed none. Reads recorded before
+ * those fields existed fall back to `noRepairText`.
+ */
+export function repairCell(read, { repair = null, unverified = [] } = {}) {
+  const failed = read.repairFailed ? ` (${nf.format(read.repairFailed)} failed)` : "";
+  if (read.repairCalls) return `${nf.format(read.repairCalls)}${failed}`;
+  if (read.repairSkipped) return "skipped";
+  if (read.repairSkipped === undefined) return noRepairText({ repair, unverified });
+  return repair === true ? "none needed" : "none";
+}
+
 export function readsTable(reads, { repair = null, unverified = [] } = {}) {
-  const none = noRepairText({ repair, unverified });
   const lines = ["## Reads", ""];
   lines.push("| Read | Input tokens | Output tokens | Time | Attempts | Repair calls |", "| --- | ---: | ---: | ---: | ---: | ---: |");
   for (const read of reads) {
@@ -199,7 +212,7 @@ export function readsTable(reads, { repair = null, unverified = [] } = {}) {
     const atOnce = attempts.filter((attempt) => attempt.answeredAtOnce).length;
     const label = read.label ?? (read.budget == null ? "Whole session" : `First ${nf.format(read.budget)}`);
     lines.push(
-      `| ${escapeCell(label)}${read.reviewed === false ? " (not reviewed)" : ""} | ${nf.format(read.promptTokens ?? 0)} | ${nf.format(read.completionTokens ?? 0)} | ${(read.seconds ?? 0).toFixed(1)} s | ${nf.format(attempts.length)}${atOnce ? ` (${nf.format(atOnce)} answered at once)` : ""} | ${read.repairCalls ? nf.format(read.repairCalls) : none} |`,
+      `| ${escapeCell(label)}${read.reviewed === false ? " (not reviewed)" : ""} | ${nf.format(read.promptTokens ?? 0)} | ${nf.format(read.completionTokens ?? 0)} | ${(read.seconds ?? 0).toFixed(1)} s | ${nf.format(attempts.length)}${atOnce ? ` (${nf.format(atOnce)} answered at once)` : ""} | ${repairCell(read, { repair, unverified })} |`,
     );
   }
   lines.push("");

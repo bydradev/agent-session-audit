@@ -398,8 +398,9 @@ input and output) a tile of its own. When the report JSON has `reads` (one
 entry per read: the whole session and each cut, with its attempts and repair
 calls), a table under the figures lists each read's measured input and output
 tokens, time, attempts (and how many were answered at once), and repair
-calls (for none: "none needed" when `repair` is true and no unverified
-finding says a repair call was skipped or failed, otherwise "none"), and marks a read Savant never reviewed. A
+calls (each read's own: "skipped" when its repair prompt was over the
+limit, "N (M failed)" for failed calls, and for none "none needed" when
+`repair` is true, otherwise "none"), and marks a read Savant never reviewed. A
 report without `reads` (made before it existed) shows no table. A cut that
 was skipped, not run or failed has no `reads` entry, so the table never shows
 a row of zeros. The Markdown
@@ -435,6 +436,7 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 | `session` | `files`, `records`, `events`, `repeatedOutputs` and the byte accounting above; the first version's fields keep their names; their values follow the refined categories (base64 markers are no longer counted as binary, Claude `redacted_thinking` is reasoning, Codex tool display records are tool details): `inputBytes` (re-serialized record bytes), `keptBytes` (event text plus 64 bytes per event), `droppedBytes` and `dropped.{metadata,reasoning,binary}`, `references`, `referencedBytes` | `src/events.mjs` (`buildEvents`, `narrowBytes`), `src/report.mjs` (`sessionSummary`) |
 | `pack` | `estimate` and its split: `eventsTokens`, `rulesTokens`, `diffTokens`, `prTokens` (each section's estimate) and `instructionsTokens` (the system prompt and separators: the remainder, so the split adds up to `estimate`); `includedEvents`, `droppedEvents`, `totalEvents` | `src/pack.mjs` |
 | `calls` | Savant requests made: every run of every arm plus repair calls, failed ones included (the client's automatic retry is not counted) | `src/audit.mjs` |
+| `reads[]` repair fields | each read's `repairCalls` (made, failed ones included), `repairFailed` and `repairSkipped` (a repair prompt over the limit is not sent); the per-read table shows "skipped", "N (M failed)", or for none "none needed" when `repair` is true, else "none" | `src/audit.mjs` (`runOne`), `src/report.mjs` (`repairCell`) |
 | `repair` | true when repair calls were allowed, false with `--no-repair`, null in reports made before it was recorded | `src/audit.mjs` |
 | `narrowing` | null, or `{ kind: "window" \| "lead-only", … }` or `{ kind: "window+lead-only", parts }`; a window part has `range` (`base..head`), `droppedEvents`, `droppedBytes`; a lead-only part `droppedFiles`, `droppedBytes` | `src/audit.mjs` |
 | `findings.verified[]`, `findings.unverified[]` | the findings, each with `key` (the comparison key, unique in the list: a repeat gets `#2`, `#3`) and evidence items `{ event_id, quote, found_in_output?, relocated_from?, repaired_from?, source? }`; `found_in_output` is the id of the cited command's output event that holds the quote; `source` is `rules`, `diff` or `pr` when the quote is not in the cited event but in that material | `src/report.mjs`, `src/evidence.mjs` |

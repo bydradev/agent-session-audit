@@ -376,3 +376,23 @@ test("bySeverity puts blocking, major, minor, then unknown severities first to l
   const list = [{ severity: "minor", n: 1 }, { severity: "odd", n: 2 }, { severity: "blocking", n: 3 }, { finding: { severity: "major" }, n: 4 }, { severity: "minor", n: 5 }];
   assert.deepEqual([...list].sort(bySeverity).map((entry) => entry.n), [3, 4, 1, 5, 2]);
 });
+
+test("each read's repair cell goes by that read's own skipped and failed repair calls", async () => {
+  const { repairCell } = await import("../src/report.mjs");
+  const read = (extra) => ({ repairCalls: 0, repairSkipped: 0, repairFailed: 0, ...extra });
+  // A cut whose repair was skipped is never "none needed", even when the whole session needed none.
+  assert.equal(repairCell(read({ repairSkipped: 1 }), { repair: true, unverified: [] }), "skipped");
+  assert.equal(repairCell(read({ repairCalls: 1, repairFailed: 1 }), { repair: true }), "1 (1 failed)");
+  assert.equal(repairCell(read({ repairCalls: 2 }), { repair: true }), "2");
+  assert.equal(repairCell(read(), { repair: true }), "none needed");
+  assert.equal(repairCell(read(), { repair: false }), "none");
+  // Reads from before the per-read fields fall back to the report-wide rule.
+  assert.equal(repairCell({ repairCalls: 0 }, { repair: true, unverified: [{ reasons: ["repair not run: x"] }] }), "none");
+  assert.equal(repairCell({ repairCalls: 0 }, { repair: true, unverified: [] }), "none needed");
+  const { markdown } = buildReport(input({ repair: true, results: { verified: [verified], unverified: [] }, reads: [
+    { ...SAMPLE_READS[0], repairSkipped: 0, repairFailed: 0 },
+    { ...SAMPLE_READS[1], repairCalls: 0, repairSkipped: 1, repairFailed: 0 },
+  ] }));
+  assert.match(markdown, /\| Whole session \|.*\| none needed \|/);
+  assert.match(markdown, /\| First 200K \(not reviewed\) \|.*\| skipped \|/);
+});
