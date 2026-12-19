@@ -154,11 +154,10 @@ export async function searchSessions({
   let selected;
   for (;;) {
     const more = shown.length < ordered.length;
-    const extra = more ? ["m", "none"] : ["none"];
-    const range = shown.length === 1 ? "1" : `1-${shown.length}`;
-    const question = `Audit which session? ${range}${more ? ", m for more" : ""}, or none: `;
+    const extra = more ? ["m", "q"] : ["q"];
+    const question = sessionQuestion({ total: ordered.length, shown: shown.length });
     const answer = await askNumber(prompter, question, shown.length, { defaultValue: null, extra });
-    if (answer === "none") return { entries, selected: [], inputs: [], reason: "none-chosen" };
+    if (answer === "q") return { entries, selected: [], inputs: [], reason: "none-chosen" };
     if (answer === "m") {
       showPage();
       continue;
@@ -168,6 +167,20 @@ export async function searchSessions({
   }
   stdout.write(`Auditing: ${formatDate(selected)}  ${selected.label}  ${safeLine(selected.repository, { homeDir })}\n`);
   return { entries, selected: [selected], inputs: [runInput(selected)] };
+}
+
+/**
+ * The question under the listing: "57 sessions found, showing the 20
+ * largest. Type a number (1-20) to audit that session, m to show the next
+ * 20, or q to quit: ". The "m" part is left out when every session is shown.
+ */
+export function sessionQuestion({ total, shown, pageSize = DISPLAY_LIMIT }) {
+  const found = `${nf.format(total)} ${total === 1 ? "session" : "sessions"} found`;
+  if (total === 1) return `${found}. Type 1 to audit it, or q to quit: `;
+  const remaining = total - shown;
+  const showing = remaining > 0 ? `, showing the ${nf.format(shown)} largest` : shown > pageSize ? `, showing all ${nf.format(shown)}` : "";
+  const next = remaining > 0 ? `, m to show the next ${nf.format(Math.min(pageSize, remaining))}` : "";
+  return `${found}${showing}. Type a number (1-${nf.format(shown)}) to audit that session${next}, or q to quit: `;
 }
 
 /** Largest first by `field`; ties newest first, then by path, so the order is stable. */
@@ -461,12 +474,15 @@ export function formatRuns(runs, { maxContext = 4_000_000, hidden = 0, offset = 
     );
   });
   if (hidden > 0) lines.push(`  … ${nf.format(hidden)} smaller session(s) not shown yet`);
-  if (header) {
-    if (runs.some((run) => run.long)) lines.push("  * over 1M tokens: a long session, where reading all of it at once matters");
-    lines.push("  est. tokens: one request, estimated from the transcript before rules and the diff are added.");
+  // Only the footnotes that apply to the rows on this page; the general one
+  // about the column goes with the column header.
+  if (runs.some((run) => run.long)) lines.push("  * over 1M tokens: a long session, where reading all of it at once matters");
+  if (header) lines.push("  est. tokens: one request, estimated from the transcript before rules and the diff are added.");
+  if (runs.some((run) => (run.fit ?? (run.fits ? "fits" : "may not fit")) === "may not fit")) {
     lines.push("  may not fit: close to the limit (or too large to estimate here); the exact figure is shown");
-    lines.push("  before anything is sent. ~: a rough estimate from the file size.");
+    lines.push("  before anything is sent.");
   }
+  if (runs.some((run) => run.estimated === "rough")) lines.push("  ~: a rough estimate from the file size.");
   lines.push("");
   return lines.join("\n");
 }

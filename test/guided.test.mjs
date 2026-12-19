@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { main, NO_TERMINAL } from "../src/cli.mjs";
 import { createPacer } from "../src/pace.mjs";
-import { formatRuns, searchSessions } from "../src/search.mjs";
+import { formatRuns, searchSessions, sessionQuestion } from "../src/search.mjs";
 
 const FIXTURE = new URL("./fixtures/omp/normal.jsonl", import.meta.url).pathname;
 
@@ -341,6 +341,38 @@ test("formatRuns marks long sessions, continues numbering on later pages and cle
   assert.doesNotMatch(forged, /sk-abcdefghijklmnop/);
 });
 
+test("the session question says how many were found and shown, and offers m only when more remain", () => {
+  assert.equal(
+    sessionQuestion({ total: 57, shown: 20 }),
+    "57 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 20, or q to quit: ",
+  );
+  assert.equal(
+    sessionQuestion({ total: 57, shown: 40 }),
+    "57 sessions found, showing the 40 largest. Type a number (1-40) to audit that session, m to show the next 17, or q to quit: ",
+  );
+  assert.equal(sessionQuestion({ total: 57, shown: 57 }), "57 sessions found, showing all 57. Type a number (1-57) to audit that session, or q to quit: ");
+  assert.equal(sessionQuestion({ total: 5, shown: 5 }), "5 sessions found. Type a number (1-5) to audit that session, or q to quit: ");
+  assert.equal(sessionQuestion({ total: 1, shown: 1 }), "1 session found. Type 1 to audit it, or q to quit: ");
+});
+
+test("formatRuns prints only the footnotes that apply to the rows on the page", () => {
+  const run = (extra) => ({ tokens: 10, fit: "fits", estimated: "parsed", long: false, label: "OMP", repository: "r", mtimeMs: 0, ...extra });
+  const plain = formatRuns([run()]);
+  assert.match(plain, /est\. tokens: one request/);
+  assert.doesNotMatch(plain, /^  \* over 1M/m);
+  assert.doesNotMatch(plain, /may not fit:/);
+  assert.doesNotMatch(plain, /~: a rough estimate/);
+  const mixed = formatRuns([run({ tokens: 2_000_000, long: true }), run({ fit: "may not fit" }), run({ estimated: "rough" })]);
+  assert.match(mixed, /^  \* over 1M tokens/m);
+  assert.match(mixed, /may not fit: close to the limit/);
+  assert.match(mixed, /~: a rough estimate from the file size\./);
+  // A later page has no column note, but its own rows' footnotes.
+  const later = formatRuns([run({ estimated: "rough" })], { header: false, offset: 20 });
+  assert.doesNotMatch(later, /est\. tokens: one request/);
+  assert.match(later, /~: a rough estimate/);
+  assert.doesNotMatch(later, /may not fit:/);
+});
+
 function gitRepo({ headSubject = "feat: the session's work" } = {}) {
   const repo = mkdtempSync(join(tmpdir(), "guided-repo-"));
   const env = {
@@ -588,7 +620,7 @@ test("the guided start checks the key before the first menu and says how to set 
 test("own session: choosing none ends with a message and exit 0", async () => {
   const home = listingHome();
   try {
-    const { ask } = scripted("2", "y", "n", "n", "n", "n", "none");
+    const { ask } = scripted("2", "y", "n", "n", "n", "n", "q");
     const stdout = sink();
     const stderr = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr, env: {} });
@@ -631,11 +663,11 @@ test("own session: past the first 20 with m, and an invalid answer is asked agai
     const stdout = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.match(asked[6], /Audit which session\? 1-20, m for more, or none: $/);
-    assert.match(stdout.text, /Please answer a number from 1 to 20, or m or none\./);
+    assert.equal(asked[6], "22 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 2, or q to quit: ");
+    assert.match(stdout.text, /Please answer a number from 1 to 20, or m or q\./);
     assert.match(stdout.text, /… 2 smaller session\(s\) not shown yet/);
     assert.match(stdout.text, /^ +22\. .* s01 /m);
-    assert.match(asked[8], /Audit which session\? 1-22, or none: $/);
+    assert.equal(asked[8], "22 sessions found, showing all 22. Type a number (1-22) to audit that session, or q to quit: ");
     assert.match(stdout.text, /Auditing: 2026-\d\d-\d\d  OMP  s01\n/);
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -699,7 +731,7 @@ test("--search without a terminal audits the newest session and parses no transc
 test("--search on a terminal: choosing none ends with a message and exit 0, as in the guided path", async () => {
   const home = listingHome();
   try {
-    const { ask } = scripted("none");
+    const { ask } = scripted("q");
     const stdout = sink();
     const stderr = sink();
     const code = await main(["--search", "omp", "--dry-run"], { ask, homeDir: home, stdout, stderr, env: {} });
@@ -757,15 +789,15 @@ test("own session: Continue? has no default, so only a typed y sends", async () 
 test("own session: Audit which session? has no default, an empty answer asks again", async () => {
   const home = homeWithSession("/Users/you/work/none", ["fix it"]);
   try {
-    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "", "", "none");
+    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "", "", "q");
     const stdout = sink();
     const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    const which = asked.filter((question) => question.startsWith("Audit which session?"));
+    const which = asked.filter((question) => question.startsWith("1 session found"));
     assert.equal(which.length, 3);
     assert.doesNotMatch(which[0], /\[1\]/);
-    assert.equal(which[0], "Audit which session? 1, or none: ");
-    assert.match(stdout.text, /Please answer 1, or none\./);
+    assert.equal(which[0], "1 session found. Type 1 to audit it, or q to quit: ");
+    assert.match(stdout.text, /Please answer 1, or q\./);
     assert.match(stdout.text, /Nothing audited/);
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -798,7 +830,7 @@ test("--search on a terminal works out and confirms the repository, base and hea
     const stdout = sink();
     const code = await main(["--search", "omp", "--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.match(asked[0], /^Audit which session\? 1, or none: $/);
+    assert.equal(asked[0], "1 session found. Type 1 to audit it, or q to quit: ");
     assert.match(asked[1], /Use these\? \[Y\/n\]/);
     assert.match(stdout.text, new RegExp(`Base        ${base.slice(0, 7)}`));
     assert.match(stdout.text, new RegExp(`Head        ${head.slice(0, 7)}`));

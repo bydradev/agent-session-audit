@@ -440,7 +440,13 @@ for input.
   `*.jsonl` files, so the key is never read or sent, and
   `fixtures/recall/score.mjs` scores an `audit.json` against it.
 - Own session: `src/search.mjs` asks per CLI, then lists the sessions found,
-  largest first, in pages of 20 (`m` for the next page; numbering continues).
+  largest first, in pages of 20 (`m` for the next page; numbering continues),
+  then asks "57 sessions found, showing the 20 largest. Type a number (1-20)
+  to audit that session, m to show the next 20, or q to quit:" (the session
+  question; the `m` part only while more remain, `q` audits nothing). Each
+  page prints only the footnotes that apply to its rows (the over-1M mark,
+  `may not fit`, the rough `~` size); the note on the size column goes with
+  the first page.
   Pages are cut by file size; the rows of a page are then read with the
   transcript parsers (`estimateRuns`) and ordered by the estimated size of one
   request without rules or diff, with a fit state (`fits`; `may not fit` within
@@ -479,15 +485,15 @@ discarded, exactly:
   delivers a line only when Enter is pressed) goes to a listener that
   drops it. That includes keystrokes typed while
   the event loop was blocked by synchronous work (redacting and packing
-  before "Continue?", the size estimates before "Audit which session?"):
+  before "Continue?", the size estimates before the session question):
   before a question opens, `ask()` waits turns of the event loop, two at a
   time, until two pass with no input (at most forty), so those keystrokes
   reach the listener first; then anything still in the stream's buffer is
   read and dropped.
 - Keys typed before a question without Enter are not delivered while no
   question is open, so nothing can drop them then. At the questions with no
-  default or a 200 ms window ("Continue?", own session or demo, and "Audit
-  which session?") consent means typed after the question appears, on every
+  default or a 200 ms window ("Continue?", own session or demo, and the
+  session question) consent means typed after the question appears, on every
   platform, so `askOnce` with `typed: true` refuses them when they arrive.
   Where they arrive depends on the platform:
   - macOS (checked on a pty): the terminal holds them until Enter and
@@ -517,8 +523,8 @@ discarded, exactly:
   the next line typed key by key after the prompt (and, for "Continue?",
   after 200 ms) is the answer.
 
-For one of the person's own sessions, "Continue?" (`[y/n]`) and "Audit
-which session?" have no default: only a typed `y` or `yes` sends, only a
+For one of the person's own sessions, "Continue?" (`[y/n]`) and the
+session question have no default: only a typed `y` or `yes` sends, only a
 typed number picks a session (even when one is listed), and an empty answer
 asks again. The demo's "Continue?" (`[Y/n]`) defaults to yes; its session is
 invented. `close()` stops reading so the process can exit. Ctrl-C, Ctrl-D or

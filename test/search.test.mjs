@@ -157,7 +157,7 @@ test("interactive: a yes searches a CLI and a no does not", async () => {
     assert.match(yes.asked[3], /Codex/);
     assert.match(yes.asked[4], /OpenCode/);
     assert.match(yes.asked[5], /Antigravity/);
-    assert.match(yes.asked[6], /^Audit which session\? 1, or none: $/);
+    assert.equal(yes.asked[6], "1 session found. Type 1 to audit it, or q to quit: ");
     assert.match(yes.asked[7], /Repository path/);
 
     const no = scripted("2", "n", "n", "n", "n", "n");
