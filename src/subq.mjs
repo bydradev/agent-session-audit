@@ -116,7 +116,7 @@ export async function callSavant({
     throw new AuditError("SUBQ_API_KEY is not set; export it or point the CLI at your key file");
   }
   if (typeof fetchImpl !== "function") {
-    throw new AuditError("this Node.js has no fetch; use Node.js 20 or newer");
+    throw new AuditError("this Node.js has no fetch; use Node.js 20.3 or newer");
   }
   if (!Array.isArray(messages) || messages.length === 0) {
     throw new AuditError("callSavant needs a non-empty messages array");

@@ -673,8 +673,10 @@ column carries the request. When the rules and diff alone (`rulesDiffTokens`)
 exceed a cut's budget, the preview prints one "Note:" line per such cut and
 the Markdown comparison and the HTML "Findings by how much was read" panel
 repeat it (`rulesDiffNote`). The long form also reaches the HTML headline ("A
-read of the first 1M of the session (1.49M with rules and diff) finds 1."; the
-demo keeps "A 1M-token read finds 1."), the strip overlay ("Not read in the
+read cut off after the first 1M of the session (1.49M with rules and diff)
+finds 1 of them."; the demo keeps "A read cut off after the first 1M tokens
+finds 1 of them."; the wording says the read was cut short, since a cut can
+only find what lies inside it), the strip overlay ("Not read in the
 first 1M of the session" with the request on a second line), the lost tag
 ("not found in the first 1M of the session (…)"), the not-run lines, and the
 Markdown per-cut lines ("- 200,000 of the session (676,000 with rules and

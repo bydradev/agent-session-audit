@@ -374,7 +374,7 @@ export function buildReport(input) {
   if (input.comparison?.length) {
     lines.push("## Comparison", "");
     lines.push(
-      "The same audit with the transcript cut to a smaller context budget, showing what a small-context run loses.",
+      "The same audit with the transcript cut off after its first events, at a smaller budget: what a read cut short keeps and misses. A cut can only find what lies inside it, and it is not compared with reading the session in overlapping pieces.",
       MATCHING_RULE,
       "",
     );
