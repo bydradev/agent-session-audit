@@ -541,6 +541,15 @@ discarded, exactly:
   the next line typed key by key after the prompt (and, for "Continue?",
   after 200 ms) is the answer.
 
+For one of the person's own sessions, after the repository and commits and
+before the request preview, it asks "Also compare with shorter reads (the
+first 1M and 200K tokens)? It adds 2 calls. [y/n]", naming only the cuts the
+session is larger than (by its listed estimate), and only when there is one;
+not with `--compare` (already yes), `--yes` or `--dry-run`. A yes sets
+`--compare`, so the preview lists every call and "Continue?" covers them. It
+follows the "Continue?" rules: no default, typed after it appears, and an
+answer within 200 ms is dropped (`askCompare` in `src/guided.mjs`).
+
 For one of the person's own sessions, "Continue?" (`[y/n]`) and the
 session question have no default: only a typed `y` or `yes` sends, only a
 typed number picks a session (even when one is listed), and an empty answer

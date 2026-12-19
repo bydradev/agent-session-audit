@@ -13,7 +13,7 @@ import { loadEvents, runAudit } from "./audit.mjs";
 import { askNumber, askYesNo } from "./interactive.mjs";
 import { describeRevision, inferRevisions, sessionClues } from "./repo.mjs";
 import { searchSessions } from "./search.mjs";
-import { createStyle, safeLine } from "./terminal.mjs";
+import { createStyle, safeLine, shortTokens } from "./terminal.mjs";
 import { DEMO_SIZES, generateFixture } from "../fixtures/recall/generate.mjs";
 
 export { DEMO_SIZES };
@@ -168,8 +168,33 @@ export async function runOwnSession(options, io) {
   if (!options.repo && !options.pr) {
     next = { ...next, ...(await chooseRevisions({ run: found.selected[0], input: found.inputs[0], options, io })) };
   }
+  if (await askCompare({ run: found.selected[0], options, io })) next = { ...next, compare: true };
   // guided: a session Savant never reviewed is shown as a plain message.
   return (await runAudit({ ...next, guided: true }, io)).exitCode;
+}
+
+/**
+ * Asked before the request preview, so the preview lists every call and
+ * "Continue?" covers them: also audit shorter reads of the session (the
+ * comparison cuts it is larger than)? Only when at least one cut would run,
+ * and not when --compare already says so, with --yes or --dry-run. Like the
+ * other own-session consent questions it has no default and the answer must
+ * be typed after it appears.
+ */
+export async function askCompare({ run, options, io }) {
+  if (options.compare || options.yes || options.dryRun || !io.prompter) return false;
+  const budgets = [...(options.compareBudgets ?? [1_000_000, 200_000])].sort((a, b) => b - a);
+  const cuts = budgets.filter((budget) => Number.isFinite(run?.tokens) && run.tokens > budget);
+  if (cuts.length === 0) return false;
+  const labels = cuts.map((budget) => shortTokens(budget));
+  const list = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}` : labels[0];
+  const calls = cuts.length * (options.runs ?? 1);
+  io.stdout.write("\n");
+  return askYesNo(
+    io.prompter,
+    `  Also compare with shorter reads (the first ${list} tokens)? It adds ${calls === 1 ? "1 call" : `${calls} calls`}.`,
+    { defaultAnswer: null, ignoreMs: 200 },
+  );
 }
 
 function describe(info, homeDir) {

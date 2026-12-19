@@ -409,6 +409,72 @@ function homeWithSession(cwd, texts) {
   return home;
 }
 
+test("own session: a session larger than a cut asks whether to compare before the preview, and the preview counts every call", async () => {
+  const subq = await fakeSubq();
+  // About 290K tokens: larger than the 200K cut, smaller than the 1M cut.
+  const home = homeWithSession("/Users/you/work/none", ["x".repeat(900_000), "ok"]);
+  try {
+    for (const [answer, requests] of [["y", /Requests: 2 \(the whole session, then cut to 200K; no cut to 1M/], ["n", /Requests: 1 \(the whole session\)/]]) {
+      const asked = [];
+      const ask = async (question, options) => {
+        asked.push({ question, options });
+        return ["2", "y", "n", "n", "n", "n", "1", "", answer, "n"][asked.length - 1] ?? "";
+      };
+      const stdout = sink();
+      const code = await main(["--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: KEY_ENV });
+      assert.equal(code, 0, stdout.text);
+      const compareAt = asked.findIndex((item) => /Also compare/.test(item.question));
+      assert.equal(asked[compareAt].question, "  Also compare with shorter reads (the first 200K tokens)? It adds 1 call. [y/n] ");
+      // No default, typed after it appears, as at Continue?.
+      assert.deepEqual(asked[compareAt].options, { ignoreMs: 200, typed: true });
+      assert.match(asked[compareAt + 1].question, /^Continue\? \[y\/n\]/);
+      assert.match(stdout.text, requests);
+      assert.match(stdout.text, /Aborted: nothing was sent\./);
+    }
+    // An empty answer asks again: there is no default.
+    const asked = [];
+    const ask = async (question) => {
+      asked.push(question);
+      return ["2", "y", "n", "n", "n", "n", "1", "", "", "n", "n"][asked.length - 1] ?? "";
+    };
+    assert.equal(await main(["--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, homeDir: home, stdout: sink(), stderr: sink(), env: KEY_ENV }), 0);
+    assert.equal(asked.filter((question) => /Also compare/.test(question)).length, 2);
+    assert.equal(subq.requests.length, 0);
+  } finally {
+    subq.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session: no comparison question for a session no cut would shorten, with --compare, or with --dry-run", async () => {
+  const subq = await fakeSubq();
+  const small = homeWithSession("/Users/you/work/none", ["fix it", "ok"]);
+  const large = homeWithSession("/Users/you/work/none", ["x".repeat(900_000), "ok"]);
+  try {
+    const run = async (home, args, answers) => {
+      const asked = [];
+      const ask = async (question) => {
+        asked.push(question);
+        return answers[asked.length - 1] ?? "";
+      };
+      const stdout = sink();
+      const code = await main([...args, "--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: KEY_ENV });
+      assert.equal(code, 0, stdout.text);
+      assert.equal(asked.filter((question) => /Also compare/.test(question)).length, 0, asked.join(" | "));
+      return stdout.text;
+    };
+    await run(small, [], ["2", "y", "n", "n", "n", "n", "1", "", "n"]);
+    const compared = await run(large, ["--compare"], ["2", "y", "n", "n", "n", "n", "1", "", "n"]);
+    assert.match(compared, /Requests: 2 \(the whole session, then cut to 200K; no cut to 1M, the whole session is smaller\)/);
+    await run(large, ["--dry-run"], ["2", "y", "n", "n", "n", "n", "1", ""]);
+    assert.equal(subq.requests.length, 0);
+  } finally {
+    subq.close();
+    rmSync(small, { recursive: true, force: true });
+    rmSync(large, { recursive: true, force: true });
+  }
+});
+
 test("own session: the repository, base and head are worked out from the session and confirmed", async () => {
   const { repo, base, head } = gitRepo();
   const home = homeWithSession(repo, ["fix it", `Committed: [main ${head.slice(0, 7)}] feat: the session's work`, "thanks"]);
