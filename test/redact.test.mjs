@@ -210,8 +210,7 @@ const LATER_PATTERNS = [
   },
   {
     name: "JSON assignment escaped inside a JSON string",
-    // A JSON text whose value changed is serialized again, compactly.
-    match: ['{"input": "{\\"client_secret\\": \\"zyx987wvu654\\"}"}', '{"input":"{\\"client_secret\\": \\"[REDACTED:secret_value]\\"}"}', "secret_value"],
+    match: ['{"input": "{\\"client_secret\\": \\"zyx987wvu654\\"}"}', '{"input": "{\\"client_secret\\": \\"[REDACTED:secret_value]\\"}"}', "secret_value"],
     miss: '{"input": "{\\"tokens\\": \\"zyx987wvu654\\"}"}',
   },
   {
@@ -257,7 +256,7 @@ for (const { name, match: [input, expected, category], miss } of LATER_PATTERNS)
 
 test("an env assignment inside an escaped JSON string keeps the escaped quote", () => {
   const result = redactText('{"command": "\\"DB_PASSWORD=hunter22x\\" npm start"}', {});
-  assert.equal(result.text, '{"command":"\\"DB_PASSWORD=[REDACTED:secret_value]\\" npm start"}');
+  assert.equal(result.text, '{"command": "\\"DB_PASSWORD=[REDACTED:secret_value]\\" npm start"}');
 });
 
 test("a key an earlier rule redacts keeps its category inside an assignment", () => {
@@ -280,7 +279,7 @@ test("redaction stays linear on long runs of letters, digits, quotes and URL-lik
   // A scheme pattern without a word boundary rescanned every run of letters
   // from each position: 20K letters took 200 ms and a 7M-byte transcript hung.
   const size = 1_000_000;
-  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`]) {
+  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`]) {
     const started = Date.now();
     redactText(text, {});
     assert.ok(Date.now() - started < 2_000, `${text.slice(0, 12)}… took ${Date.now() - started} ms`);
@@ -309,6 +308,23 @@ test("JSON inside a JSON string is redacted too, and a __proto__ key stays a pla
   assert.equal(redactText(proto, {}).text, '{"__proto__":{"x":"DB_PASSWORD=[REDACTED:secret_value]"}}');
 });
 
+test("only the literal holding the secret changes: spacing, numbers and duplicate keys keep their bytes", () => {
+  const text = '{\n  "id": 12345678901234567890,\n  "f": 1.50,\n  "a": 1, "a": 2,\n  "e": "x\\nAPI_TOKEN=tk-12345\\n"\n}';
+  const result = redactText(text, {});
+  assert.equal(result.text, '{\n  "id": 12345678901234567890,\n  "f": 1.50,\n  "a": 1, "a": 2,\n  "e": "x\\nAPI_TOKEN=[REDACTED:secret_value]\\n"\n}');
+  assert.deepEqual(result.counts, { secret_value: 1 });
+});
+
+test("JSON lines and JSON after prose are redacted inside their strings too", () => {
+  const text = 'log: {"cmd":"a\\nSECRET=abcdefgh\\n"}\n{"x":"y\\npassword: yaml-pw-1\\n"}';
+  assert.equal(redactText(text, {}).text, 'log: {"cmd":"a\\nSECRET=[REDACTED:secret_value]\\n"}\n{"x":"y\\npassword: [REDACTED:secret_value]\\n"}');
+});
+
+test("a subshell's closing bracket stays outside the redacted value", () => {
+  const result = redactText("$(API_TOKEN=abc123def) and (cd app && API_TOKEN=abc123def)", {});
+  assert.equal(result.text, "$(API_TOKEN=[REDACTED:secret_value]) and (cd app && API_TOKEN=[REDACTED:secret_value])");
+});
+
 test("JSON text with nothing to redact keeps its exact bytes, spacing included", () => {
   for (const text of ['{"a": 1,  "b": "plain"}', '[ "x", {"total_tokens": 9100} ]', "{not json", '{"path": "/tmp/x"}']) {
     assert.equal(redactText(text, {}).text, text);
@@ -321,12 +337,13 @@ test("a secret in JSON is counted once, not again in the serialized text", () =>
   assert.deepEqual(result.counts, { api_key: 1, secret_value: 1 });
 });
 
-test("deeply nested JSON is redacted as plain text instead of overflowing the stack", () => {
+test("deeply nested JSON is redacted without overflowing the stack", () => {
   const deep = `${"[".repeat(5_000)}"DB_PASSWORD=abc123456"${"]".repeat(5_000)}`;
   const result = redactText(deep, {});
   assert.equal(result.text, `${"[".repeat(5_000)}"DB_PASSWORD=[REDACTED:secret_value]"${"]".repeat(5_000)}`);
   // JSON in a JSON string, 12 levels down (each level doubles the escaping,
-  // so far deeper strings cannot exist in practice): still redacted.
+  // so far deeper strings cannot exist in practice; past 16 the plain rules
+  // take over): still redacted.
   let nested = "API_TOKEN=deep-tk-12345";
   for (let i = 0; i < 12; i += 1) nested = JSON.stringify({ v: nested });
   const inner = redactText(nested, {});

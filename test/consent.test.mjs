@@ -214,7 +214,7 @@ test("--demo refuses options that would add the person's own content, so its exe
   try {
     const prFile = join(dir, "pr.md");
     writeFileSync(prFile, "Private PR text\n\nprivate-marker-7c1\n");
-    for (const extra of [["--pr-file", prFile], ["--pr-title", "Private title"], ["--pr-body", "private-marker-7c1"], ["--pr", "12"]]) {
+    for (const extra of [["--pr-file", prFile], ["--pr-title", "Private title"], ["--pr-body", "private-marker-7c1"], ["--pr", "12"], ["--window", "a..b", "--repo", dir]]) {
       const stderr = sink();
       const code = await main(["--demo", "quick", ...extra, "--base-url", subq.baseUrl, "--format", "none"], { stdout: sink(), stderr, env: KEY_ENV, tmpDir: dir });
       assert.equal(code, 2, extra[0]);

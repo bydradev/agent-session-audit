@@ -183,10 +183,13 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
   `%NAME%`, `{{ … }}`, `process.env…`), a placeholder (`<…>`, `***`,
   `password`, `changeme`), or looks like code (a whole call, a dotted name, a
   trailing `,` or `;`, or an unquoted bare word in YAML). `name = value` is
-  not matched: in a transcript it is mostly code. A text that is a JSON object
-  or array (tool-call arguments are `JSON.stringify(args)`, where a newline is
-  `\n`) has each string value redacted as text of its own, recursively, and
-  is serialized again only when a value changed;
+  not matched: in a transcript it is mostly code. Inside a JSON string a
+  newline is `\n` and a quote `\"` (tool-call arguments are
+  `JSON.stringify(args)`, and tool output is often JSON or JSON lines), so
+  each JSON string literal holding an escape is decoded, redacted as text of
+  its own (recursively, up to 16 levels of JSON in strings) and encoded again
+  in place only when that changed it; everything else in the text keeps its
+  bytes;
 - the user's home directory in paths, with `$HOME` (`home_dir`).
 
 The later rules (from `github_pat_` on) run after the earlier ones and skip

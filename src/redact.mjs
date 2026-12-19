@@ -96,12 +96,14 @@ function escapeRegExp(value) {
 /**
  * Replace secrets and the home directory in one string.
  *
- * Tool-call arguments reach the event text as JSON.stringify(args), where a
- * newline is the two characters \n and a quote is \": the env and YAML forms
- * cannot see a line start or a quote there. So a text that is a JSON object
- * or array has each of its string values redacted as text of its own
- * (recursively, for JSON inside a string) and is serialized again; when no
- * value changes, the text is left exactly as it was.
+ * Tool-call arguments reach the event text as JSON.stringify(args), and tool
+ * output is often JSON or JSON lines: inside a JSON string a newline is the
+ * two characters \n and a quote is \", so the env and YAML forms cannot see
+ * a line start or a quote there. So each JSON string literal that holds an
+ * escape is decoded, redacted as text of its own (recursively, for JSON
+ * inside a string) and, only when that changed it, encoded again in place.
+ * Everything outside the changed literals, numbers and spacing included,
+ * keeps its exact bytes.
  * @param {string} text
  * @param {{ homeDir?: string }} [options]
  * @returns {{ text: string, counts: Record<string, number> }}
@@ -111,61 +113,39 @@ export function redactText(text, { homeDir } = {}) {
   return redactAt(text, homeDir, 0);
 }
 
-// JSON nested deeper than this (in objects, arrays and JSON inside strings,
-// counted together) is redacted as plain text instead: walking it could
-// overflow the stack.
-const MAX_JSON_DEPTH = 64;
+// A JSON string literal on one line: quotes, then characters or escapes. The
+// two alternatives cannot overlap, so the scan is linear.
+const STRING_LITERAL = /"(?:[^"\\\n]|\\.)*"/g;
+// JSON inside strings deeper than this is left to the plain rules. Each level
+// doubles the escaping, so real text never gets near it.
+const MAX_JSON_DEPTH = 16;
 
 function redactAt(text, homeDir, depth) {
-  const viaJson = depth < MAX_JSON_DEPTH ? redactJsonValues(text, homeDir, depth) : null;
-  if (!viaJson) return redactPlain(text, homeDir);
-  // Keys and anything the values alone do not show (a "password" key and
-  // its value, say) are checked in the serialized text as well.
-  const outer = redactPlain(viaJson.text, homeDir);
-  for (const [category, count] of Object.entries(outer.counts)) {
-    viaJson.counts[category] = (viaJson.counts[category] ?? 0) + count;
-  }
-  return { text: outer.text, counts: viaJson.counts };
-}
-
-function redactJsonValues(text, homeDir, depth) {
-  const first = text.trimStart()[0];
-  if (first !== "{" && first !== "[") return null;
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return null;
-  }
   const counts = {};
-  let changed = false;
-  let tooDeep = false;
-  const walk = (value, level) => {
-    if (level >= MAX_JSON_DEPTH) {
-      tooDeep = true;
-      return value;
-    }
-    if (typeof value === "string") {
-      const result = redactAt(value, homeDir, level + 1);
-      if (result.text === value) return value;
-      changed = true;
-      for (const [category, count] of Object.entries(result.counts)) counts[category] = (counts[category] ?? 0) + count;
-      return result.text;
-    }
-    if (Array.isArray(value)) return value.map((item) => walk(item, level + 1));
-    if (value && typeof value === "object") {
-      const out = {};
-      // defineProperty, so a "__proto__" key stays an ordinary key.
-      for (const [key, item] of Object.entries(value)) {
-        Object.defineProperty(out, key, { value: walk(item, level + 1), enumerable: true, writable: true, configurable: true });
+  let decoded = text;
+  if (depth < MAX_JSON_DEPTH && text.includes("\\")) {
+    decoded = text.replace(STRING_LITERAL, (literal) => {
+      // Without an escape the literal reads the same in the text itself, and
+      // the plain rules below see it there.
+      if (!literal.includes("\\")) return literal;
+      let value;
+      try {
+        value = JSON.parse(literal);
+      } catch {
+        return literal;
       }
-      return out;
-    }
-    return value;
-  };
-  const redacted = walk(parsed, depth);
-  if (tooDeep) return null;
-  return changed ? { text: JSON.stringify(redacted), counts } : null;
+      const inner = redactAt(value, homeDir, depth + 1);
+      if (inner.text === value) return literal;
+      for (const [category, count] of Object.entries(inner.counts)) counts[category] = (counts[category] ?? 0) + count;
+      return JSON.stringify(inner.text);
+    });
+  }
+  // The plain rules on the whole text: keys with their values ("password":
+  // "…"), and everything outside the literals. Text already redacted inside
+  // a literal is a marker, which no rule matches again.
+  const outer = redactPlain(decoded, homeDir);
+  for (const [category, count] of Object.entries(outer.counts)) counts[category] = (counts[category] ?? 0) + count;
+  return { text: outer.text, counts };
 }
 
 function redactPlain(text, homeDir) {
@@ -226,9 +206,17 @@ function redactPlain(text, homeDir) {
   });
 
   out = out.replace(ENV_ASSIGNMENT, (match, name, value) => {
-    if (!isSecretValue(value)) return match;
+    // A ")" belongs to the value only with a "(" in it (a call); otherwise it
+    // closes a subshell around the assignment and stays.
+    let secret = value;
+    let tail = "";
+    while (secret.endsWith(")") && !secret.includes("(")) {
+      secret = secret.slice(0, -1);
+      tail = `)${tail}`;
+    }
+    if (!isSecretValue(secret)) return match;
     bump(counts, "secret_value");
-    return `${name}${redactValue(value)}`;
+    return `${name}${redactValue(secret)}${tail}`;
   });
   out = out.replace(JSON_ASSIGNMENT, (match, prefix, _slash, value, suffix) => {
     if (!isSecretValue(value)) return match;
