@@ -215,7 +215,7 @@ const LATER_PATTERNS = [
   },
   {
     name: "YAML assignment",
-    match: ["db:\n  password: correct-horse-9\n  - api_key: \"plain words here\"\n", "db:\n  password: [REDACTED:secret_value]\n  - api_key: \"[REDACTED:secret_value]\"\n", "secret_value"],
+    match: ["db:\n  password: correct-horse-9\n  - api_key: \"plain words here\"\n  secret: p@ss#word9 # rotated\n", "db:\n  password: [REDACTED:secret_value]\n  - api_key: \"[REDACTED:secret_value]\"\n  secret: [REDACTED:secret_value] # rotated\n", "secret_value"],
     miss: "token: response\npassword: ${{ secrets.DB_PASSWORD }}\nsecret: config.db.secret\napi_key: process.env.KEY,\n  token = fetchToken(user)",
   },
   {
@@ -239,6 +239,11 @@ for (const { name, match: [input, expected, category], miss } of LATER_PATTERNS)
   });
 }
 
+test("an env assignment inside an escaped JSON string keeps the escaped quote", () => {
+  const result = redactText('{"command": "\\"DB_PASSWORD=hunter22x\\" npm start"}', {});
+  assert.equal(result.text, '{"command": "\\"DB_PASSWORD=[REDACTED:secret_value]\\" npm start"}');
+});
+
 test("a key an earlier rule redacts keeps its category inside an assignment", () => {
   const result = redactText(`API_KEY=sk-${"a1B2c3D4e5F6g7H8i9J0"}`, {});
   assert.equal(result.text, "API_KEY=[REDACTED:api_key]");
@@ -259,7 +264,7 @@ test("redaction stays linear on long runs of letters, digits, quotes and URL-lik
   // A scheme pattern without a word boundary rescanned every run of letters
   // from each position: 20K letters took 200 ms and a 7M-byte transcript hung.
   const size = 1_000_000;
-  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`]) {
+  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`]) {
     const started = Date.now();
     redactText(text, {});
     assert.ok(Date.now() - started < 2_000, `${text.slice(0, 12)}… took ${Date.now() - started} ms`);

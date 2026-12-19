@@ -35,7 +35,7 @@ const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>]+:)([^\
 const SECRET_WORDS = "password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key";
 // env: NAME=value, upper case, no spaces around "=" (export NAME=... too).
 const ENV_ASSIGNMENT = new RegExp(
-  `(?<![A-Za-z0-9_$.-])([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("[^"\\n]*"|'[^'\\n]*'|[^\\s'"\`;|&)]+)`,
+  `(?<![A-Za-z0-9_$.-])([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("[^"\\n]*"|'[^'\\n]*'|[^\\s'"\`;|&)\\\\]+)`,
   "g",
 );
 // JSON: "name": "value", also as it appears escaped inside a JSON string.
@@ -44,9 +44,10 @@ const JSON_ASSIGNMENT = new RegExp(
   "gi",
 );
 // YAML: at the start of a line, name: value. "name = value" is left out: in a
-// transcript it is far more often a line of code than a config file.
+// transcript it is far more often a line of code than a config file. A "#"
+// starts a comment only after a space, so p@ss#word stays one value.
 const YAML_ASSIGNMENT = new RegExp(
-  `(^[ \\t]*(?:-[ \\t]+)?[A-Za-z0-9_.-]*(?:${SECRET_WORDS})[ \\t]*:[ \\t]*)("[^"\\n]*"|'[^'\\n]*'|[^\\s#'"][^\\n#]*?)([ \\t]*)$`,
+  `(^[ \\t]*(?:-[ \\t]+)?[A-Za-z0-9_.-]*(?:${SECRET_WORDS})[ \\t]*:[ \\t]*)("[^"\\n]*"|'[^'\\n]*'|[^\\s#'"](?:[^\\n]*?[^\\s])?)((?:[ \\t]+#[^\\n]*)?[ \\t]*)$`,
   "gim",
 );
 // The AWS credentials file's labelled secret key (INI, spaces around "=").
