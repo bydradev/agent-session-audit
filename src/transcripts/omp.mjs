@@ -70,6 +70,8 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
             source,
             file,
             recordIndex,
+            // A toolResult message carries its call id on the message.
+            callId: role === "tool" ? message.toolCallId : undefined,
           }),
         );
         break;
