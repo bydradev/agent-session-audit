@@ -59,7 +59,7 @@ The demo is generated fresh each time and comes in two sizes: quick (about 20K t
 
 Choosing one of your own sessions:
 
-- asks, per agent CLI, whether to search that CLI's session folder;
+- asks, for each agent CLI it can read (OMP, Claude Code, Codex), whether to search that CLI's session folder; OpenCode and Antigravity sessions are not supported yet;
 - lists the sessions largest first, each with its estimated size and whether it fits the 4M limit;
 - works out the repository and the base and head commits for the one you pick, and asks you to confirm them;
 - offers to compare with shorter reads, or to audit the lead session alone if the whole is over the limit;

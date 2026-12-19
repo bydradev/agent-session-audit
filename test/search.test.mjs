@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { main, parseArgs } from "../src/cli.mjs";
-import { hasParser } from "../src/search.mjs";
+import { CLI_SOURCES, hasParser, searchSessions, unsupportedLine } from "../src/search.mjs";
 import { buildEvents } from "../src/events.mjs";
 import { parseTranscriptFile } from "../src/transcripts/index.mjs";
 
@@ -88,7 +88,7 @@ test("new flags parse", () => {
   assert.throws(() => parseArgs(["--format", "pdf"]), /--format/);
 });
 
-test("--search lists runs from all five CLIs and marks the unsupported ones", async () => {
+test("--search all searches the CLIs with a parser and says once which are not supported", async () => {
   const home = fakeHome();
   const stdout = sink();
   try {
@@ -99,22 +99,24 @@ test("--search lists runs from all five CLIs and marks the unsupported ones", as
       stdout,
     });
     const text = stdout.text;
-    for (const label of ["OMP", "Claude Code", "Codex", "OpenCode", "Antigravity"]) {
-      assert.match(text, new RegExp(`^${label} \\((supported|not yet supported)\\)$`, "m"), label);
-    }
     // Derived from the registered formats, so a parser PR landing first does
     // not turn main red when this branch merges.
-    const state = (id) => (hasParser(id) ? "supported" : "not yet supported");
-    assert.match(text, new RegExp(`^OMP \\(${state("omp")}\\)$`, "m"));
-    assert.match(text, new RegExp(`^Claude Code \\(${state("claude")}\\)$`, "m"));
-    assert.match(text, new RegExp(`^Codex \\(${state("codex")}\\)$`, "m"));
-    assert.match(text, new RegExp(`^OpenCode \\(${state("opencode")}\\)$`, "m"));
-    assert.match(text, new RegExp(`^Antigravity \\(${state("antigravity")}\\)$`, "m"));
+    for (const source of CLI_SOURCES) {
+      if (hasParser(source.id)) assert.match(text, new RegExp(`^${source.label}$`, "m"), source.label);
+      else assert.doesNotMatch(text, new RegExp(`^${source.label}( \\(.*\\))?$`, "m"), source.label);
+    }
+    for (const label of ["OMP", "Claude Code", "Codex"]) assert.match(text, new RegExp(`^${label}$`, "m"), label);
+    const line = unsupportedLine();
+    assert.equal(line, "OpenCode and Antigravity sessions are not supported yet.");
+    // Once, after the list of what was found and before the session chosen.
+    assert.equal(text.split(line).length - 1, 1);
+    assert.ok(text.indexOf(line) > text.indexOf("Codex\n  1 session(s)"));
+    assert.ok(text.indexOf(line) < text.indexOf("Auditing the newest session"));
+    assert.doesNotMatch(text, /not yet supported|opencode|antigravity|database/);
+    assert.deepEqual(found.entries.map((entry) => entry.source.id), ["omp", "claude", "codex"]);
     assert.match(text, /proj/);
     // Without a terminal nothing is listed or parsed: the newest run is audited.
     assert.match(text, /Auditing the newest session: .*proj/);
-    assert.match(text, /no transcript files under ~\/\.local\/share\/opencode/);
-    assert.match(text, /no transcript files under ~\/\.gemini\/antigravity-cli/);
     assert.equal(found.selected.length, 1);
     assert.equal(found.selected[0].repository, "proj");
     assert.equal(found.selected[0].children.length, 1);
@@ -131,11 +133,61 @@ test("--search lists runs from all five CLIs and marks the unsupported ones", as
   }
 });
 
+test("--search naming an unsupported CLI says so once and searches the supported ones it names", async () => {
+  const home = fakeHome();
+  try {
+    const line = "OpenCode and Antigravity sessions are not supported yet.\n";
+    const mixed = sink();
+    const found = await searchSessions({ search: "antigravity,omp", homeDir: home, stdout: mixed });
+    assert.equal(mixed.text.split(line).length - 1, 1);
+    assert.deepEqual(found.entries.filter((entry) => entry.searched).map((entry) => entry.source.id), ["omp"]);
+    assert.match(mixed.text, /Auditing the newest session: .*proj/);
+    assert.doesNotMatch(mixed.text, /^(OpenCode|Antigravity)$/m);
+
+    // Only supported CLIs named: no line.
+    const supported = sink();
+    await searchSessions({ search: "omp,codex", homeDir: home, stdout: supported });
+    assert.doesNotMatch(supported.text, /not supported/);
+
+    // Only unsupported CLIs named: the line, then nothing to audit.
+    const alone = sink();
+    const none = await searchSessions({ search: "opencode", homeDir: home, stdout: alone });
+    assert.equal(alone.text.split(line).length - 1, 1);
+    assert.equal(none.reason, "none-found");
+    assert.deepEqual(none.inputs, []);
+    assert.ok(none.entries.every((entry) => !entry.searched));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("--search opencode alone: on a terminal it ends as when no sessions are found; without one, as before", async () => {
+  const home = fakeHome();
+  try {
+    const { ask, asked } = scripted();
+    const stdout = sink();
+    const code = await main(["--search", "opencode", "--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
+    assert.equal(code, 2);
+    assert.equal(asked.length, 0);
+    assert.match(stdout.text, /OpenCode and Antigravity sessions are not supported yet\.\n/);
+    assert.match(stdout.text, /No sessions found in the folders searched/);
+
+    const plain = sink();
+    const stderr = sink();
+    const codePlain = await main(["--search", "antigravity", "--dry-run"], { homeDir: home, stdout: plain, stderr, env: {} });
+    assert.equal(codePlain, 2);
+    assert.match(plain.text, /OpenCode and Antigravity sessions are not supported yet\.\n/);
+    assert.match(stderr.text, /no session files given/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("interactive: a yes searches a CLI and a no does not", async () => {
   const home = fakeHome();
   try {
     // "2": one of my own sessions, then one question per CLI.
-    const yes = scripted("2", "y", "n", "n", "n", "n", "1");
+    const yes = scripted("2", "y", "n", "n", "1");
     const stdout = sink();
     const code = await main(["--dry-run"], {
       isTTY: true,
@@ -155,12 +207,17 @@ test("interactive: a yes searches a CLI and a no does not", async () => {
     assert.match(yes.asked[1], /OMP/);
     assert.match(yes.asked[2], /Claude Code/);
     assert.match(yes.asked[3], /Codex/);
-    assert.match(yes.asked[4], /OpenCode/);
-    assert.match(yes.asked[5], /Antigravity/);
-    assert.equal(yes.asked[6], "1 session found. Type 1 to audit it, or q to quit: ");
-    assert.match(yes.asked[7], /Repository path/);
+    // Not asked about the CLIs without a parser; one line says so instead,
+    // after the list of what was found.
+    assert.equal(yes.asked[4], "1 session found. Type 1 to audit it, or q to quit: ");
+    assert.match(yes.asked[5], /Repository path/);
+    assert.ok(yes.asked.every((question) => !/OpenCode|Antigravity/.test(question)));
+    const line = "OpenCode and Antigravity sessions are not supported yet.\n";
+    assert.equal(stdout.text.split(line).length - 1, 1);
+    assert.ok(stdout.text.indexOf(line) > stdout.text.indexOf("Session runs\n"));
+    assert.ok(stdout.text.indexOf(line) < stdout.text.indexOf("Auditing: "));
 
-    const no = scripted("2", "n", "n", "n", "n", "n");
+    const no = scripted("2", "n", "n", "n");
     const stdoutNo = sink();
     const stderrNo = sink();
     const codeNo = await main(["--dry-run"], {

@@ -1,4 +1,6 @@
-// Local session search across the documented session roots of the five CLIs.
+// Local session search across the documented session roots of the CLIs that
+// have a transcript parser (OMP, Claude Code, Codex). OpenCode and Antigravity
+// are named so --search accepts them, and said to be not supported yet.
 //
 // Finding sessions reads file layout and metadata only: sizes, dates and the
 // cwd recorded in a session header (shown as a repository basename, never a
@@ -48,9 +50,10 @@ const ROUGH_PACK_RATIO = 0.35;
 const CONTEXT_MARGIN = 0.05;
 
 /**
- * The five CLIs, in the order they are asked about. `root` is relative to the
- * home directory. layout: "project" has <root>/<escaped-cwd>/<session>.jsonl,
- * "tree" has session files at any depth, "store" keeps sessions in a database.
+ * The five CLIs, in the order they are asked about (only those with a parser
+ * are asked about or searched). `root` is relative to the home directory.
+ * layout: "project" has <root>/<escaped-cwd>/<session>.jsonl, "tree" has
+ * session files at any depth, "store" keeps sessions in a database.
  */
 export const CLI_SOURCES = [
   { id: "omp", label: "OMP", root: ".omp/agent/sessions", layout: "project" },
@@ -65,7 +68,27 @@ export function hasParser(id) {
   return formats.some((format) => format.name === id);
 }
 
-/** Parse --search <cli,...|all> into a set of CLI ids. */
+/** The CLIs that have a transcript parser in this build, in the order they are asked about. */
+export function supportedSources() {
+  return CLI_SOURCES.filter((source) => hasParser(source.id));
+}
+
+/**
+ * The one line naming the CLIs without a parser, e.g. "OpenCode and
+ * Antigravity sessions are not supported yet.", or null when every CLI has one.
+ */
+export function unsupportedLine() {
+  const labels = CLI_SOURCES.filter((source) => !hasParser(source.id)).map((source) => source.label);
+  if (labels.length === 0) return null;
+  const names = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}` : labels[0];
+  return `${names} sessions are not supported yet.`;
+}
+
+/**
+ * Parse --search <cli,...|all> into a set of CLI ids. Unsupported CLIs are
+ * kept in the set (all names every CLI); searchSessions searches only the
+ * supported ones and prints unsupportedLine() for the rest.
+ */
 export function parseSearch(value) {
   const names = String(value)
     .split(",")
@@ -108,11 +131,16 @@ export async function searchSessions({
   now = Date.now,
 } = {}) {
   const interactive = prompter !== null;
-  const requested = search ? parseSearch(search) : interactive ? await askPerCli(prompter) : new Set();
+  const named = search ? parseSearch(search) : interactive ? await askPerCli(prompter) : new Set();
+  // Only CLIs with a parser are asked about or searched. The guided start
+  // (which used to ask about every CLI) and a --search that names a CLI
+  // without one (all names every CLI) say so once, after the listing.
+  const noteUnsupported = !search ? interactive : [...named].some((id) => !hasParser(id));
+  const requested = new Set([...named].filter((id) => hasParser(id)));
 
-  const entries = CLI_SOURCES.map((source) => {
+  const entries = supportedSources().map((source) => {
     const root = join(homeDir, source.root);
-    const entry = { source, root, searched: requested.has(source.id), supported: hasParser(source.id), runs: [], missing: false };
+    const entry = { source, root, searched: requested.has(source.id), supported: true, runs: [], missing: false };
     if (!entry.searched) return entry;
     if (!isDirectory(root)) {
       entry.missing = true;
@@ -124,6 +152,8 @@ export async function searchSessions({
   });
 
   printListing(stdout, entries);
+  const note = noteUnsupported ? unsupportedLine() : null;
+  if (note) stdout.write(`${note}\n`);
 
   const all = entries.flatMap((entry) => entry.runs).filter((run) => run.supported);
   if (all.length === 0) return { entries, selected: [], inputs: [], reason: "none-found" };
@@ -271,7 +301,7 @@ export function estimateRun(run, { maxContext = 4_000_000 } = {}) {
 
 async function askPerCli(prompter) {
   const requested = new Set();
-  for (const source of CLI_SOURCES) {
+  for (const source of supportedSources()) {
     const yes = await askYesNo(prompter, `Search ${source.label} sessions (~/${source.root})?`, {
       defaultAnswer: false,
     });
@@ -457,17 +487,13 @@ function findCwd(value) {
 function printListing(stdout, entries) {
   stdout.write("Session runs\n");
   for (const entry of entries) {
-    stdout.write(`${entry.source.label} (${entry.supported ? "supported" : "not yet supported"})\n`);
+    stdout.write(`${entry.source.label}\n`);
     if (!entry.searched) {
       stdout.write("  not searched\n");
       continue;
     }
     if (entry.missing) {
       stdout.write(`  no sessions folder at ~/${entry.source.root}\n`);
-      continue;
-    }
-    if (entry.source.layout === "store") {
-      stdout.write(`  no transcript files under ~/${entry.source.root} (sessions are stored in a database)\n`);
       continue;
     }
     if (entry.runs.length === 0) {

@@ -8,7 +8,7 @@ It requires Node.js 20+ and a SubQ API key in `SUBQ_API_KEY`; the demo also need
 
 **A demo session.** Choose quick (about 20K tokens, about 1 minute) or large (about 3.2M tokens with the 1M and 200K comparison, about 4 minutes). The invented session, its repository and its two commits are generated in a fresh temporary directory every time, the audit uses that repository and those commits itself, and the directory is removed afterwards unless you choose to keep it.
 
-**One of my own agent sessions.** It asks per CLI before searching that CLI's session folder, then lists the sessions largest first, 20 at a time, and asks "57 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 20, or q to quit:".
+**One of my own agent sessions.** It asks, for each CLI it can read (OMP, Claude Code, Codex), before searching that CLI's session folder, says that OpenCode and Antigravity sessions are not supported yet, then lists the sessions largest first, 20 at a time, and asks "57 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 20, or q to quit:".
 
 Under a header row, each row has the date, repository, the estimated size of one request and whether it fits the 4M limit (`fits`, `may not fit` when it is close or too large to estimate, `over`), with a mark (and, on a colour terminal, a coloured size) on those over 1M tokens, which is where reading the whole session matters. The sizes come from reading the listed transcripts with the same parsers the audit uses, before the rules and the diff are added; the exact figure is shown before anything is sent.
 
@@ -56,11 +56,11 @@ On the terminal both are labelled wherever they appear: the request preview, the
 
 ## Finding a session
 
-With no session arguments on a terminal, choosing your own session asks, per CLI (OMP, Claude Code, Codex, OpenCode, Antigravity), whether to search that CLI's session folder. It finds sessions from file metadata, then reads the rows on screen to estimate their size. Nothing is searched without a yes, and a CLI without a transcript parser is listed as `not yet supported`.
+With no session arguments on a terminal, choosing your own session asks, for each CLI with a transcript parser (OMP, Claude Code, Codex), whether to search that CLI's session folder. Nothing is searched without a yes. After the list of what was found it prints one line: "OpenCode and Antigravity sessions are not supported yet." It finds sessions from file metadata, then reads the rows on screen to estimate their size.
 
 Only those rows are read (a progress line appears when that takes more than a second); a session over 256 MiB is not read and gets a rough size from its file size, marked `~`. An invalid answer is asked again with the valid ones, `q` ends without auditing (exit 0), and finding no sessions ends with a message saying what to try instead.
 
-`--search <cli,...|all>` answers the per-CLI questions from the command line; on a terminal the rest is the same as the guided start (pick a session, then confirm or change its repository, base and head); without a terminal it still prints how many sessions each CLI has, but shows no session table, reads no transcript for a size estimate, and audits the newest session, as before.
+`--search <cli,...|all>` answers the per-CLI questions from the command line. `all` means OMP, Claude Code and Codex; naming `opencode` or `antigravity` prints the same one line and searches the supported CLIs named (none named: it ends as when no sessions are found). On a terminal the rest is the same as the guided start (pick a session, then confirm or change its repository, base and head); without a terminal it still prints how many sessions each CLI has, but shows no session table, reads no transcript for a size estimate, and audits the newest session, as before.
 
 ## The request preview and the token line
 

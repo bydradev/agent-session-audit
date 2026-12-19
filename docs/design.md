@@ -466,7 +466,11 @@ for input.
   and event id; the session text names no plant. Discovery reads only
   `*.jsonl` files, so the key is never read or sent, and
   `fixtures/recall/score.mjs` scores an `audit.json` against it.
-- Own session: `src/search.mjs` asks per CLI, then lists the sessions found,
+- Own session: `src/search.mjs` asks per CLI with a transcript parser
+  (`hasParser`; OpenCode and Antigravity have none, so they are not asked
+  about, and one line after the listing says they are not supported yet; a
+  `--search` that names them, or `all`, prints the same line and searches
+  only the supported CLIs), then lists the sessions found,
   largest first, in pages of 20 (`m` for the next page; numbering continues),
   then asks "57 sessions found, showing the 20 largest. Type a number (1-20)
   to audit that session, m to show the next 20, or q to quit:" (the session

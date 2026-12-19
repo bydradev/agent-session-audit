@@ -25,7 +25,8 @@ Inputs
                            a fresh temporary directory and removed afterwards.
   --keep-demo              Keep the generated demo files.
   --search <cli,...|all>   Search these CLIs' session folders instead (omp,
-                           claude, codex, opencode, antigravity; all = every CLI).
+                           claude, codex; all = these three). OpenCode and
+                           Antigravity sessions are not supported yet.
   --repo <path>            Repository to read agent rules and the diff from.
   --base <rev>             Base commit for the diff (with --head).
   --head <rev>             Head commit for the diff.
