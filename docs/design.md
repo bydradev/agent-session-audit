@@ -551,8 +551,10 @@ discarded, exactly:
 
 For one of the person's own sessions, after the repository and commits and
 before the request preview, it asks "Also compare with shorter reads (the
-first 1M and 200K tokens)? It adds 2 calls. [y/n]", naming only the cuts the
-session is larger than (by its listed estimate), and only when there is one;
+first 1M and 200K tokens)? It adds up to 2 calls. [y/n]", naming only the
+cuts the session's events are larger than (the listing's estimate, by the
+rule runAudit uses to skip a cut; "up to" because redaction can move the
+figure slightly), and only when there is one;
 not with `--compare` (already yes), `--yes` or `--dry-run`. A yes sets
 `--compare`, so the preview lists every call and "Continue?" covers them. It
 follows the "Continue?" rules: no default, typed after it appears, and an

@@ -445,7 +445,7 @@ test("own session: a session larger than a cut asks whether to compare before th
       const code = await main(["--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: KEY_ENV });
       assert.equal(code, 0, stdout.text);
       const compareAt = asked.findIndex((item) => /Also compare/.test(item.question));
-      assert.equal(asked[compareAt].question, "  Also compare with shorter reads (the first 200K tokens)? It adds 1 call. [y/n] ");
+      assert.equal(asked[compareAt].question, "  Also compare with shorter reads (the first 200K tokens)? It adds up to 1 call. [y/n] ");
       // No default, typed after it appears, as at Continue?.
       assert.deepEqual(asked[compareAt].options, { ignoreMs: 200, typed: true });
       assert.match(asked[compareAt + 1].question, /^Continue\? \[y\/n\]/);
@@ -465,6 +465,31 @@ test("own session: a session larger than a cut asks whether to compare before th
     subq.close();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("askCompare names the cuts the session's events are larger than, counts --runs, and is skipped with --yes", async () => {
+  const { askCompare } = await import("../src/guided.mjs");
+  const ask = (answer) => {
+    const asked = [];
+    return { asked, io: { stdout: sink(), prompter: { ask: async (question) => (asked.push(question), answer), say() {} } } };
+  };
+  const big = { tokens: 3_300_000, transcriptTokens: 3_200_000 };
+  const both = ask("y");
+  assert.equal(await askCompare({ run: big, options: { runs: 1, compareBudgets: [200_000, 1_000_000] }, io: both.io }), true);
+  assert.equal(both.asked[0], "  Also compare with shorter reads (the first 1M and 200K tokens)? It adds up to 2 calls. [y/n] ");
+  const runs = ask("n");
+  assert.equal(await askCompare({ run: big, options: { runs: 3, compareBudgets: [1_000_000, 200_000] }, io: runs.io }), false);
+  assert.match(runs.asked[0], /It adds up to 6 calls\./);
+  // The events decide, as in runAudit: 250K with the prompt, 190K of events, no cut applies.
+  const near = ask("y");
+  assert.equal(await askCompare({ run: { tokens: 250_000, transcriptTokens: 190_000 }, options: { runs: 1, compareBudgets: [1_000_000, 200_000] }, io: near.io }), false);
+  assert.equal(near.asked.length, 0);
+  for (const options of [{ yes: true }, { dryRun: true }, { compare: true }]) {
+    const skipped = ask("y");
+    assert.equal(await askCompare({ run: big, options: { runs: 1, compareBudgets: [1_000_000, 200_000], ...options }, io: skipped.io }), false);
+    assert.equal(skipped.asked.length, 0, JSON.stringify(options));
+  }
+  assert.equal(await askCompare({ run: big, options: { runs: 1 }, io: { stdout: sink(), prompter: null } }), false);
 });
 
 test("own session: no comparison question for a session no cut would shorten, with --compare, or with --dry-run", async () => {

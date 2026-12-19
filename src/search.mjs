@@ -229,6 +229,9 @@ export function estimateRun(run, { maxContext = 4_000_000 } = {}) {
       }
       const { events } = buildEvents(parsed);
       run.tokens = packRequest({ rules: [], events }).estimate;
+      // The events alone, as runAudit compares them with each comparison cut
+      // (before redaction, so close to, not exactly, its figure).
+      run.transcriptTokens = estimateTokens(events.reduce((bytes, event) => bytes + Buffer.byteLength(event.text ?? "", "utf8"), 0));
       run.estimated = "parsed";
       run.fit = run.tokens > limit ? "over" : run.tokens > limit - maxContext * CONTEXT_MARGIN ? "may not fit" : "fits";
       run.clues = sessionClues(events);

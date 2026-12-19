@@ -185,7 +185,10 @@ export async function runOwnSession(options, io) {
 export async function askCompare({ run, options, io }) {
   if (options.compare || options.yes || options.dryRun || !io.prompter) return false;
   const budgets = [...(options.compareBudgets ?? [1_000_000, 200_000])].sort((a, b) => b - a);
-  const cuts = budgets.filter((budget) => Number.isFinite(run?.tokens) && run.tokens > budget);
+  // runAudit skips a cut at least as large as the transcript's events; the
+  // listing's figure is close to its, so the count below is "up to".
+  const size = run?.transcriptTokens ?? run?.tokens;
+  const cuts = budgets.filter((budget) => Number.isFinite(size) && size > budget);
   if (cuts.length === 0) return false;
   const labels = cuts.map((budget) => shortTokens(budget));
   const list = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}` : labels[0];
@@ -193,7 +196,7 @@ export async function askCompare({ run, options, io }) {
   io.stdout.write("\n");
   return askYesNo(
     io.prompter,
-    `  Also compare with shorter reads (the first ${list} tokens)? It adds ${calls === 1 ? "1 call" : `${calls} calls`}.`,
+    `  Also compare with shorter reads (the first ${list} tokens)? It adds up to ${calls === 1 ? "1 call" : `${calls} calls`}.`,
     { defaultAnswer: null, ignoreMs: 200 },
   );
 }
