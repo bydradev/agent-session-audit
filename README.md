@@ -59,7 +59,7 @@ The demo is generated fresh each time and comes in two sizes: quick (about 20K t
 
 Choosing one of your own sessions:
 
-- asks, per agent CLI, whether to search that CLI's session folder;
+- asks, for each agent CLI it can read (OMP, Claude Code, Codex), whether to search that CLI's session folder; OpenCode and Antigravity sessions are not supported yet;
 - lists the sessions largest first, each with its estimated size and whether it fits the 4M limit;
 - works out the repository and the base and head commits for the one you pick, and asks you to confirm them;
 - offers to compare with shorter reads, or to audit the lead session alone if the whole is over the limit;
@@ -82,7 +82,7 @@ Follow these steps when a user asks you to audit a coding agent's session with t
    npx github:bydradev/agent-session-audit <session files> --repo <path> --base <rev> --head <rev> --yes --out <dir>
    ```
 
-   `--effort <low|high|max>` sets Savant's reasoning effort (default `high`). The published results were measured at `high`, apart from two `max` calls on one real session (see [Savant often answers without reviewing](#savant-often-answers-without-reviewing)); `max` has not been measured on the recall fixtures.
+   `--effort <low|high|max>` sets Savant's reasoning effort (default `high`); the preview, summary and reports show it (`Effort: high (default)`) and `audit.json` records it as `effort`. The published results were measured at `high`, apart from two `max` calls on one real session (see [Savant often answers without reviewing](#savant-often-answers-without-reviewing)); `max` has not been measured on the recall fixtures.
 
    If a run stops with exit 2 because the session is over the 4M limit, add `--lead-only` (drop subagent sessions) or `--window <base>..<head>` (keep the events between two commits). Add `--compare` for the 1M and 200K reads and `--html <dir>/report.html` for the HTML report.
 4. **Get consent first.** `--yes` skips the confirmation, and without a terminal the request is sent without one anyway. Before a real session, tell your user what will be sent (the transcript, rules and diff; the dry run gives files, events and tokens) and wait for their yes.

@@ -441,7 +441,7 @@ test("own session: a session larger than a cut asks whether to compare before th
       const asked = [];
       const ask = async (question, options) => {
         asked.push({ question, options });
-        return ["2", "y", "n", "n", "n", "n", "1", "", answer, "n"][asked.length - 1] ?? "";
+        return ["2", "y", "n", "n", "1", "", answer, "n"][asked.length - 1] ?? "";
       };
       const stdout = sink();
       const code = await main(["--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: KEY_ENV });
@@ -458,7 +458,7 @@ test("own session: a session larger than a cut asks whether to compare before th
     const asked = [];
     const ask = async (question) => {
       asked.push(question);
-      return ["2", "y", "n", "n", "n", "n", "1", "", "", "n", "n"][asked.length - 1] ?? "";
+      return ["2", "y", "n", "n", "1", "", "", "n", "n"][asked.length - 1] ?? "";
     };
     assert.equal(await main(["--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, homeDir: home, stdout: sink(), stderr: sink(), env: KEY_ENV }), 0);
     assert.equal(asked.filter((question) => /Also compare/.test(question)).length, 2);
@@ -511,10 +511,10 @@ test("own session: no comparison question for a session no cut would shorten, wi
       assert.equal(asked.filter((question) => /Also compare/.test(question)).length, 0, asked.join(" | "));
       return stdout.text;
     };
-    await run(small, [], ["2", "y", "n", "n", "n", "n", "1", "", "n"]);
-    const compared = await run(large, ["--compare"], ["2", "y", "n", "n", "n", "n", "1", "", "n"]);
+    await run(small, [], ["2", "y", "n", "n", "1", "", "n"]);
+    const compared = await run(large, ["--compare"], ["2", "y", "n", "n", "1", "", "n"]);
     assert.match(compared, /Requests: 2 \(the whole session, then cut to 200K; no cut to 1M, the whole session is smaller\)/);
-    await run(large, ["--dry-run"], ["2", "y", "n", "n", "n", "n", "1", ""]);
+    await run(large, ["--dry-run"], ["2", "y", "n", "n", "1", ""]);
     assert.equal(subq.requests.length, 0);
   } finally {
     subq.close();
@@ -541,7 +541,7 @@ test("own session over the limit: it offers the lead session alone with its size
     const asked = [];
     const ask = async (question, options) => {
       asked.push({ question, options });
-      return ["2", "y", "n", "n", "n", "n", "1", "", "y", "n"][asked.length - 1] ?? "";
+      return ["2", "y", "n", "n", "1", "", "y", "n"][asked.length - 1] ?? "";
     };
     const stdout = sink();
     const code = await main(args, { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: KEY_ENV });
@@ -560,7 +560,7 @@ test("own session over the limit: it offers the lead session alone with its size
     const stderr = sink();
     const quitCode = await main(args, {
       isTTY: true,
-      ask: async (question) => (quit.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "n"][quit.length - 1] ?? ""),
+      ask: async (question) => (quit.push(question), ["2", "y", "n", "n", "1", "", "n"][quit.length - 1] ?? ""),
       homeDir: home, stdout: sink(), stderr, env: KEY_ENV,
     });
     assert.equal(quitCode, 2);
@@ -581,7 +581,7 @@ test("own session over the limit: no offer when the lead alone is still over it"
     const stderr = sink();
     const code = await main(["--max-context", "200000"], {
       isTTY: true,
-      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", ""][asked.length - 1] ?? ""),
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "1", ""][asked.length - 1] ?? ""),
       homeDir: home, stdout, stderr, env: KEY_ENV,
     });
     assert.equal(code, 2);
@@ -602,7 +602,7 @@ test("own session over the limit by the listing: n at the lead-only offer quits 
     const stderr = sink();
     const code = await main(["--max-context", "200000", "--format", "none"], {
       isTTY: true,
-      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "n"][asked.length - 1] ?? ""),
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "1", "", "n"][asked.length - 1] ?? ""),
       homeDir: home, stdout: sink(), stderr, env: KEY_ENV,
     });
     assert.equal(code, 2);
@@ -624,7 +624,7 @@ test("own session over the limit only once the rules are added: the compare answ
     const stdout = sink();
     const code = await main(["--max-context", "200000", "--compare-budgets", "50000", "--format", "none"], {
       isTTY: true,
-      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "y", "y", "n"][asked.length - 1] ?? ""),
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "1", "", "y", "y", "n"][asked.length - 1] ?? ""),
       homeDir: home, cwd: repo, stdout, stderr: sink(), env: KEY_ENV,
     });
     assert.equal(code, 0, stdout.text);
@@ -646,7 +646,7 @@ test("with --lead-only the compare question goes by the lead's size, not the who
     const stdout = sink();
     const code = await main(["--lead-only", "--format", "none"], {
       isTTY: true,
-      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "n"][asked.length - 1] ?? ""),
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "1", "", "n"][asked.length - 1] ?? ""),
       homeDir: home, stdout, stderr: sink(), env: KEY_ENV,
     });
     assert.equal(code, 0, stdout.text);
@@ -677,11 +677,11 @@ test("own session: the repository, base and head are worked out from the session
   const { repo, base, head } = gitRepo();
   const home = homeWithSession(repo, ["fix it", `Committed: [main ${head.slice(0, 7)}] feat: the session's work`, "thanks"]);
   try {
-    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "1", "");
+    const { ask, asked } = scripted("2", "y", "n", "n", "1", "");
     const stdout = sink();
     const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.match(asked[7], /Use these\? \[Y\/n\]/);
+    assert.match(asked[5], /Use these\? \[Y\/n\]/);
     assert.match(stdout.text, /Repository  .*guided-repo-.*\(the session's working directory\)/);
     assert.match(stdout.text, new RegExp(`Base        ${base.slice(0, 7)}  chore: start  \\(the last commit before the session started\\)`));
     assert.match(stdout.text, new RegExp(`Head        ${head.slice(0, 7)}  feat: the session's work  \\(the newest commit made during the session that the transcript names\\)`));
@@ -699,15 +699,15 @@ test("own session: the base and head can be changed, and an unknown commit is as
   const home = homeWithSession(repo, ["no hashes here"]);
   try {
     // Use these? no; repository: keep; base: the start commit; head: a typo, then HEAD.
-    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "1", "n", "", base.slice(0, 7), "nope", "HEAD");
+    const { ask, asked } = scripted("2", "y", "n", "n", "1", "n", "", base.slice(0, 7), "nope", "HEAD");
     const stdout = sink();
     const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.match(asked[8], /Repository path, or none \[/);
-    assert.match(asked[9], /Base commit/);
-    assert.match(asked[10], /Head commit/);
+    assert.match(asked[6], /Repository path, or none \[/);
+    assert.match(asked[7], /Base commit/);
+    assert.match(asked[8], /Head commit/);
     assert.match(stdout.text, /Not a commit in .*: nope/);
-    assert.match(asked[11], /Head commit/);
+    assert.match(asked[9], /Head commit/);
     assert.match(stdout.text, /Diff: \d+ bytes over 1 file/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -876,7 +876,7 @@ test("the guided start checks the key before the first menu and says how to set 
   // --dry-run sends nothing, so it needs no key and the menu is shown.
   const home = mkdtempSync(join(tmpdir(), "guided-home-"));
   try {
-    const dry = scripted("2", "n", "n", "n", "n", "n");
+    const dry = scripted("2", "n", "n", "n");
     const dryOut = sink();
     assert.equal(await main(["--dry-run"], { ask: dry.ask, homeDir: home, stdout: dryOut, stderr: sink(), env: {} }), 2);
     assert.match(dryOut.text, /What would you like to audit/);
@@ -888,7 +888,7 @@ test("the guided start checks the key before the first menu and says how to set 
 test("own session: choosing none ends with a message and exit 0", async () => {
   const home = listingHome();
   try {
-    const { ask } = scripted("2", "y", "n", "n", "n", "n", "q");
+    const { ask } = scripted("2", "y", "n", "n", "q");
     const stdout = sink();
     const stderr = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr, env: {} });
@@ -903,7 +903,7 @@ test("own session: choosing none ends with a message and exit 0", async () => {
 test("own session: no sessions found ends with a guided message, not the usage error", async () => {
   const home = mkdtempSync(join(tmpdir(), "guided-home-"));
   try {
-    const { ask } = scripted("2", "y", "y", "y", "y", "y");
+    const { ask } = scripted("2", "y", "y", "y");
     const stdout = sink();
     const stderr = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr, env: {} });
@@ -927,15 +927,15 @@ test("own session: past the first 20 with m, and an invalid answer is asked agai
     }
     // Own sessions, OMP only, an invalid answer, more, then #22 (the smallest);
     // its cwd is not a repository here, so no repository.
-    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "abc", "m", "22", "");
+    const { ask, asked } = scripted("2", "y", "n", "n", "abc", "m", "22", "");
     const stdout = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.equal(asked[6], "22 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 2, or q to quit: ");
+    assert.equal(asked[4], "22 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 2, or q to quit: ");
     assert.match(stdout.text, /Please answer a number from 1 to 20, or m or q\./);
     assert.match(stdout.text, /… 2 smaller session\(s\) not shown yet/);
     assert.match(stdout.text, /^ +22\. .* s01 /m);
-    assert.equal(asked[8], "22 sessions found, showing all 22. Type a number (1-22) to audit that session, or q to quit: ");
+    assert.equal(asked[6], "22 sessions found, showing all 22. Type a number (1-22) to audit that session, or q to quit: ");
     assert.match(stdout.text, /Auditing: 2026-\d\d-\d\d  OMP  s01\n/);
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -947,7 +947,7 @@ test("own session: the current directory is used when the session's cwd is not h
   const { basename } = await import("node:path");
   const home = homeWithSession(`/Users/you/elsewhere/${basename(repo)}`, ["fix it", `[main ${head.slice(0, 7)}] done`]);
   try {
-    const { ask } = scripted("2", "y", "n", "n", "n", "n", "1", "");
+    const { ask } = scripted("2", "y", "n", "n", "1", "");
     const stdout = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, cwd: repo, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
@@ -969,7 +969,7 @@ test("own session: a session that made the repository's first commit says there 
   execFileSync("git", ["-C", repo, "-c", "commit.gpgsign=false", "commit", "-qm", "feat: first"], { env });
   const home = homeWithSession(repo, ["start a project", "made the first commit"]);
   try {
-    const { ask } = scripted("2", "y", "n", "n", "n", "n", "1", "");
+    const { ask } = scripted("2", "y", "n", "n", "1", "");
     const stdout = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
@@ -1057,7 +1057,7 @@ test("own session: Continue? has no default, so only a typed y sends", async () 
 test("own session: Audit which session? has no default, an empty answer asks again", async () => {
   const home = homeWithSession("/Users/you/work/none", ["fix it"]);
   try {
-    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "", "", "q");
+    const { ask, asked } = scripted("2", "y", "n", "n", "", "", "q");
     const stdout = sink();
     const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
@@ -1077,7 +1077,7 @@ test("own session: commit subjects and paths shown before the audit are redacted
   const { repo, head } = gitRepo({ headSubject: `feat: use ${key} for now` });
   const home = homeWithSession(repo, ["fix it", `Committed: [main ${head.slice(0, 7)}] done`]);
   try {
-    const { ask } = scripted("2", "y", "n", "n", "n", "n", "1", "");
+    const { ask } = scripted("2", "y", "n", "n", "1", "");
     const stdout = sink();
     const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
@@ -1117,12 +1117,12 @@ test("own session: a working directory with no commits yet is reported and the r
   const home = homeWithSession(repo, ["start a project"]);
   try {
     // The session number, then "none" at the repository question.
-    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "1", "none");
+    const { ask, asked } = scripted("2", "y", "n", "n", "1", "none");
     const stdout = sink();
     const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
     assert.match(stdout.text, /Repository  none found  \(.*guided-unborn-.* has no commits yet\)/);
-    assert.match(asked[7], /Repository path, or none \[none\]/);
+    assert.match(asked[5], /Repository path, or none \[none\]/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });

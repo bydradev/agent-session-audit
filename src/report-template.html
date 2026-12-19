@@ -203,6 +203,7 @@ table.kv td:first-child { color: var(--ink-2); }
   "generatedAt": "2026-12-18T05:20:10Z",
   "tool": { "name": "agent-session-audit", "version": "0.2.0" },
   "model": "subq-savant-1.4",
+  "effort": "high",
   "contextLimit": 4000000,
   "source": { "cli": "OMP", "repository": "recall fixture (invented)", "files": 2 },
   "session": { "files": 2, "events": 58625, "repeatedOutputs": 0, "bytesTotal": 29200000, "bytesKept": 12731844, "bytesStructure": 5120000, "bytesToolDetails": 0, "bytesProviderCopy": 0, "bytesMetadata": 4750000, "bytesReasoning": 6598156, "bytesBinary": 0, "bytesRepeated": 0, "bytesNarrowed": 0 },
@@ -648,7 +649,8 @@ table.kv td:first-child { color: var(--ink-2); }
       h("dl", {}, [
         ["Session", (src.cli || "") + (src.repository ? ", " + src.repository : "")],
         ["Model", D.model || ""]
-      ].concat(narrowings().length ? [["Narrowed", narrowings().map(function (n) { return n.flag; }).join(", ")]] : [])
+      // DEFAULT_EFFORT and effortLabel in src/subq.mjs (the page cannot import); keep them in step.
+      ].concat(D.effort ? [["Effort", D.effort === "high" ? "high (default)" : String(D.effort)]] : []).concat(narrowings().length ? [["Narrowed", narrowings().map(function (n) { return n.flag; }).join(", ")]] : [])
        .concat((D.runs || 1) > 1 ? [["Runs", D.runs + " per context size, merged"]] : []).concat([
         ["Generated", (D.generatedAt || "").replace("T", " ").replace(/:\d\d(\.\d+)?Z$/, " UTC")]
       ]).map(function (r) { return h("div", {}, [h("dt", { text: r[0] }), h("dd", { text: r[1] })]); }))

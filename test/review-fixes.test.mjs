@@ -45,10 +45,13 @@ const VIA_OUTPUT = { ...VIA_COMMAND, evidence: [{ event_id: "E000004", quote: "R
 // `answers[n]` is the n-th reply: { findings, completion } or { raw }.
 async function fakeSubq(answers) {
   const requests = [];
+  // The request bodies exactly as sent, for the byte-level golden below.
+  const raws = [];
   const server = createServer((request, response) => {
     let raw = "";
     request.on("data", (chunk) => (raw += chunk));
     request.on("end", () => {
+      raws.push(raw);
       requests.push(JSON.parse(raw));
       const answer = answers[Math.min(requests.length, answers.length) - 1];
       const id = `resp_${requests.length}`;
@@ -64,6 +67,7 @@ async function fakeSubq(answers) {
   return {
     baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
     requests,
+    raws,
     close: () => {
       server.closeAllConnections();
       server.close();
@@ -86,7 +90,7 @@ async function audit(answers, args = [FIXTURE], io = {}) {
       ...io,
     });
     const read = (name) => readFileSync(join(out, name), "utf8");
-    return { code, stdout: stdout.text, stderr: stderr.text, requests: subq.requests, json: JSON.parse(read("audit.json")), markdown: read("audit.md"), html: read("audit.html"), progress };
+    return { code, stdout: stdout.text, stderr: stderr.text, requests: subq.requests, raws: subq.raws, json: JSON.parse(read("audit.json")), markdown: read("audit.md"), html: read("audit.html"), progress };
   } finally {
     subq.close();
     rmSync(out, { recursive: true, force: true });
@@ -217,6 +221,19 @@ test("the first attempt's request body is unchanged (golden)", { timeout: 20_000
   const body = JSON.stringify(run.requests[0].messages);
   assert.equal(createHash("sha256").update(body).digest("hex"), GOLDEN_FIRST_REQUEST_SHA256);
   assert.doesNotMatch(body, /Task \(repeated\)/);
+});
+
+// The whole first request body of a default run (no --effort), byte for byte:
+// model, messages, max_tokens, reasoning_effort "high", response_format and
+// stream options. Computed with main at 752020b (before the effort was shown)
+// on the same input, so showing the effort changed nothing that is sent.
+const GOLDEN_FIRST_BODY_SHA256 = "2063e2d3cb197aaa6b6a9096312e86f55249acf0ace667f3634bfd58ba2af6ce";
+
+test("a default run's first request body is byte-identical to before (golden)", { timeout: 20_000 }, async () => {
+  const run = await audit([{ findings: [VIA_OUTPUT] }]);
+  const body = run.raws[0];
+  assert.equal(JSON.parse(body).reasoning_effort, "high");
+  assert.equal(createHash("sha256").update(body).digest("hex"), GOLDEN_FIRST_BODY_SHA256);
 });
 
 test("a --head that is not in the repository is a clean error with the fetch hint", { timeout: 20_000 }, async () => {

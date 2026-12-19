@@ -3,6 +3,7 @@
 // the packer removed.
 
 import { redactText } from "./redact.mjs";
+import { effortLabel } from "./subq.mjs";
 import { bySeverity } from "./schema.mjs";
 import { findingKey, MATCHING_RULE, uniqueKeys } from "./compare.mjs";
 
@@ -267,6 +268,7 @@ export function buildReport(input) {
   lines.push("| | |", "| --- | --- |");
   lines.push(`| Generated | ${generatedAt} |`);
   lines.push(`| Model | \`${input.model}\` at ${input.baseUrl} |`);
+  if (input.effort) lines.push(`| Effort | ${effortLabel(input.effort)} |`);
   if (input.source?.cli) {
     lines.push(`| Source | ${input.source.cli}${input.source.repository ? `, ${escapeCell(input.source.repository)}` : ""} |`);
   }
@@ -428,6 +430,8 @@ export function buildReport(input) {
       generatedAt,
       tool: { name: "agent-session-audit", version: input.version ?? "0.1.0" },
       model: input.model,
+      // The reasoning effort asked for (--effort): "low", "high" or "max".
+      effort: input.effort ?? null,
       baseUrl: input.baseUrl,
       contextLimit: input.contextLimit ?? null,
       source: input.source ?? null,

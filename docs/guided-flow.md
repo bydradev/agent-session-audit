@@ -8,7 +8,7 @@ It requires Node.js 20+ and a SubQ API key in `SUBQ_API_KEY`; the demo also need
 
 **A demo session.** Choose quick (about 20K tokens, about 1 minute) or large (about 3.2M tokens with the 1M and 200K comparison, about 4 minutes). The invented session, its repository and its two commits are generated in a fresh temporary directory every time, the audit uses that repository and those commits itself, and the directory is removed afterwards unless you choose to keep it.
 
-**One of my own agent sessions.** It asks per CLI before searching that CLI's session folder, then lists the sessions largest first, 20 at a time, and asks "57 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 20, or q to quit:".
+**One of my own agent sessions.** It asks, for each CLI it can read (OMP, Claude Code, Codex), before searching that CLI's session folder, says that OpenCode and Antigravity sessions are not supported yet, then lists the sessions largest first, 20 at a time, and asks "57 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 20, or q to quit:".
 
 Under a header row, each row has the date, repository, the estimated size of one request and whether it fits the 4M limit (`fits`, `may not fit` when it is close or too large to estimate, `over`), with a mark (and, on a colour terminal, a coloured size) on those over 1M tokens, which is where reading the whole session matters. The sizes come from reading the listed transcripts with the same parsers the audit uses, before the rules and the diff are added; the exact figure is shown before anything is sent.
 
@@ -45,7 +45,7 @@ While it runs, each Savant call gets a line with its elapsed time (a ticking lin
 
 A cut's request is a little larger than its budget: the budget counts the events only, and the request adds the rules, the diff and each event's header.
 
-When it finishes it prints a summary you can read without the report: the findings by type with their severity, how many findings each context size found (as small bars, when the comparison ran), each finding in one or two lines with how far apart its cited events are in the request (shown from 1K tokens apart), the two token figures, the time and the cost. Below that, dimmed, it lists what was read and sent (session files and bytes, redactions, the packed request, rules and diff). Then it asks "Open the report in your browser?" and whether to save Markdown, JSON, both or nothing.
+When it finishes it prints a summary you can read without the report: the findings by type with their severity, how many findings each context size found (as small bars, when the comparison ran), each finding in one or two lines with how far apart its cited events are in the request (shown from 1K tokens apart), the two token figures, the time, the cost and the reasoning effort. Below that, dimmed, it lists what was read and sent (session files and bytes, redactions, the packed request, rules and diff). Then it asks "Open the report in your browser?" and whether to save Markdown, JSON, both or nothing.
 
 ## The two token figures
 
@@ -56,15 +56,15 @@ On the terminal both are labelled wherever they appear: the request preview, the
 
 ## Finding a session
 
-With no session arguments on a terminal, choosing your own session asks, per CLI (OMP, Claude Code, Codex, OpenCode, Antigravity), whether to search that CLI's session folder. It finds sessions from file metadata, then reads the rows on screen to estimate their size. Nothing is searched without a yes, and a CLI without a transcript parser is listed as `not yet supported`.
+With no session arguments on a terminal, choosing your own session asks, for each CLI with a transcript parser (OMP, Claude Code, Codex), whether to search that CLI's session folder. Nothing is searched without a yes. After the list of what was found it prints one line: "OpenCode and Antigravity sessions are not supported yet." It finds sessions from file metadata, then reads the rows on screen to estimate their size.
 
 Only those rows are read (a progress line appears when that takes more than a second); a session over 256 MiB is not read and gets a rough size from its file size, marked `~`. An invalid answer is asked again with the valid ones, `q` ends without auditing (exit 0), and finding no sessions ends with a message saying what to try instead.
 
-`--search <cli,...|all>` answers the per-CLI questions from the command line; on a terminal the rest is the same as the guided start (pick a session, then confirm or change its repository, base and head); without a terminal it still prints how many sessions each CLI has, but shows no session table, reads no transcript for a size estimate, and audits the newest session, as before.
+`--search <cli,...|all>` answers the per-CLI questions from the command line. `all` means OMP, Claude Code and Codex; naming `opencode` or `antigravity` prints the same one line and searches the supported CLIs named (none named: it ends as when no sessions are found). On a terminal the rest is the same as the guided start (pick a session, then confirm or change its repository, base and head); without a terminal it still prints how many sessions each CLI has, but shows no session table, reads no transcript for a size estimate, and audits the newest session, as before.
 
 ## The request preview and the token line
 
-Before anything is sent the CLI shows the request (files, events, how many calls, rules, diff) and asks to continue; `--yes` skips that. Without a terminal nothing is asked, so the request is sent without a confirmation even without `--yes`.
+Before anything is sent the CLI shows the request (files, events, the reasoning effort, how many calls, rules, diff) and asks to continue; `--yes` skips that. Without a terminal nothing is asked, so the request is sent without a confirmation even without `--yes`.
 
 The token line leads with the expected total across the planned calls (the whole session and each comparison cut, times `--runs`), then a rough figure if every call needs a repair call (input only; a guide, not a maximum, since a repair prompt's size depends on the quotes it checks), then the size of one request against the limit, then the upper bound if Savant answers without reviewing: up to 5 attempts per read, so up to five times the audit requests and their input tokens.
 
@@ -93,4 +93,4 @@ From a clone, `node bin/agent-session-audit.mjs` takes the same arguments. Witho
 
 Add `--compare` for the 1M/200K comparison (largest cut first), `--runs N` to repeat every arm and merge the findings, `--dry-run` to parse and pack without calling Savant, `--keep-demo` to keep the generated demo files, `--quiet` for the one-line summary only, and `--help` for every flag. Colour is used only on a terminal and never when `NO_COLOR` is set.
 
-`--effort <low|high|max>` sets the reasoning effort Savant is asked for (`reasoning_effort` in the request; default `high`). The published results in the README were measured at `high`, apart from two `max` calls on one real session, which both answered at once (see the README's [Savant often answers without reviewing](../README.md#savant-often-answers-without-reviewing)); `max` has not been measured on the recall fixtures.
+`--effort <low|high|max>` sets the reasoning effort Savant is asked for (`reasoning_effort` in the request; default `high`). It applies to the guided start too. The request preview shows it as `Effort: high (default)` (or `Effort: max`), and so do the summary, the HTML report's header next to the model and the Markdown report's facts table; `audit.json` records the level as `effort`. The published results in the README were measured at `high`, apart from two `max` calls on one real session, which both answered at once (see the README's [Savant often answers without reviewing](../README.md#savant-often-answers-without-reviewing)); `max` has not been measured on the recall fixtures.

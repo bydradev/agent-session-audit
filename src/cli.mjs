@@ -7,6 +7,7 @@ import { createPrompter } from "./interactive.mjs";
 import { searchSessions } from "./search.mjs";
 import { runDemo, runGuided, runOwnSession } from "./guided.mjs";
 import { createProgress } from "./terminal.mjs";
+import { DEFAULT_EFFORT } from "./subq.mjs";
 
 export const USAGE = `Usage: agent-session-audit [options] [<session-file-or-dir>...]
 
@@ -25,7 +26,8 @@ Inputs
                            a fresh temporary directory and removed afterwards.
   --keep-demo              Keep the generated demo files.
   --search <cli,...|all>   Search these CLIs' session folders instead (omp,
-                           claude, codex, opencode, antigravity; all = every CLI).
+                           claude, codex; all = these three). OpenCode and
+                           Antigravity sessions are not supported yet.
   --repo <path>            Repository to read agent rules and the diff from.
   --base <rev>             Base commit for the diff (with --head).
   --head <rev>             Head commit for the diff.
@@ -93,7 +95,7 @@ const OPTIONS = {
   runs: { type: "string", default: "1" },
   "no-repair": { type: "boolean", default: false },
   timeout: { type: "string", default: "1800" },
-  effort: { type: "string", default: "high" },
+  effort: { type: "string", default: DEFAULT_EFFORT },
   search: { type: "string" },
   demo: { type: "string" },
   "keep-demo": { type: "boolean", default: false },

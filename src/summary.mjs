@@ -7,6 +7,7 @@
 import os from "node:os";
 import { redactText } from "./redact.mjs";
 import { bySeverity } from "./schema.mjs";
+import { effortLabel } from "./subq.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
 import { cleanText, createStyle, formatDuration, formatNumber, padVisible, shortTokens } from "./terminal.mjs";
 
@@ -151,6 +152,7 @@ export function summaryText({
   usage,
   costUSD = 0,
   durationMs = 0,
+  effort,
   stream,
   env = process.env,
   reviewed = true,
@@ -261,6 +263,7 @@ export function summaryText({
   out.push(`           ${padVisible(measured ? formatNumber(measured) : "-", 11)} ${TOKEN_LABELS.measured}${measured ? "" : " (not reported)"}`);
   out.push(`  ${style.bold("Time")}     ${formatDuration(durationMs)}`);
   out.push(`  ${style.bold("Cost")}     $${costUSD.toFixed(2)}`);
+  if (effort) out.push(`  ${style.bold("Effort")}   ${effortLabel(effort)}`);
   out.push("");
   return out.join("\n");
 }
