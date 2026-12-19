@@ -89,6 +89,7 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
             source,
             file,
             recordIndex,
+            callId: block.id,
           }),
         );
         break;
@@ -104,6 +105,7 @@ export function parseRecord(record, { file, source, recordIndex } = {}) {
             source,
             file,
             recordIndex,
+            callId: block.toolCallId,
           }),
         );
         break;
@@ -202,7 +204,7 @@ export function deriveCommand(toolName, args) {
   }
 }
 
-function makeEvent({ role, kind, tool, command, text, timestamp, source, file, recordIndex }) {
+function makeEvent({ role, kind, tool, command, text, timestamp, source, file, recordIndex, callId }) {
   const event = { role, kind };
   if (tool !== undefined) event.tool = tool;
   if (command !== undefined) event.command = command;
@@ -211,6 +213,9 @@ function makeEvent({ role, kind, tool, command, text, timestamp, source, file, r
   event.source = source;
   event.file = file;
   event.recordIndex = recordIndex;
+  // Internal link between a tool call and its output (the evidence check
+  // uses it); never packed or reported.
+  if (typeof callId === "string" && callId !== "") event.callId = callId;
   return event;
 }
 
