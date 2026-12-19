@@ -69,8 +69,8 @@ Output
                            What to save after the audit (default: ask; both
                            without a terminal). --out implies both.
   --quiet                  Print the summary line instead of the full summary
-                           (the demo's generating line and the report line
-                           still print).
+                           (prompts, the request preview, the demo's
+                           generating line and the report lines still print).
   --verbose                Print per-stage statistics.
   --help                   Show this help.
 

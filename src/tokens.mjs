@@ -11,7 +11,8 @@ export function byteLength(text) {
 
 /**
  * Estimate tokens as ceil(bytes / 4 * 1.25). Despite the factor this is not a
- * safety margin: it runs about 8% under the API's measured count. Computed as ceil(bytes * 5 / 16) to avoid
+ * safety margin: on the recall fixtures it runs about 8% under the API's
+ * measured count. Computed as ceil(bytes * 5 / 16) to avoid
  * floating-point drift.
  * @param {string | number} input a string or a byte count
  * @returns {number}

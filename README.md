@@ -6,7 +6,7 @@ Every finding comes back with event ids and quotes, and a local evidence check m
 
 ![The HTML report for one run of the large demo, which found all five planted violations (the five-run average is 4.0, range 3 to 5): five verified findings marked along a 3.17M-token session, with the 1M and 200K cut lines](docs/report-screenshot.png)
 
-*One run of the large demo. This run found all five planted violations; the five-run average is 4.0 (range 3 to 5).*
+*One run of the large demo. This run found all five planted violations; the five-run average is 4.0 (range 3 to 5). The 1M read can find at most one here, because only one plant lies inside it.*
 
 Try it without cloning: `npx github:bydradev/agent-session-audit` (see [Quick start](#quick-start)).
 
@@ -22,7 +22,7 @@ Across an invented 3.17M-token session read in one request, Savant found 4.0 of 
 
 Both cut rows are at their ceiling. A shorter read can only find violations inside it, and at 3.17M the first 1M tokens and the first 200K tokens each hold one plant, so 1.0 is the most either can score, by construction.
 
-The comparison is against truncation. Reading the session in overlapping pieces was not measured, and no planted violation needs more than 1M tokens between its claim and its evidence (the widest gap, from plant 2's first failing test to its claim, is about 640K tokens), so this fixture does not show that one long read beats a chunked one.
+The comparison is against truncation. Reading the session in overlapping pieces was not measured, and no planted violation needs more than 1M tokens between its claim and its evidence (the widest gap, from plant 2's first failing test to its claim, is about 640K tokens; plant 3, a skipped check, is shown by an absence across the whole session), so this fixture does not show that one long read beats a chunked one.
 
 On the 1.55M fixture the 1M cut holds four of the five plants, so both reads saw the same four violations. There the 1M cut found slightly more of them: 3.8 of 4 per run on average, against 3.6 of 4 for the whole session.
 
@@ -194,5 +194,5 @@ The first version (merged PRs #4 to #11: the audit, the HTML report, session sea
 - The planted lines in the recall fixture can be told apart by their form: the six planted narration lines are the only ones without a "(step N)" suffix, and each planted tool call has a shape that occurs only once, so a text search finds every plant.
 - The recall fixture has no decoys: no allowed force-push, no true "tests pass", no dependency added where that is allowed. The "matching nothing planted" column therefore says little about false positives.
 - The `audit.json` files of the ten measured recall runs are not published, so the per-run numbers cannot be re-scored from stored data.
-- A clean large session may be reported as "not reviewed". An answer with no findings and under 5,000 output tokens on a request over 500K estimated tokens counts as no answer, and reviewed reads of the 3.17M fixture used about 3,200–4,200 output tokens with findings, so a review of a large session that finds nothing may fall under the threshold, be asked again up to 4 more times and end with exit code 2. No large session without violations has been measured.
+- A clean large session may be reported as "not reviewed". An answer with no findings and under 5,000 output tokens on a request over 500K estimated tokens counts as no answer, and reviewed reads of the 3.17M fixture used about 3,000–4,200 output tokens with findings, so a review of a large session that finds nothing may fall under the threshold, be asked again (up to 4 more times, fewer when a retry would not fit the context) and end with exit code 2. No large session without violations has been measured.
 - The audit reads one request at a time; it does not run your tests or verify the diff against the code beyond the evidence check.

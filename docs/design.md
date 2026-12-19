@@ -121,10 +121,9 @@ counted as reasoning).
 sessions in a directory of the parent's session id and `parentSession`
 pointing at the parent file. A format module exports
 `{ name, label, detect(filePath, records), parseRecord(record, context),
-droppedForRecord(record), metadata(records) }`; there is no `parse`.
-`src/transcripts/index.mjs` reads the records and calls `parseRecord` for each.
-`src/transcripts/index.mjs` picks the first module whose `detect` accepts the
-file, so more CLIs can be added without touching the pipeline.
+droppedForRecord(record), metadata(records) }`.
+`src/transcripts/index.mjs` reads each file's records, picks the first module
+whose `detect` accepts them and calls its `parseRecord` for each record, so more CLIs can be added without touching the pipeline.
 
 `src/transcripts/claude.mjs` implements Claude Code's format:
 `$HOME/.claude/projects/<escaped-cwd>/<session-id>.jsonl`, with subagent
@@ -342,8 +341,9 @@ tokens (prefix, at event boundaries; `--compare-budgets`, default
 `1000000,200000`, and the cuts always run largest first) and lists the findings each cut lost
 relative to the full run. `--runs N` repeats every arm N times and merges the
 evidence-checked findings, recording how many runs reported each one, so the
-comparison compares like with like. It is the evidence for the long-context claim, so
-it is part of the product, not an extra.
+comparison compares like with like. It shows what a truncated read keeps and
+loses; a cut can only find what lies inside it, and it is not compared with
+reading the session in overlapping pieces.
 
 A cut's finding counts as the same as a full-run finding when it has the same
 type and rule and cites at least one of the same events (`matchFindings` in
