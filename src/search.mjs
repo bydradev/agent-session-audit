@@ -214,6 +214,25 @@ export function estimateRuns(runs, { maxContext = 4_000_000, stdout = null, now 
   return runs;
 }
 
+/**
+ * The lead session of a run on its own, sized from the lead file alone (its
+ * bytes too, so a rough size never counts the subagent files), as
+ * --lead-only would send it.
+ */
+export function leadOnlyRun(run, { maxContext = 4_000_000 } = {}) {
+  let bytes = 0;
+  try {
+    bytes = statSync(run.lead).size;
+  } catch {
+    // An unreadable lead gets a rough size of 0; the audit reports the error.
+  }
+  const fileTokens = estimateTokens(bytes);
+  return estimateRun(
+    { ...run, children: [], bytes, fileTokens, tokens: fileTokens, estimated: null, clues: undefined, transcriptTokens: undefined },
+    { maxContext },
+  );
+}
+
 export function estimateRun(run, { maxContext = 4_000_000 } = {}) {
   const limit = maxContext - OUTPUT_RESERVE;
   if (run.bytes <= PARSE_LIMIT_BYTES) {

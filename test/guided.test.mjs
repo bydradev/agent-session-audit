@@ -396,7 +396,7 @@ test("formatRuns prints only the footnotes that apply to the rows on the page", 
   assert.doesNotMatch(later, /may not fit:/);
 });
 
-function gitRepo({ headSubject = "feat: the session's work" } = {}) {
+function gitRepo({ headSubject = "feat: the session's work", agents = "Run the tests.\n" } = {}) {
   const repo = mkdtempSync(join(tmpdir(), "guided-repo-"));
   const env = {
     ...process.env,
@@ -413,7 +413,7 @@ function gitRepo({ headSubject = "feat: the session's work" } = {}) {
       env: date ? { ...env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : env,
     }).trim();
   git(["init", "-q", "--initial-branch=main"]);
-  writeFileSync(join(repo, "AGENTS.md"), "Run the tests.\n");
+  writeFileSync(join(repo, "AGENTS.md"), agents);
   git(["add", "."]);
   git(["commit", "-qm", "chore: start"], "2026-03-01T09:00:00Z");
   const base = git(["rev-parse", "HEAD"]);
@@ -523,12 +523,12 @@ test("own session: no comparison question for a session no cut would shorten, wi
   }
 });
 
-function homeWithSubagent(leadText, childText) {
+function homeWithSubagent(leadText, childText, { cwd = "/Users/you/work/none", leadTexts = [leadText, "ok"] } = {}) {
   const home = mkdtempSync(join(tmpdir(), "guided-home-"));
   const project = join(home, ".omp", "agent", "sessions", "-work-proj");
   mkdirSync(join(project, "lead1"), { recursive: true });
-  writeFileSync(join(project, "2026-03-01T10-00-00-000Z_lead1.jsonl"), ompSession("/Users/you/work/none", [leadText, "ok"]));
-  writeFileSync(join(project, "lead1", "child.jsonl"), ompSession("/Users/you/work/none", [childText, "done"]));
+  writeFileSync(join(project, "2026-03-01T10-00-00-000Z_lead1.jsonl"), ompSession(cwd, leadTexts));
+  writeFileSync(join(project, "lead1", "child.jsonl"), ompSession(cwd, [childText, "done"]));
   return home;
 }
 
@@ -564,7 +564,7 @@ test("own session over the limit: it offers the lead session alone with its size
       homeDir: home, stdout: sink(), stderr, env: KEY_ENV,
     });
     assert.equal(quitCode, 2);
-    assert.match(stderr.text, /exceeds the 200,000 token context limit\. Narrow the session and retry:\n  --window <base>\.\.<head>.*\n  --lead-only/);
+    assert.match(stderr.text, /over the 200,000 token context limit\. Narrow the session and retry:\n  --window <base>\.\.<head>.*\n  --lead-only/);
     assert.ok(!quit.some((question) => /Continue\?/.test(question)));
     assert.equal(subq.requests.length, 0);
   } finally {
@@ -588,6 +588,86 @@ test("own session over the limit: no offer when the lead alone is still over it"
     assert.match(stdout.text, /The lead session alone is [\d.]+K tokens, still over the limit\./);
     assert.ok(!asked.some((question) => /Audit the lead session only/.test(question)));
     assert.match(stderr.text, /--lead-only/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session over the limit by the listing: n at the lead-only offer quits at once, even when redaction would make it fit", { timeout: 20_000 }, async () => {
+  // The subagent is long API keys: about 188K tokens as listed, a few K once redacted.
+  const keys = Array.from({ length: 1_150 }, (_, index) => `sk-${String(index).padStart(4, "0")}${"a".repeat(500)}`).join(" ");
+  const home = homeWithSubagent("fix it", keys);
+  try {
+    const asked = [];
+    const stderr = sink();
+    const code = await main(["--max-context", "200000", "--format", "none"], {
+      isTTY: true,
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "n"][asked.length - 1] ?? ""),
+      homeDir: home, stdout: sink(), stderr, env: KEY_ENV,
+    });
+    assert.equal(code, 2);
+    assert.ok(asked.some((question) => /Audit the lead session only/.test(question)));
+    assert.ok(!asked.some((question) => /Continue\?|Also compare/.test(question)), asked.join(" | "));
+    assert.match(stderr.text, /--window <base>\.\.<head>.*\n  --lead-only/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session over the limit only once the rules are added: the compare answer carries into the lead-only retry", { timeout: 20_000 }, async () => {
+  // About 44K tokens of rules, a 70K-token lead and a 60K-token subagent:
+  // listed, the session fits a 200,000 limit; packed with the rules it does not.
+  const { repo, head } = gitRepo({ agents: `${"Rule. ".repeat(23_500)}\n` });
+  const home = homeWithSubagent(null, "c".repeat(192_000), { cwd: repo, leadTexts: ["l".repeat(224_000), `Committed: [main ${head.slice(0, 7)}] done`] });
+  try {
+    const asked = [];
+    const stdout = sink();
+    const code = await main(["--max-context", "200000", "--compare-budgets", "50000", "--format", "none"], {
+      isTTY: true,
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "y", "y", "n"][asked.length - 1] ?? ""),
+      homeDir: home, cwd: repo, stdout, stderr: sink(), env: KEY_ENV,
+    });
+    assert.equal(code, 0, stdout.text);
+    assert.equal(asked.filter((question) => /Also compare/.test(question)).length, 1, asked.join(" | "));
+    assert.ok(asked.findIndex((question) => /Also compare/.test(question)) < asked.findIndex((question) => /Audit the lead session only/.test(question)));
+    assert.match(asked.at(-1), /^Continue\?/);
+    assert.match(stdout.text, /Requests: 2 \(the whole session, then cut to 50K\)/);
+    assert.match(stdout.text, /Files: +1 transcript file\n/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("with --lead-only the compare question goes by the lead's size, not the whole run's", { timeout: 20_000 }, async () => {
+  const home = homeWithSubagent("fix it", "y".repeat(900_000));
+  try {
+    const asked = [];
+    const stdout = sink();
+    const code = await main(["--lead-only", "--format", "none"], {
+      isTTY: true,
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "n"][asked.length - 1] ?? ""),
+      homeDir: home, stdout, stderr: sink(), env: KEY_ENV,
+    });
+    assert.equal(code, 0, stdout.text);
+    assert.ok(!asked.some((question) => /Also compare/.test(question)), asked.join(" | "));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("leadOnlyRun sizes the lead file alone, bytes included, so a rough size never counts the subagents", async () => {
+  const { leadOnlyRun } = await import("../src/search.mjs");
+  const home = homeWithSubagent("fix it", "y".repeat(600_000));
+  try {
+    const project = join(home, ".omp", "agent", "sessions", "-work-proj");
+    const lead = join(project, "2026-03-01T10-00-00-000Z_lead1.jsonl");
+    const run = { lead, children: [{ path: join(project, "lead1", "child.jsonl") }], bytes: 400 * 1024 * 1024, fileTokens: 130_000_000, tokens: 130_000_000, estimated: "rough", fit: "may not fit" };
+    const alone = leadOnlyRun(run, { maxContext: 200_000 });
+    assert.equal(alone.children.length, 0);
+    assert.ok(alone.bytes < 2_000, String(alone.bytes));
+    assert.equal(alone.estimated, "parsed");
+    assert.equal(alone.fit, "fits");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

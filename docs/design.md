@@ -561,8 +561,14 @@ flow does not stop at the packer's message: when the session has subagent
 files it shows the lead session's own size and fit and asks "Audit the lead
 session only? n quits. [y/n]" (`offerLeadOnly` in `src/guided.mjs`). Yes
 goes on as with `--lead-only` (compare question, preview, "Continue?"); n
-stops with the packer's message (the `--window` and `--lead-only` flags) and
-exit 2, as before. When the lead alone is still over the limit it says so
+stops there, without preparing the audit, with the `--window` and
+`--lead-only` flags and exit 2, as before. The lead is sized from its own
+file (`leadOnlyRun` in `src/search.mjs`), never from the whole run's bytes.
+When the run goes over only once the rules and the diff are packed, the
+compare question has already been asked; the lead-only retry keeps that
+answer (with only the cuts the lead is still larger than) and does not ask
+again. With `--lead-only` the compare question goes by the lead's size; with
+`--window` the window is not known yet, so it says "up to". When the lead alone is still over the limit it says so
 and stops the same way without asking. Outside the guided flow the message
 is unchanged.
 
