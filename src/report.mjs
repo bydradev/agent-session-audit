@@ -3,6 +3,7 @@
 // the packer removed.
 
 import { redactText } from "./redact.mjs";
+import { bySeverity } from "./schema.mjs";
 import { findingKey, MATCHING_RULE, uniqueKeys } from "./compare.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
@@ -314,9 +315,8 @@ export function buildReport(input) {
   } else if (verified.length === 0) {
     lines.push("No verified findings.", "");
   } else {
-    // Most severe first, as on the page; the sort is stable within a severity.
-    const rank = (finding) => ((["blocking", "major", "minor"].indexOf(finding.severity) + 1) || 4);
-    [...verified].sort((a, b) => rank(a) - rank(b)).forEach((finding, index) => {
+    // Most severe first, as on the page and in the terminal.
+    [...verified].sort(bySeverity).forEach((finding, index) => {
       const seen = finding.run_count > 1 ? `, seen in ${finding.run_count} runs` : "";
       lines.push(`### ${index + 1}. ${finding.type} (${finding.severity}${seen})`, "");
       lines.push(`**Rule or claim:** ${finding.rule}`, "");

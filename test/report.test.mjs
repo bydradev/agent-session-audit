@@ -365,3 +365,9 @@ test("the terminal gets the byte accounting as short lines, one fact each", () =
   assert.match(sessionBytesLines({ ...all, bytesOvercounted: 5 }).at(-1), /exceed the total by 5 bytes/);
   assert.deepEqual(sessionBytesLines({}), []);
 });
+
+test("bySeverity puts blocking, major, minor, then unknown severities first to last, stably", async () => {
+  const { bySeverity } = await import("../src/schema.mjs");
+  const list = [{ severity: "minor", n: 1 }, { severity: "odd", n: 2 }, { severity: "blocking", n: 3 }, { finding: { severity: "major" }, n: 4 }, { severity: "minor", n: 5 }];
+  assert.deepEqual([...list].sort(bySeverity).map((entry) => entry.n), [3, 4, 1, 5, 2]);
+});

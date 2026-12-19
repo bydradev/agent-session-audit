@@ -6,6 +6,7 @@
 
 import os from "node:os";
 import { redactText } from "./redact.mjs";
+import { bySeverity } from "./schema.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
 import { cleanText, createStyle, formatDuration, formatNumber, padVisible, shortTokens } from "./terminal.mjs";
 
@@ -16,7 +17,6 @@ export const TOKEN_LABELS = Object.freeze({
 });
 
 const TYPE_ORDER = ["rule_break", "overstated_claim", "skipped_check"];
-const SEVERITY_ORDER = ["blocking", "major", "minor"];
 const MAX_LISTED = 10;
 
 /** Said instead of any findings count when no attempt was reviewed. */
@@ -181,7 +181,7 @@ export function summaryText({
         if (finding.type === type) severities[finding.severity] = (severities[finding.severity] ?? 0) + 1;
       }
       const detail = Object.keys(severities)
-        .sort((a, b) => (SEVERITY_ORDER.indexOf(a) + 1 || 99) - (SEVERITY_ORDER.indexOf(b) + 1 || 99))
+        .sort((a, b) => bySeverity({ severity: a }, { severity: b }))
         .map((severity) => style.severity(severity, `${severities[severity]} ${severity}`))
         .join(", ");
       out.push(`    ${type.padEnd(18)} ${String(counts[type]).padStart(3)}   ${detail}`);
@@ -233,7 +233,8 @@ export function summaryText({
     const offsets = eventTokenOffsets(events, packed);
     out.push("");
     out.push(`  ${style.bold("Findings")}`);
-    verified.slice(0, MAX_LISTED).forEach((item, index) => {
+    // Most severe first, numbered as in the HTML and Markdown reports.
+    [...verified].sort(bySeverity).slice(0, MAX_LISTED).forEach((item, index) => {
       const finding = item.finding ?? item;
       const rule = shorten(safe(finding.rule ?? finding.explanation ?? ""), 96);
       const number = `${index + 1}.`.padStart(4);

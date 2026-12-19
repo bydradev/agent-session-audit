@@ -262,6 +262,7 @@ table.kv td:first-child { color: var(--ink-2); }
   var TYPES = { rule_break: "Rule broken", overstated_claim: "Claim overstated", skipped_check: "Check skipped" };
   var SVGNS = "http://www.w3.org/2000/svg";
   var SEVERITIES = { blocking: "Blocking", major: "Major", minor: "Minor" };
+  // A copy of SEVERITIES and bySeverity in src/schema.mjs (the page cannot import); keep them in step.
   var SEV_ORDER = ["blocking", "major", "minor"];
   function sevRank(f) { var i = SEV_ORDER.indexOf(f.severity); return i < 0 ? SEV_ORDER.length : i; }
   // Most severe first; Array.prototype.sort is stable, so report order holds within a severity.
