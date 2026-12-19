@@ -630,7 +630,7 @@ table.kv td:first-child { color: var(--ink-2); }
 
     app.appendChild(h("h1", { text: headline() }));
     // Marks and arcs are drawn for verified findings only; without any, the sentence and the legend explain nothing.
-    if (verified.length) app.appendChild(h("p", { class: "lede", text: "Each mark below is a place in the session that a finding rests on. An arc joins a claim to the output that contradicts it. Choose a context size to see what a smaller model would never have read." }));
+    if (verified.length) app.appendChild(h("p", { class: "lede", text: "Each mark below is a place in the session that a finding rests on. An arc joins a claim to the output that contradicts it. Choose a context size to see what a smaller context would never have read." }));
 
     var segButtons = [["full", "Whole session"]].concat(cuts.map(function (c) { return [String(c.budget), "First " + compact(c.budget)]; }));
     var seg = h("div", { class: "seg", role: "group", "aria-label": "Context size" }, segButtons.map(function (b) {

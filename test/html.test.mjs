@@ -159,6 +159,7 @@ test("headline: no findings at all (the template's wording)", () => {
   // With a verified finding both are back.
   const one = rendered({ findings: { verified: [finding()], unverified: [] } }).app;
   assert.match(texts(one, "p", "lede")[0], /^Each mark below is a place in the session/);
+  assert.match(texts(one, "p", "lede")[0], /Choose a context size to see what a smaller context would never have read\.$/);
   assert.equal(select(one, "div", "legend").length, 1);
 });
 
