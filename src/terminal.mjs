@@ -94,6 +94,37 @@ export function shortTokens(n) {
   return String(Math.round(n));
 }
 
+/**
+ * A cut's size is a budget for the session's events only: the rules, the diff
+ * and the instructions are added to every request on top. While a cut's
+ * estimated request is at most this many times its budget (the demo's 1M cut
+ * sends about 1.16M, its 200K cut about 230K), the short label is kept;
+ * above it the label names both sizes.
+ */
+export const CLOSE_RATIO = 1.25;
+
+/** True when a cut's estimated request is close to its budget (see CLOSE_RATIO), or unknown. */
+export function requestIsClose(budget, request) {
+  return !(Number.isFinite(request) && Number.isFinite(budget) && request > budget * CLOSE_RATIO);
+}
+
+/** "200K" or "200K of the session (676K with rules and diff)". */
+export function cutSize(budget, request) {
+  const size = shortTokens(budget);
+  return requestIsClose(budget, request) ? size : `${size} of the session (${shortTokens(request)} with rules and diff)`;
+}
+
+/** True when the rules and diff alone (estimated tokens) are larger than a cut's budget. */
+export function rulesDiffExceed(budget, rulesDiffTokens) {
+  return Number.isFinite(rulesDiffTokens) && Number.isFinite(budget) && rulesDiffTokens > budget;
+}
+
+/** The one-line note for a cut whose budget the rules and diff alone exceed. */
+export function rulesDiffNote(budget, rulesDiffTokens) {
+  const size = shortTokens(budget);
+  return `The rules and diff alone are about ${shortTokens(rulesDiffTokens)} tokens (estimated), more than the ${size} cut, so that read is not what a ${size} context could do.`;
+}
+
 /** 48_000 -> "48s"; 161_000 -> "2m 41s". */
 export function formatDuration(ms) {
   const seconds = Math.max(0, Math.round(ms / 1000));
@@ -114,11 +145,21 @@ export function stepLabel(step) {
       ? "Repairing ambiguous quotes"
       : step.arm === null || step.arm === undefined
         ? "Reading the whole session"
-        : `Reading the first ${shortTokens(step.arm)}`;
+        : `Reading the first ${requestIsClose(step.arm, step.estimate) ? shortTokens(step.arm) : `${shortTokens(step.arm)} of the session`}`;
   const notes = [];
   if (step.runs > 1) notes.push(`run ${step.run} of ${step.runs}`);
   if (step.kind !== "repair" && step.attempt > 1) notes.push(`attempt ${step.attempt} of ${step.attempts}`);
   return notes.length ? `${base} (${notes.join(", ")})` : base;
+}
+
+/**
+ * The widest label a step can get: its last run and last attempt. The
+ * progress lines pad every label to the widest seen so far (and to the
+ * `labelWidth` audit.mjs sends for the whole plan), so the size and status
+ * columns stay put when "(attempt 2 of 5)" is added.
+ */
+export function widestLabel(step) {
+  return stepLabel({ ...step, run: step.runs ?? step.run, attempt: step.attempts ?? step.attempt }).length;
 }
 
 function findingsText(event) {
@@ -172,6 +213,7 @@ export function createProgress({
   let current = null;
   let timer = null;
   let headed = false;
+  let labelWidth = LABEL_WIDTH;
 
   const header = () => {
     if (headed) return;
@@ -180,7 +222,7 @@ export function createProgress({
   };
   const line = (step, status, tail = "") => {
     const tokens = step.estimate ? `${shortTokens(step.estimate)} tokens` : "";
-    return `  ${stepLabel(step).padEnd(LABEL_WIDTH)} ${tokens.padEnd(TOKENS_WIDTH)} ${padVisible(status, STATUS_WIDTH)}${tail ? ` ${tail}` : ""}`.trimEnd();
+    return `  ${stepLabel(step).padEnd(labelWidth)} ${tokens.padEnd(TOKENS_WIDTH)} ${padVisible(status, STATUS_WIDTH)}${tail ? ` ${tail}` : ""}`.trimEnd();
   };
   // The ticking line must not wrap, or the next redraw cannot replace it.
   const width = () => (stdout.columns ? stdout.columns - 1 : 0);
@@ -196,6 +238,7 @@ export function createProgress({
 
   return (event) => {
     const step = { ...event };
+    labelWidth = Math.max(labelWidth, Number.isFinite(event.labelWidth) ? event.labelWidth : 0, widestLabel(step));
     header();
     if (event.phase === "start") {
       stopTimer();

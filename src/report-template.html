@@ -316,6 +316,20 @@ table.kv td:first-child { color: var(--ink-2); }
   // Where a cut stops on this page's axis: the token offset, in the full
   // request, of the first event the cut left out.
   function cutEnd(c) { return c.endOffset != null ? c.endOffset : c.budget; }
+  // As cutSize and CLOSE_RATIO in src/terminal.mjs (the page cannot import); keep them in step.
+  // A cut's budget covers the events only; the rules and diff are sent on top. While the request
+  // is at most 1.25 times the budget the short form stays: "200K", else
+  // "200K of the session (676K with rules and diff)".
+  function cutSize(c) {
+    var est = c.estimate;
+    return typeof est === "number" && est > c.budget * 1.25 ? compact(c.budget) + " of the session (" + compact(est) + " with rules and diff)" : compact(c.budget);
+  }
+  // As rulesDiffNote in src/terminal.mjs: absent rulesDiffTokens (older audit.json) means no note.
+  function rulesDiffNote(c) {
+    if (typeof c.rulesDiffTokens !== "number" || !(c.rulesDiffTokens > c.budget)) return null;
+    return "The rules and diff alone are about " + compact(c.rulesDiffTokens) + " tokens (estimated), more than the " + compact(c.budget) +
+      " cut, so that read is not what a " + compact(c.budget) + " context could do.";
+  }
   // Evidence quoted from the rules, the diff or the PR text sits nowhere in the session.
   function inSession(e) { return !e.source && e.event_id && events[e.event_id]; }
   function mb(b) { return (b / 1e6).toFixed(1) + " MB"; }
@@ -523,13 +537,15 @@ table.kv td:first-child { color: var(--ink-2); }
     if (!cuts.length && !notRun.length) return null;
     var rows = [{ label: "Full, " + compact(packed), value: notReviewed ? null : verified.length, color: "var(--rule_break)" }]
       .concat(cuts.map(function (c) {
-        return { label: "Cut to " + compact(c.budget), value: (c.kept || []).length, color: "var(--rule_break)" };
+        return { label: "Cut to " + cutSize(c), value: (c.kept || []).length, color: "var(--rule_break)" };
       }));
     var extra = cuts.reduce(function (n, c) { return n + (c.extra || []).length; }, 0);
+    var sizeNotes = (D.comparison || []).slice().sort(bySize).map(rulesDiffNote).filter(Boolean);
     return h("section", { class: "panel" }, [
       h("h3", { text: "Findings by how much was read" }),
       h("p", { class: "sub", text: "The same audit, repeated with the transcript cut short. Rules and diff are sent every time. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events." }),
       barRows(rows, Math.max(verified.length, 1)),
+      sizeNotes.length ? h("p", { class: "sub cut-note", style: "margin:10px 0 0", text: sizeNotes.join(" ") }) : null,
       extra ? h("p", { class: "sub", style: "margin:10px 0 0", text: "The cut runs also reported " + extra + " finding" + (extra === 1 ? "" : "s") + " the full run did not verify." }) : null,
       notRun.length ? h("p", { class: "sub", style: "margin:10px 0 0", text: notRun.map(function (c) {
         return "Cut to " + compact(c.budget) + (c.notReviewed || c.notRun ? ": " + c.error : c.error ? " failed: " + c.error : " not run: " + c.skipped);
@@ -663,7 +679,7 @@ table.kv td:first-child { color: var(--ink-2); }
     var sizeText = "Choose a context size to see what a smaller context would never have read.";
     if (verified.length || cuts.length) app.appendChild(h("p", { class: "lede", text: (verified.length ? marksText : "") + sizeText }));
 
-    var segButtons = [["full", "Whole session"]].concat(cuts.map(function (c) { return [String(c.budget), "First " + compact(c.budget)]; }));
+    var segButtons = [["full", "Whole session"]].concat(cuts.map(function (c) { return [String(c.budget), "First " + cutSize(c)]; }));
     var seg = h("div", { class: "seg", role: "group", "aria-label": "Context size" }, segButtons.map(function (b) {
       return h("button", { type: "button", "aria-pressed": String(b[0] === state.arm), "data-arm": b[0], text: b[1], on: { click: function () {
         state.arm = b[0];
@@ -737,7 +753,7 @@ table.kv td:first-child { color: var(--ink-2); }
             h("div", { class: "meta" }, [
               h("span", { class: "type" }, [h("i", { class: "sw", style: "background:var(--" + f.type + ")" }), TYPES[f.type] || f.type]),
               sevIcon(f.severity),
-              h("span", { class: "tag", text: "first " + compact(c.budget) + " only" })
+              h("span", { class: "tag", text: "first " + cutSize(c) + " only" })
             ]),
             h("p", { class: "rule", text: f.rule }),
             h("p", { class: "why", text: f.explanation || "" })

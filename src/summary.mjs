@@ -9,7 +9,7 @@ import { redactText } from "./redact.mjs";
 import { bySeverity } from "./schema.mjs";
 import { effortLabel } from "./subq.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
-import { cleanText, createStyle, formatDuration, formatNumber, padVisible, shortTokens } from "./terminal.mjs";
+import { cleanText, createStyle, cutSize, formatDuration, formatNumber, padVisible, shortTokens } from "./terminal.mjs";
 
 /** The two token figures, labelled the same way everywhere they appear. */
 export const TOKEN_LABELS = Object.freeze({
@@ -197,7 +197,9 @@ export function summaryText({
       ...[...comparison]
         .sort((a, b) => b.budget - a.budget)
         .map((cut) => {
-          const label = `First ${shortTokens(cut.budget)}`;
+          // The long form ("First 200K of the session") when the request is
+          // much larger than the budget; the size column is the request.
+          const label = `First ${cutSize(cut.budget, cut.estimate).replace(/ \(.*\)$/, "")}`;
           if (cut.notRun) return { label, tokens: cut.budget, count: null, note: "not run" };
           if (cut.notReviewed) return { label, tokens: cut.estimate ?? cut.budget, count: null, note: "not reviewed: every attempt answered at once" };
           if (cut.error) return { label, tokens: cut.budget, count: 0, note: "call failed" };
@@ -219,6 +221,7 @@ export function summaryText({
         }),
     ];
     const max = Math.max(1, ...rows.map((row) => row.count ?? 0));
+    const labelWidth = Math.max(15, ...rows.map((row) => row.label.length));
     out.push("");
     out.push(`  ${style.bold("Found at each context size")}  ${style.dim("(sizes: one request, estimated)")}`);
     // With no whole-session findings there is nothing for a cut to keep:
@@ -228,7 +231,7 @@ export function summaryText({
       out.push(`    ${style.dim("No whole-session findings, so none for a cut to keep.")}`);
       for (const row of rows.slice(1)) {
         const note = row.note.replace(/^0 lost(, )?/, "");
-        if (note) out.push(`    ${row.label.padEnd(15)} ${style.dim(note)}`);
+        if (note) out.push(`    ${row.label.padEnd(labelWidth)} ${style.dim(note)}`);
       }
     }
     if (verified.length || !reviewed) rows.forEach((row, index) => {
@@ -236,7 +239,7 @@ export function summaryText({
       // Each cut's count is out of the whole session's verified findings.
       const outOf = index === 0 ? " verified" : ` of the ${verified.length} above`;
       out.push(
-        `    ${row.label.padEnd(15)} ${size.padEnd(14)} ${bar(style, row.count ?? 0, max)} ${(row.count === null ? "–" : String(row.count)).padStart(2)}${row.count === null || !reviewed ? "" : outOf}${row.note ? `  ${style.dim(row.note)}` : ""}`,
+        `    ${row.label.padEnd(labelWidth)} ${size.padEnd(14)} ${bar(style, row.count ?? 0, max)} ${(row.count === null ? "–" : String(row.count)).padStart(2)}${row.count === null || !reviewed ? "" : outOf}${row.note ? `  ${style.dim(row.note)}` : ""}`,
       );
     });
   }

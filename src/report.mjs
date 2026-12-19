@@ -6,6 +6,7 @@ import { redactText } from "./redact.mjs";
 import { effortLabel } from "./subq.mjs";
 import { bySeverity } from "./schema.mjs";
 import { findingKey, MATCHING_RULE, uniqueKeys } from "./compare.mjs";
+import { rulesDiffExceed, rulesDiffNote } from "./terminal.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 
@@ -387,6 +388,17 @@ export function buildReport(input) {
       );
     }
     lines.push("");
+    // A cut's budget covers the session's events only; the rules and diff
+    // are sent on top. Say so where they alone exceed the budget.
+    const notes = input.comparison.filter((cut) => rulesDiffExceed(cut.budget, cut.rulesDiffTokens));
+    if (notes.length) {
+      lines.push(
+        "A cut's budget covers the session's events only; the rules, the diff and the instructions are sent on top, so the Estimated column (the whole request) can be larger.",
+        "",
+      );
+      for (const cut of notes) lines.push(`> ${rulesDiffNote(cut.budget, cut.rulesDiffTokens)}`);
+      lines.push("");
+    }
     for (const cut of input.comparison) {
       if (cut.notRun || cut.notReviewed) {
         lines.push(`- ${nf.format(cut.budget)}: ${cut.error}`);
@@ -463,6 +475,9 @@ export function buildReport(input) {
         ...(cut.notReviewed ? { notReviewed: true } : {}),
         ...(cut.notRun ? { notRun: true } : {}),
         estimate: cut.estimate ?? null,
+        // Estimated tokens of the rules and diff in the cut's request; absent
+        // in reports written before it was recorded.
+        ...(Number.isFinite(cut.rulesDiffTokens) ? { rulesDiffTokens: cut.rulesDiffTokens } : {}),
         includedEvents: cut.includedEvents ?? null,
         droppedEvents: cut.droppedEvents ?? null,
         endOffset: cut.endOffset ?? null,

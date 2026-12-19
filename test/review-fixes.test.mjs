@@ -236,6 +236,20 @@ test("a default run's first request body is byte-identical to before (golden)", 
   assert.equal(createHash("sha256").update(body).digest("hex"), GOLDEN_FIRST_BODY_SHA256);
 });
 
+// A comparison cut's request (the second request of a --compare run), byte
+// for byte. Computed with main at 656f34f (before a cut named its request
+// size and the rules-and-diff note) on the same input, so naming the sizes
+// changed nothing that is sent.
+const GOLDEN_CUT_BODY_SHA256 = "19930c31f0b0fe8aca369ada3edb2e2166b19e3323544364c0e913251612f81a";
+
+test("a comparison cut's request body is byte-identical to before (golden)", { timeout: 20_000 }, async () => {
+  const run = await audit([{ findings: [VIA_OUTPUT] }], [FIXTURE, "--compare", "--compare-budgets", "30"]);
+  assert.equal(run.requests.length, 2, run.stderr);
+  const body = run.raws[1];
+  assert.match(body, /Session events/);
+  assert.equal(createHash("sha256").update(body).digest("hex"), GOLDEN_CUT_BODY_SHA256);
+});
+
 test("a --head that is not in the repository is a clean error with the fetch hint", { timeout: 20_000 }, async () => {
   const repo = mkdtempSync(join(tmpdir(), "audit-review-repo-"));
   try {
