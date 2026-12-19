@@ -38,12 +38,14 @@ While it runs, each Savant call gets a line with its elapsed time (a ticking lin
 
 ```text
   Savant calls (sizes: one request, estimated)
-  Reading the whole session          3.17M tokens    done in 2m 41s     5 findings reported
-  Reading the first 1M               1.16M tokens    done in 1m 02s     3 findings reported
-  Reading the first 200K             230K tokens     running 0m 12s
+  Reading the whole session                  3.17M tokens    done in 2m 41s     5 findings reported
+  Reading the first 1M                       1.16M tokens    done in 1m 02s     3 findings reported
+  Reading the first 200K                     230K tokens     running 0m 12s
 ```
 
-A cut's request is a little larger than its budget: the budget counts the events only, and the request adds the rules, the diff and each event's header.
+A cut's size is a budget for the session's events only: every request adds the rules, the diff and each event's header, so a cut's request is larger than its budget, a little in the demo and much more with a large diff. When the request is more than 25% above the budget, the label names both, as in "Reading the first 200K of the session" (the size column is the request) or "First 200K of the session (676K with rules and diff)" in the summary and reports. When the rules and diff alone exceed a cut, the preview says so in a "Note:" line before "Continue?", and the reports repeat it beside the comparison; the cut is still sent if you continue. Labels are padded so the columns stay put when "(attempt 2 of 5)" is added; on a narrow terminal a long label is shortened with "…" so the size and the running time stay visible.
+
+When you choose a comparison on your own session, the preview also gives a rough "Time:" line: a reviewed read of a real session has taken about 5 to 11 minutes, and size did not predict the time; a read Savant skips comes back in under a minute and is asked again. It comes from four measured reads of real sessions (2026-12-19) and is not shown for the demo, which keeps its own figures.
 
 When it finishes it prints a summary you can read without the report: the findings by type with their severity, how many findings each context size found (as small bars, when the comparison ran), each finding in one or two lines with how far apart its cited events are in the request (shown from 1K tokens apart), the two token figures, the time, the cost and the reasoning effort. Below that, dimmed, it lists what was read and sent (session files and bytes, redactions, the packed request, rules and diff). Then it asks "Open the report in your browser?" and whether to save Markdown, JSON, both or nothing.
 

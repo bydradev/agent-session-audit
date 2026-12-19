@@ -62,7 +62,7 @@ Choosing one of your own sessions:
 - asks, for each agent CLI it can read (OMP, Claude Code, Codex), whether to search that CLI's session folder; OpenCode and Antigravity sessions are not supported yet;
 - lists the sessions largest first, each with its estimated size and whether it fits the 4M limit;
 - works out the repository and the base and head commits for the one you pick, and asks you to confirm them;
-- offers to compare with shorter reads, or to audit the lead session alone if the whole is over the limit;
+- offers to compare with shorter reads, or to audit the lead session alone if the whole is over the limit; a shorter read's size (1M, 200K) is a budget for the session's events only, and the rules and diff are added to every request, so its request can be much larger (the preview names both);
 - shows what will be sent, and how many tokens, before asking to continue.
 
 In the guided start nothing is sent without a yes, and for your own sessions the yes must be typed after the question appears. Typing rules, platform details, the progress lines, the token figures, the reports and the flags for scripts are in [docs/guided-flow.md](docs/guided-flow.md).
@@ -180,6 +180,7 @@ The first version (merged PRs #4 to #11: the audit, the HTML report, session sea
 - The evidence check proves that a cited event exists and that the quote appears in the event, the cited command's own output, a rule file, the diff or the PR text. It does not prove the finding is right.
 - Recall is not precision: findings the model missed are invisible in the report.
 - The comparison budget applies to the events only. Rules and the diff are sent to every arm, which is why a skipped check or a diff-only change can be found even when its transcript evidence lies outside the cut.
+- A large diff makes a cut's request much larger than its budget (one real "first 200K" read sent about 676K tokens), and the preview warns when the rules and diff alone exceed a cut. Making the budget cover the whole request is planned; it would change the comparison numbers.
 - Relocation requires a unique matching event. A common quote (one real quote appeared in 64 events) stays unverified, with the reason, rather than being attributed to a guess.
 - Three transcript formats so far: OMP JSONL, Claude Code JSONL (a project directory's lead session plus its `<session-id>/subagents` transcripts), and Codex rollout JSONL (Codex's daily session files, with subagent sessions linked through `parent_thread_id`). Compressed `.jsonl.zst` rollouts are read with `node:zlib`'s zstd support, which needs Node.js 22.15.0+; no dependency is added. OpenCode and Antigravity parsers are the planned next formats.
 - Token estimates are approximate; the API's usage is the measured figure.

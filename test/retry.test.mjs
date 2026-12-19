@@ -198,7 +198,7 @@ test("a cut read that is never reviewed is reported as such, not as lost finding
   assert.equal(run.json.reads.length, 2);
   assert.deepEqual(run.json.reads.map((read) => [read.arm, read.budget, read.label, read.reviewed]), [
     ["full", null, "Whole session", true],
-    ["cut", 30, "First 30", false],
+    ["cut", 30, "First 30 of the session (573 with rules and diff)", false],
   ]);
   assert.equal(run.json.comparison[0].notReviewed, true);
   assert.match(run.json.comparison[0].error, /without reviewing the cut read/);

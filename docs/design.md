@@ -445,7 +445,7 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 | `reviewed` | false when every attempt at the whole session answered at once (see Answers given at once); then nothing in the report says "no findings" | `src/audit.mjs` |
 | `reads[]` | one entry per audit read in run order (the whole session first, then each cut largest first; with `--runs N`, each run of an arm is a read): `{ arm: "full" \| "cut", budget: null \| number, atOnceBelow: 1000 \| 5000 (the threshold that applied), label: "Whole session" \| "First 1M" \| … (with " (run k of N)" when `--runs` is over 1), reviewed, attempts: [{ promptTokens, completionTokens, seconds, findings, answeredAtOnce, questionRepeated }], repairCalls, promptTokens, completionTokens, seconds }`. An attempt's `findings` is the count Savant returned (before the evidence check); its token figures are the API's measured usage (null when not reported). The read's last three fields are totals over its attempts and repair calls. A read that failed with an error has no entry | `src/audit.mjs` (`runOne`, `runMany`) |
 | `rulesSource` | `{ kind: "commit", rev, short }` when the rules were read at the head commit, `{ kind: "working-tree" }` otherwise, null without `--repo` | `src/audit.mjs`, `src/repo.mjs` |
-| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full); `notReviewed: true` when every attempt at the cut answered at once, `notRun: true` when the cut was not sent because the whole session was not reviewed (both with `error` saying so); for those two, and for a skipped cut when the whole session was not reviewed, `kept`, `lost`, `extra` and `extraFindings` are null (nothing was measured), and the Markdown and terminal show "–" | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
+| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `rulesDiffTokens` (estimated tokens of the rules and diff in the cut's request, for a sent cut; absent in older reports, which then show no note), `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full); `notReviewed: true` when every attempt at the cut answered at once, `notRun: true` when the cut was not sent because the whole session was not reviewed (both with `error` saying so); for those two, and for a skipped cut when the whole session was not reviewed, `kept`, `lost`, `extra` and `extraFindings` are null (nothing was measured), and the Markdown and terminal show "–" | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
 
 ## Guided start
 
@@ -604,7 +604,12 @@ whole session already fits; `retry` when an attempt answered at once and the
 read is asked again, `unreviewed` when the last attempt did too, and `wait`
 when the pacer holds a request). A retried read's line reads "Reading the
 whole session (attempt 2 of 5)", after a line that says "attempt 1 of 5
-answered at once (empty, 84 output tokens); asking again, attempt 2 of 5". `src/terminal.mjs` turns those into one ticking
+answered at once (empty, 84 output tokens); asking again, attempt 2 of 5". Each
+event carries `labelWidth`, the widest label of the plan (its last run and
+attempt), and the lines pad every label to the widest seen so far, so the
+size and status columns stay aligned when "(attempt 2 of 5)" is added. On a
+terminal the label column is capped so the size and status columns fit the
+width; a longer label is shortened with "…", never the status. `src/terminal.mjs` turns those into one ticking
 line per call on a terminal (clipped to its width), or plain `started`/`done`
 lines when the output is not a terminal or `TERM=dumb`. A header line says the
 sizes are one request, estimated. Findings sent to the repair call are counted
@@ -628,6 +633,26 @@ the cut also found). Without whole-session findings there are no bars: one
 line says there is nothing for a cut to keep, then each cut that reported
 findings of its own, was skipped or failed says so.
 
+A cut's size is a budget for the events only; the rules, the diff and the
+instructions are added to every request. Wherever a cut is named with its size
+(preview, progress lines, summary bars, the reads label in `audit.json`, the
+HTML and Markdown reports), the short form ("First 200K") is kept while the
+cut's estimated request is at most `CLOSE_RATIO` (1.25) times its budget; above
+that it names both: "First 200K of the session (676K with rules and diff)"
+(`cutSize` in `src/terminal.mjs`, mirrored in the page's script). In the
+progress lines and summary bars the label says "of the session" and the size
+column carries the request. When the rules and diff alone (`rulesDiffTokens`)
+exceed a cut's budget, the preview prints one "Note:" line per such cut and
+the Markdown comparison and the HTML "Findings by how much was read" panel
+repeat it (`rulesDiffNote`). The long form also reaches the HTML headline ("A
+read of the first 1M of the session (1.49M with rules and diff) finds 1."; the
+demo keeps "A 1M-token read finds 1."), the strip overlay ("Not read in the
+first 1M of the session" with the request on a second line), the lost tag
+("not found in the first 1M of the session (…)"), the not-run lines, and the
+Markdown per-cut lines ("- 200,000 of the session (676,000 with rules and
+diff) lost: …"). In the side panel's bars the request part is a line of its
+own under the label, and the grid keeps the bar at least 60px wide.
+
 Below the summary come the Session, Redactions, Pack, Rules and Diff lines,
 dimmed (plain without colour). The Session block is short lines, one fact
 each: files, events and repeated outputs; bytes read; bytes kept and sent;
@@ -648,7 +673,12 @@ count is a maximum (at most one per audit call). Then the one request against
 the limit, then a "Retries:" line with the upper bound if Savant answers
 without reviewing: up to 5 attempts per read, so up to five times the audit
 requests and their input tokens. `planCalls` and `planLines` in `src/audit.mjs` build it;
-the cut packs made for it are the ones the run sends. An "Effort:" line
+the cut packs made for it are the ones the run sends. After the Rules and Diff lines come the cut notes above and, when a
+comparison is planned on a real session (not the invented demo), a rough
+"Time:" line derived from `REVIEWED_READ_TIMES` in `src/audit.mjs`: measured
+reviewed reads of real sessions (2026-12-19), given as their range without
+scaling by size, since size did not predict the time, plus that a read Savant
+skips comes back in under a minute and is asked again. An "Effort:" line
 shows the reasoning effort (`high (default)`, or the level given); the
 summary shows it again below Time and Cost.
 

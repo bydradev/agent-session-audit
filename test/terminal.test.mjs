@@ -240,7 +240,9 @@ test("the ticking line is clipped to the terminal width so it can be redrawn", (
   clock.advance(2000);
   const redraws = out.text.split("\r\x1b[2K").slice(1);
   assert.ok(redraws.length >= 2);
-  for (const line of redraws) assert.ok(line.length <= 39, JSON.stringify(line));
+  // Colour codes take no columns: measure what the terminal shows.
+  for (const line of redraws) assert.ok(line.replace(/\x1b\[[0-9;]*m/g, "").length <= 39, JSON.stringify(line));
+  assert.match(redraws.at(-1), /running 0m 02s/);
 });
 
 test("findings sent to the repair call are counted on the repair line, so the lines add up", () => {

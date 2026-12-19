@@ -236,6 +236,31 @@ test("a default run's first request body is byte-identical to before (golden)", 
   assert.equal(createHash("sha256").update(body).digest("hex"), GOLDEN_FIRST_BODY_SHA256);
 });
 
+// A comparison cut's request (the second request of a --compare run), byte
+// for byte. Computed with main at 656f34f (before a cut named its request
+// size and the rules-and-diff note) on the same input, so naming the sizes
+// changed nothing that is sent.
+const GOLDEN_CUT_BODY_SHA256 = "19930c31f0b0fe8aca369ada3edb2e2166b19e3323544364c0e913251612f81a";
+
+test("a comparison cut's request body is byte-identical to before (golden)", { timeout: 20_000 }, async () => {
+  const run = await audit([{ findings: [VIA_OUTPUT] }], [FIXTURE, "--compare", "--compare-budgets", "30"]);
+  assert.equal(run.requests.length, 2, run.stderr);
+  const body = run.raws[1];
+  assert.match(body, /Session events/);
+  assert.equal(createHash("sha256").update(body).digest("hex"), GOLDEN_CUT_BODY_SHA256);
+});
+
+test("a sent cut's rulesDiffTokens reaches audit.json", { timeout: 20_000 }, async () => {
+  const run = await audit([{ findings: [VIA_OUTPUT] }], [FIXTURE, "--compare", "--compare-budgets", "5"]);
+  assert.equal(run.requests.length, 2, run.stderr);
+  const [cut] = run.json.comparison;
+  assert.equal(cut.budget, 5);
+  assert.equal(typeof cut.rulesDiffTokens, "number");
+  assert.ok(cut.rulesDiffTokens > 0);
+  // Above the 5-token budget, so the Markdown carries the note.
+  assert.match(run.markdown, /> The rules and diff alone are about \d+ tokens \(estimated\), more than the 5 cut/);
+});
+
 test("a --head that is not in the repository is a clean error with the fetch hint", { timeout: 20_000 }, async () => {
   const repo = mkdtempSync(join(tmpdir(), "audit-review-repo-"));
   try {
@@ -376,7 +401,7 @@ test("a cut never reviewed measures nothing: no kept, lost or extra in JSON, Mar
   assert.doesNotMatch(run.markdown, /30 lost:/);
   assert.match(run.stdout, /First 30 .* –  not reviewed/);
   const { app } = renderPage(run.html);
-  assert.match(app.textContent, /Cut to 30: Savant returned without reviewing the cut read/);
+  assert.match(app.textContent, /Cut to 30 of the session \(573 with rules and diff\): Savant returned without reviewing the cut read/);
   // The recall scorer has no result for it.
   const key = { events: 7, plants: [{ id: "p1", type: "overstated_claim", events: ["E000004"], definingEvent: "E000004", supportingEvents: [] }] };
   const [, scoredCut] = scoreAudit(key, run.json).arms;

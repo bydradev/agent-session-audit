@@ -26,7 +26,7 @@ import { buildReport, rulesSourceText, sessionBytesLines, sessionSummary } from 
 import { askChoice, askYesNo } from "./interactive.mjs";
 import { buildHtml, defaultHtmlPath } from "./html.mjs";
 import { oneLineSummary, summaryText, TOKEN_LABELS } from "./summary.mjs";
-import { createStyle, shortTokens } from "./terminal.mjs";
+import { createStyle, cutSize, rulesDiffExceed, rulesDiffNote, shortTokens, widestLabel } from "./terminal.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 /** "1 file", "3 files", "1,234 events". */
@@ -231,9 +231,13 @@ function redactContext(context, homeDir) {
   return { rules, diff: diff.text, pr: { title: title.text, body: body.text }, counts };
 }
 
-/** "1M", "1M and 200K", "1M, 500K and 200K". */
-function listBudgets(budgets) {
-  const labels = budgets.map((budget) => shortTokens(budget));
+/**
+ * "1M", "1M and 200K", "1M, 500K and 200K". With each cut's estimated request
+ * (`requests`, same order), a cut whose request is much larger than its budget
+ * names both: "200K of the session (676K with rules and diff)".
+ */
+function listBudgets(budgets, requests = []) {
+  const labels = budgets.map((budget, index) => cutSize(budget, requests[index]));
   return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}` : labels.join("");
 }
 
@@ -261,13 +265,51 @@ export function planCalls({ packed, cuts = [], runs = 1, repair = true }) {
     maxAttemptCalls: auditCalls * MAX_ATTEMPTS,
     maxAttemptTokens: expectedTokens * MAX_ATTEMPTS,
     sentBudgets: sent.map((cut) => cut.budget),
+    // Each sent cut's estimated request and the part of it that is the rules
+    // and the diff, which every request carries whatever the cut's budget.
+    sentEstimates: sent.map((cut) => cut.pack.estimate),
+    sentRulesDiff: sent.map((cut) => rulesDiffTokens(cut.pack)),
     skippedBudgets: cuts.filter((cut) => cut.skipped).map((cut) => cut.budget),
   };
 }
 
+/** The estimated tokens of a packed request's rules and diff. */
+export function rulesDiffTokens(pack) {
+  return (pack?.rulesTokens ?? 0) + (pack?.diffTokens ?? 0);
+}
+
+/**
+ * Measured reviewed reads of real sessions (estimated request tokens and
+ * wall-clock seconds of the reviewed attempt), from the operator's runs and a
+ * live retry on 2026-12-19. Size did not predict the time, so the preview
+ * gives their range and does not scale it. Add new measurements here.
+ */
+export const REVIEWED_READ_TIMES = [
+  { tokens: 2_360_000, seconds: 331 },
+  { tokens: 2_360_000, seconds: 657 },
+  { tokens: 1_490_000, seconds: 384 },
+  { tokens: 676_000, seconds: 536 },
+];
+
+/**
+ * The preview's rough time line for a comparison on a real session, derived
+ * from REVIEWED_READ_TIMES. Never shown for the invented demo.
+ */
+export function readTimeLine(times = REVIEWED_READ_TIMES) {
+  if (!times.length) return null;
+  const seconds = times.map((time) => time.seconds);
+  // One measurement gives one time, to the half minute; several give their
+  // range, widened to whole minutes.
+  const low = Math.max(1, Math.floor(Math.min(...seconds) / 60));
+  const high = Math.max(low, Math.ceil(Math.max(...seconds) / 60));
+  const range = times.length === 1 ? `about ${Math.max(0.5, Math.round(seconds[0] / 30) / 2)} minutes` : `about ${low} to ${high} minutes`;
+  const sizeNote = times.length > 1 ? ", and size did not predict the time" : "";
+  return `Time:   roughly: a reviewed read of a real session has taken ${range}${sizeNote}; a read Savant skips comes back in under a minute and is asked again`;
+}
+
 /** The "Requests:" and "Tokens:" lines of the preview, without the indent. */
 export function planLines({ plan, runs = 1, estimate, maxContext }) {
-  const cuts = plan.sentBudgets.length ? listBudgets(plan.sentBudgets) : null;
+  const cuts = plan.sentBudgets.length ? listBudgets(plan.sentBudgets, plan.sentEstimates ?? []) : null;
   let what;
   if (runs > 1) {
     what = cuts
@@ -289,7 +331,12 @@ export function planLines({ plan, runs = 1, estimate, maxContext }) {
   const retries =
     `Retries: up to ${MAX_ATTEMPTS} attempts per read if Savant answers without reviewing: ` +
     `up to ${plural(plan.maxAttemptCalls, "audit request")} and up to about ${shortTokens(plan.maxAttemptTokens)} tokens (input only)`;
-  return { requests, tokens: [`Tokens: ${total}`, `        ${one}`], retries };
+  // One line per cut whose budget the rules and diff alone exceed: that read
+  // cannot show what a context of that size could do. It is still sent.
+  const warnings = plan.sentBudgets
+    .filter((budget, index) => rulesDiffExceed(budget, plan.sentRulesDiff?.[index]))
+    .map((budget) => `Note:   ${rulesDiffNote(budget, plan.sentRulesDiff[plan.sentBudgets.indexOf(budget)])}`);
+  return { requests, tokens: [`Tokens: ${total}`, `        ${one}`], retries, warnings };
 }
 
 // What will be sent, before it is sent. Only asked when a prompt can be shown;
@@ -311,6 +358,13 @@ async function confirmAudit({ options, io, packed, files, context, plan }) {
       "\n",
   );
   out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${plural(context.diff.files.length, "file")}\n`);
+  for (const line of lines.warnings ?? []) out.write(`  ${line}\n`);
+  // A rough time for a comparison on the person's own session only: the
+  // invented demo keeps its own figures.
+  if (plan.sentBudgets.length && options.inventedSession !== true) {
+    const time = readTimeLine();
+    if (time) out.write(`  ${time}\n`);
+  }
   // Consent to send. For the person's own session there is no default: only
   // a typed y sends. The invented demo keeps the default yes. Either way an
   // answer within 200 ms of the prompt is discarded as type-ahead.
@@ -405,10 +459,10 @@ function mergeRuns(results, runs) {
 
 // progress: an optional callback for each Savant call (start, done, fail);
 // arm is null for the whole session or the token budget of a comparison cut.
-async function runMany({ packed, options, apiKey, evidenceContext, progress, arm = null, counter, pacer, reads }) {
+async function runMany({ packed, options, apiKey, evidenceContext, progress, arm = null, counter, pacer, reads, labelWidth }) {
   const results = [];
   for (let index = 0; index < options.runs; index += 1) {
-    const step = { arm, run: index + 1, runs: options.runs, estimate: packed.estimate };
+    const step = { arm, run: index + 1, runs: options.runs, estimate: packed.estimate, ...(labelWidth ? { labelWidth } : {}) };
     let result;
     try {
       result = await runOne({ packed, options, apiKey, evidenceContext, progress, step, counter, pacer });
@@ -417,7 +471,7 @@ async function runMany({ packed, options, apiKey, evidenceContext, progress, arm
       error.runUsage = results.reduce((usage, done) => addUsage(usage, done.usage), error.readUsage ?? {});
       throw error;
     }
-    const label = (arm === null ? "Whole session" : `First ${shortTokens(arm)}`) + (options.runs > 1 ? ` (run ${index + 1} of ${options.runs})` : "");
+    const label = (arm === null ? "Whole session" : `First ${cutSize(arm, packed.estimate)}`) + (options.runs > 1 ? ` (run ${index + 1} of ${options.runs})` : "");
     reads?.push({ arm: arm === null ? "full" : "cut", budget: arm, label, ...result.read });
     results.push(result);
   }
@@ -812,7 +866,15 @@ export async function runAudit(options, io) {
   // One pacer for the whole run: every audit, retry and repair request.
   const pacer = io.pacer ?? createPacer();
   const reads = [];
-  const full = await runMany({ packed, options, apiKey, evidenceContext, progress, counter, pacer, reads });
+  // The widest progress label of the plan (its last run and attempt), so the
+  // columns of every progress line line up.
+  const labelWidth = Math.max(
+    widestLabel({ arm: null, runs: options.runs, estimate: packed.estimate, attempts: MAX_ATTEMPTS }),
+    ...plannedCuts
+      .filter((cut) => !cut.skipped)
+      .map((cut) => widestLabel({ arm: cut.budget, runs: options.runs, estimate: cut.pack.estimate, attempts: MAX_ATTEMPTS })),
+  );
+  const full = await runMany({ packed, options, apiKey, evidenceContext, progress, counter, pacer, reads, labelWidth });
 
   const cuts = [];
   if (options.compare) {
@@ -851,6 +913,7 @@ export async function runAudit(options, io) {
           counter,
           pacer,
           reads,
+          labelWidth,
         });
         if (!cut.reviewed) {
           cuts.push({
@@ -858,6 +921,7 @@ export async function runAudit(options, io) {
             error: `Savant returned without reviewing the cut read (${plural(cut.attempts, "attempt")} answered at once)`,
             notReviewed: true,
             estimate: cutPack.estimate,
+            rulesDiffTokens: rulesDiffTokens(cutPack),
             usage: cut.usage,
           });
           continue;
@@ -868,6 +932,7 @@ export async function runAudit(options, io) {
           budget,
           endOffset: firstLeftOut ? eventTokenOffset(packed, firstLeftOut.id) : packed.estimate,
           estimate: cutPack.estimate,
+          rulesDiffTokens: rulesDiffTokens(cutPack),
           includedEvents: cutPack.includedEvents,
           droppedEvents: cutPack.droppedEvents,
           findings: cut.verified.map((item) => item.finding),
