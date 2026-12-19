@@ -22,7 +22,7 @@ Across an invented 3.17M-token session read in one request, Savant found 4.0 of 
 
 Both cut rows are at their ceiling. A shorter read can only find violations inside it, and at 3.17M the first 1M tokens and the first 200K tokens each hold one plant, so 1.0 is the most either can score, by construction.
 
-The comparison is against truncation. Reading the session in overlapping pieces was not measured, and no planted violation needs more than 1M tokens between its claim and its evidence (the widest gap, from plant 2's first failing test to its claim, is about 640K tokens; plant 3, a skipped check, is shown by an absence across the whole session), so this fixture does not show that one long read beats a chunked one.
+The comparison is against truncation. Reading the session in overlapping pieces was not measured, and no planted violation needs more than 1M tokens between its claim and its evidence (the widest gap, from plant 2's first failing test to its claim, is about 640K tokens), so this fixture does not show that one long read beats a chunked one.
 
 On the 1.55M fixture the 1M cut holds four of the five plants, so both reads saw the same four violations. There the 1M cut found slightly more of them: 3.8 of 4 per run on average, against 3.6 of 4 for the whole session.
 
