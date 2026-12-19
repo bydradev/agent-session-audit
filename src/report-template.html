@@ -115,6 +115,15 @@ h1 {
 .fig .v { font: 600 24px/1.15 var(--sans); }
 .fig .l { color: var(--ink-2); font-size: 13px; }
 .fig .s { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+.reads { background: var(--surface); border: 1px solid var(--hair); border-radius: 6px; padding: 14px 18px; margin: -16px 0 32px; overflow-x: auto; }
+.reads h3 { font: 600 14px/1.3 var(--sans); margin: 0 0 2px; }
+.reads p.sub { margin: 0 0 10px; color: var(--ink-2); font-size: 12.5px; }
+table.grid { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+table.grid th { text-align: right; font-weight: 600; color: var(--ink-2); font-size: 12.5px; padding: 4px 8px; border-bottom: 1px solid var(--hair); white-space: nowrap; }
+table.grid td { text-align: right; padding: 6px 8px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
+table.grid tr:first-child td { border-top: 0; }
+table.grid th:first-child, table.grid td:first-child { text-align: left; padding-left: 0; }
+.tag.notrev { border-color: var(--critical); margin-left: 8px; }
 
 /* body grid */
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; align-items: start; }
@@ -566,6 +575,38 @@ table.kv td:first-child { color: var(--ink-2); }
     });
   }
 
+  /* ---------- reads ---------- */
+  // One row per read (the whole session, each cut) from D.reads; reports
+  // made before it existed have none and show no table.
+  function readsSection() {
+    var reads = Array.isArray(D.reads) ? D.reads : [];
+    if (!reads.length) return null;
+    var head = ["Read", "Input tokens", "Output tokens", "Time", "Attempts", "Repair calls"];
+    var notReviewed = reads.filter(function (r) { return r.reviewed === false; }).length;
+    var rows = reads.map(function (r) {
+      var attempts = r.attempts || [];
+      var atOnce = attempts.filter(function (a) { return a.answeredAtOnce; }).length;
+      var label = r.label || (r.arm === "full" || r.budget == null ? "Whole session" : "First " + compact(r.budget));
+      return h("tr", {}, [
+        h("td", {}, [label, r.reviewed === false ? h("span", { class: "tag notrev", text: "not reviewed" }) : null]),
+        h("td", { text: NF.format(r.promptTokens || 0) }),
+        h("td", { text: NF.format(r.completionTokens || 0) }),
+        h("td", { text: duration((r.seconds || 0) * 1000) }),
+        h("td", { text: NF.format(attempts.length) + (atOnce ? " (" + atOnce + " without reviewing)" : "") }),
+        h("td", { text: r.repairCalls ? NF.format(r.repairCalls) : "none needed" })
+      ]);
+    });
+    return h("section", { class: "reads" }, [
+      h("h3", { text: "Each read" }),
+      h("p", { class: "sub", text: "Tokens and time are measured, over every call of that read." +
+        (notReviewed ? " Not reviewed: Savant returned without reviewing the session on every attempt, so that read has no findings to count." : "") }),
+      h("table", { class: "grid" }, [
+        h("thead", {}, [h("tr", {}, head.map(function (t) { return h("th", { scope: "col", text: t }); }))]),
+        h("tbody", {}, rows)
+      ])
+    ]);
+  }
+
   /* ---------- page ---------- */
   function fig(value, label, sub) {
     return h("div", { class: "fig" }, [h("div", { class: "v", text: value }), h("div", { class: "l", text: label }), sub ? h("div", { class: "s", text: sub }) : null]);
@@ -615,9 +656,13 @@ table.kv td:first-child { color: var(--ink-2); }
       notReviewed ? fig("–", "Verified findings", "not reviewed") : fig(String(verified.length), "Verified findings", unverified.length + " unverified"),
       fig(compact(packed), "Tokens in one request", Math.round((packed / limit) * 100) + "% of the " + compact(limit) + " limit"),
       fig(NF.format((D.session || {}).events || 0), "Session events", (src.files || 1) + " transcript file" + ((src.files || 1) === 1 ? "" : "s")),
-      fig(duration(D.durationMs), "Total time", (D.calls || 1) + " call" + ((D.calls || 1) === 1 ? "" : "s") + ", " + compact(sentTokens) + " tokens"),
+      fig(duration(D.durationMs), "Total time", (D.calls || 1) + " call" + ((D.calls || 1) === 1 ? "" : "s")),
+      usage.prompt_tokens == null ? fig("–", "All calls, measured", "not reported by the API")
+        : fig(compact(sentTokens), "All calls, measured", compact(usage.prompt_tokens || 0) + " in, " + compact(usage.completion_tokens || 0) + " out"),
       fig("$" + (Number(D.costUSD) || 0).toFixed(2), "Cost", "at the price when it ran")
     ]));
+    var readsEl = readsSection();
+    if (readsEl) app.appendChild(readsEl);
 
     chipsEl = h("div", { class: "filters", role: "group", "aria-label": "Filter by type" },
       [["all", "All", verified.length]].concat(Object.keys(TYPES).map(function (t) {

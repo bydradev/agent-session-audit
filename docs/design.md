@@ -393,6 +393,15 @@ figures, failed or skipped cuts, findings dropped by the cap and the number of
 runs when there were several. The wording is the approved template's; text
 was added only for cases the template had no wording for.
 
+The figures give "All calls, measured" (the API's `usage` across every call,
+input and output) a tile of its own. When the report JSON has `reads` (one
+entry per read: the whole session and each cut, with its attempts and repair
+calls), a table under the figures lists each read's measured input and output
+tokens, time, attempts (and how many came back without reviewing), and repair
+calls ("none needed" for none), and marks a read Savant never reviewed. A
+report without `reads` (made before it existed) shows no table. The Markdown
+report has the same table under "Reads".
+
 Without a verified finding nothing is marked on the strip, so the legend and
 the sentence about marks and arcs are left out.
 

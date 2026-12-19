@@ -308,3 +308,28 @@ test("unverified findings get unique keys too", () => {
   assert.equal(keys[1], `${keys[0]}#2`);
   assert.deepEqual(json.findings.unverified.map((finding) => finding.reasons), [["a"], ["b"]]);
 });
+
+const SAMPLE_READS = [
+  {
+    arm: "full", budget: null, label: "Whole session", reviewed: true,
+    attempts: [{ promptTokens: 16_000, completionTokens: 400, seconds: 60.2, findings: 1, answeredAtOnce: false, questionRepeated: false }],
+    repairCalls: 0, promptTokens: 16_000, completionTokens: 400, seconds: 60.2,
+  },
+  {
+    arm: "cut", budget: 200_000, label: "First 200K", reviewed: false,
+    attempts: [
+      { promptTokens: 9_000, completionTokens: 120, seconds: 3.1, findings: 0, answeredAtOnce: true, questionRepeated: false },
+      { promptTokens: 9_050, completionTokens: 130, seconds: 2.9, findings: 0, answeredAtOnce: true, questionRepeated: true },
+    ],
+    repairCalls: 2, promptTokens: 18_050, completionTokens: 250, seconds: 6,
+  },
+];
+
+test("the Markdown report has a per-read table when the report has reads, and none before", () => {
+  const { markdown } = buildReport(input({ reads: SAMPLE_READS }));
+  assert.match(markdown, /## Reads\n\n\| Read \| Input tokens \| Output tokens \| Time \| Attempts \| Repair calls \|/);
+  assert.match(markdown, /\| Whole session \| 16,000 \| 400 \| 60\.2 s \| 1 \| none needed \|/);
+  assert.match(markdown, /\| First 200K \(not reviewed\) \| 18,050 \| 250 \| 6\.0 s \| 2 \(2 without reviewing\) \| 2 \|/);
+  assert.match(markdown, /Not reviewed: Savant returned without reviewing the session on every attempt/);
+  assert.doesNotMatch(buildReport(input()).markdown, /## Reads/);
+});

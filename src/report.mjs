@@ -169,6 +169,28 @@ export function rulesSourceText(source) {
  *   events?: object[], eventOffset?: (id: string) => number|null,
  * }} input
  */
+/**
+ * The per-read table (the whole session, each cut) from the report's
+ * `reads`: measured tokens, time, attempts and repair calls.
+ */
+export function readsTable(reads) {
+  const lines = ["## Reads", ""];
+  lines.push("| Read | Input tokens | Output tokens | Time | Attempts | Repair calls |", "| --- | ---: | ---: | ---: | ---: | ---: |");
+  for (const read of reads) {
+    const attempts = read.attempts ?? [];
+    const atOnce = attempts.filter((attempt) => attempt.answeredAtOnce).length;
+    const label = read.label ?? (read.budget == null ? "Whole session" : `First ${nf.format(read.budget)}`);
+    lines.push(
+      `| ${escapeCell(label)}${read.reviewed === false ? " (not reviewed)" : ""} | ${nf.format(read.promptTokens ?? 0)} | ${nf.format(read.completionTokens ?? 0)} | ${(read.seconds ?? 0).toFixed(1)} s | ${nf.format(attempts.length)}${atOnce ? ` (${atOnce} without reviewing)` : ""} | ${read.repairCalls ? nf.format(read.repairCalls) : "none needed"} |`,
+    );
+  }
+  lines.push("");
+  if (reads.some((read) => read.reviewed === false)) {
+    lines.push("Not reviewed: Savant returned without reviewing the session on every attempt, so that read has no findings to count.", "");
+  }
+  return lines;
+}
+
 export function buildReport(input) {
   const context = { homeDir: input.homeDir };
   const generatedAt = input.generatedAt ?? new Date().toISOString();
@@ -252,6 +274,8 @@ export function buildReport(input) {
     lines.push(`| Skipped | ${nf.format(input.skipped.length)} non-transcript file(s), ${nf.format(bytes)} bytes |`);
   }
   lines.push("");
+
+  if (input.reads?.length) lines.push(...readsTable(input.reads));
 
   lines.push("## Summary", "");
   lines.push("| Type | Verified | Unverified |", "| --- | ---: | ---: |");

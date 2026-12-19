@@ -377,6 +377,56 @@ test("a minimal or older report still renders", () => {
   assert.equal(headlineOf(empty.app), "No verified findings in this session.");
 });
 
+const READS = [
+  {
+    arm: "full", budget: null, label: "Whole session", reviewed: true,
+    attempts: [{ promptTokens: 800, completionTokens: 40, seconds: 1.5, findings: 1, answeredAtOnce: false, questionRepeated: false }],
+    repairCalls: 0, promptTokens: 800, completionTokens: 40, seconds: 1.5,
+  },
+  {
+    arm: "cut", budget: 1_000_000, label: "First 1M", reviewed: true,
+    attempts: [
+      { promptTokens: 300, completionTokens: 10, seconds: 2, findings: 0, answeredAtOnce: true, questionRepeated: false },
+      { promptTokens: 310, completionTokens: 2_000, seconds: 95, findings: 1, answeredAtOnce: false, questionRepeated: true },
+    ],
+    repairCalls: 1, promptTokens: 1_100, completionTokens: 2_050, seconds: 97,
+  },
+  {
+    arm: "cut", budget: 200_000, label: "First 200K", reviewed: false,
+    attempts: [{ promptTokens: 200, completionTokens: 5, seconds: 1, findings: 0, answeredAtOnce: true, questionRepeated: false }],
+    repairCalls: 0, promptTokens: 200, completionTokens: 5, seconds: 1,
+  },
+];
+
+test("all calls, measured has its own figure, and each read gets a row with its tokens, time, attempts and repair calls", () => {
+  const { app } = rendered({ reads: READS, calls: 6, findings: { verified: [finding()], unverified: [] } });
+  const figs = select(app, "div", "fig").map((fig) => fig.textContent);
+  assert.ok(figs.includes("840All calls, measured800 in, 40 out"), figs.join(" | "));
+  assert.ok(figs.includes("2 sTotal time6 calls"), figs.join(" | "));
+  const table = select(app, "table", "grid")[0];
+  assert.ok(table, "a per-read table");
+  assert.deepEqual(select(table, "th").map((th) => th.textContent), ["Read", "Input tokens", "Output tokens", "Time", "Attempts", "Repair calls"]);
+  const rows = select(table, "tbody")[0].children.map((tr) => tr.children.map((td) => td.textContent));
+  assert.deepEqual(rows, [
+    ["Whole session", "800", "40", "2 s", "1", "none needed"],
+    ["First 1M", "1,100", "2,050", "1 min 37 s", "2 (1 without reviewing)", "1"],
+    ["First 200Knot reviewed", "200", "5", "1 s", "1 (1 without reviewing)", "none needed"],
+  ]);
+  assert.match(texts(app, "p", "sub").join(" "), /Not reviewed: Savant returned without reviewing the session on every attempt/);
+});
+
+test("a report from before reads existed shows the all-calls figure and no per-read table", () => {
+  const { app } = rendered();
+  assert.ok(select(app, "div", "fig").some((fig) => fig.textContent === "840All calls, measured800 in, 40 out"));
+  assert.equal(select(app, "table", "grid").length, 0);
+  assert.equal(select(app, "section", "reads").length, 0);
+  const noUsage = rendered({ totalUsage: undefined, usage: undefined }).app;
+  assert.ok(select(noUsage, "div", "fig").some((fig) => fig.textContent === "–All calls, measurednot reported by the API"));
+  // Without "not reviewed" reads the note about it is left out.
+  const reviewed = rendered({ reads: READS.slice(0, 1) }).app;
+  assert.doesNotMatch(texts(reviewed, "p", "sub").join(" "), /Not reviewed/);
+});
+
 test("the template's own sample renders", () => {
   const { app } = renderPage(reportTemplate());
   assert.equal(headlineOf(app), "5 verified findings across 3.18M tokens of session. A 1M-token read finds 1.");
