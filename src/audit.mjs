@@ -903,6 +903,9 @@ export async function runAudit(options, io) {
     session: stats,
     sessionSummary: session,
     calls: counter.calls,
+    // Whether repair calls were allowed (--no-repair turns them off), so a
+    // read without one can say "none needed" only when it could have had one.
+    repair: options.repair !== false,
     events: redacted.events,
     eventOffset: (id) => eventTokenOffset(packed, id),
     sessionFiles: files.map((file) => file.path),

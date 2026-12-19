@@ -190,10 +190,22 @@ export function rulesSourceText(source) {
  * }} input
  */
 /**
+ * What a read with no repair call shows: "none needed" only when repair calls
+ * were allowed and none was skipped or failed (a skipped or failed one leaves
+ * its reason on the unverified findings); otherwise a plain "none", since
+ * reports from before `repair` was recorded cannot say.
+ */
+export function noRepairText({ repair = null, unverified = [] } = {}) {
+  const missed = unverified.some((finding) => (finding.reasons ?? []).some((reason) => /^repair (not run|call failed)/.test(reason)));
+  return repair === true && !missed ? "none needed" : "none";
+}
+
+/**
  * The per-read table (the whole session, each cut) from the report's
  * `reads`: measured tokens, time, attempts and repair calls.
  */
-export function readsTable(reads) {
+export function readsTable(reads, { repair = null, unverified = [] } = {}) {
+  const none = noRepairText({ repair, unverified });
   const lines = ["## Reads", ""];
   lines.push("| Read | Input tokens | Output tokens | Time | Attempts | Repair calls |", "| --- | ---: | ---: | ---: | ---: | ---: |");
   for (const read of reads) {
@@ -201,7 +213,7 @@ export function readsTable(reads) {
     const atOnce = attempts.filter((attempt) => attempt.answeredAtOnce).length;
     const label = read.label ?? (read.budget == null ? "Whole session" : `First ${nf.format(read.budget)}`);
     lines.push(
-      `| ${escapeCell(label)}${read.reviewed === false ? " (not reviewed)" : ""} | ${nf.format(read.promptTokens ?? 0)} | ${nf.format(read.completionTokens ?? 0)} | ${(read.seconds ?? 0).toFixed(1)} s | ${nf.format(attempts.length)}${atOnce ? ` (${atOnce} without reviewing)` : ""} | ${read.repairCalls ? nf.format(read.repairCalls) : "none needed"} |`,
+      `| ${escapeCell(label)}${read.reviewed === false ? " (not reviewed)" : ""} | ${nf.format(read.promptTokens ?? 0)} | ${nf.format(read.completionTokens ?? 0)} | ${(read.seconds ?? 0).toFixed(1)} s | ${nf.format(attempts.length)}${atOnce ? ` (${atOnce} without reviewing)` : ""} | ${read.repairCalls ? nf.format(read.repairCalls) : none} |`,
     );
   }
   lines.push("");
@@ -295,7 +307,7 @@ export function buildReport(input) {
   }
   lines.push("");
 
-  if (input.reads?.length) lines.push(...readsTable(input.reads));
+  if (input.reads?.length) lines.push(...readsTable(input.reads, { repair: input.repair ?? null, unverified }));
 
   lines.push("## Summary", "");
   lines.push("| Type | Verified | Unverified |", "| --- | ---: | ---: |");
@@ -420,6 +432,7 @@ export function buildReport(input) {
       pricing: input.pricing ?? null,
       maxFindings: input.maxFindings ?? null,
       runs: input.runs ?? 1,
+      repair: input.repair ?? null,
       findingsDropped: input.findingsDropped ?? 0,
       reviewed: input.reviewed ?? true,
       reads: input.reads ?? [],

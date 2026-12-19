@@ -598,6 +598,9 @@ table.kv td:first-child { color: var(--ink-2); }
     if (!reads.length) return null;
     var head = ["Read", "Input tokens", "Output tokens", "Time", "Attempts", "Repair calls"];
     var notReviewed = reads.filter(function (r) { return r.reviewed === false; }).length;
+    // As noRepairText in src/report.mjs: "none needed" only when repair calls were allowed and none was skipped or failed.
+    var missed = unverified.some(function (f) { return (f.reasons || []).some(function (x) { return /^repair (not run|call failed)/.test(x); }); });
+    var noRepair = D.repair === true && !missed ? "none needed" : "none";
     var rows = reads.map(function (r) {
       var attempts = r.attempts || [];
       var atOnce = attempts.filter(function (a) { return a.answeredAtOnce; }).length;
@@ -608,7 +611,7 @@ table.kv td:first-child { color: var(--ink-2); }
         h("td", { text: NF.format(r.completionTokens || 0) }),
         h("td", { text: duration((r.seconds || 0) * 1000) }),
         h("td", { text: NF.format(attempts.length) + (atOnce ? " (" + atOnce + " without reviewing)" : "") }),
-        h("td", { text: r.repairCalls ? NF.format(r.repairCalls) : "none needed" })
+        h("td", { text: r.repairCalls ? NF.format(r.repairCalls) : noRepair })
       ]);
     });
     return h("section", { class: "reads" }, [

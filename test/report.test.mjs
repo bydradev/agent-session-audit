@@ -326,12 +326,17 @@ const SAMPLE_READS = [
 ];
 
 test("the Markdown report has a per-read table when the report has reads, and none before", () => {
-  const { markdown } = buildReport(input({ reads: SAMPLE_READS }));
+  const { markdown, json } = buildReport(input({ reads: SAMPLE_READS, repair: true }));
+  assert.equal(json.repair, true);
   assert.match(markdown, /## Reads\n\n\| Read \| Input tokens \| Output tokens \| Time \| Attempts \| Repair calls \|/);
   assert.match(markdown, /\| Whole session \| 16,000 \| 400 \| 60\.2 s \| 1 \| none needed \|/);
   assert.match(markdown, /\| First 200K \(not reviewed\) \| 18,050 \| 250 \| 6\.0 s \| 2 \(2 without reviewing\) \| 2 \|/);
   assert.match(markdown, /Not reviewed: Savant returned without reviewing the session on every attempt/);
   assert.doesNotMatch(buildReport(input()).markdown, /## Reads/);
+  // Repair off, or not recorded: a plain "none".
+  assert.match(buildReport(input({ reads: SAMPLE_READS, repair: false })).markdown, /\| 60\.2 s \| 1 \| none \|/);
+  assert.equal(buildReport(input({ reads: SAMPLE_READS })).json.repair, null);
+  assert.match(buildReport(input({ reads: SAMPLE_READS })).markdown, /\| 60\.2 s \| 1 \| none \|/);
 });
 
 test("the Markdown report lists verified findings most severe first, in report order within a severity", () => {

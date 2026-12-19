@@ -400,7 +400,7 @@ const READS = [
 ];
 
 test("all calls, measured has its own figure, and each read gets a row with its tokens, time, attempts and repair calls", () => {
-  const { app } = rendered({ reads: READS, calls: 6, findings: { verified: [finding()], unverified: [] } });
+  const { app } = rendered({ reads: READS, repair: true, calls: 6, findings: { verified: [finding()], unverified: [] } });
   const figs = select(app, "div", "fig").map((fig) => fig.textContent);
   assert.ok(figs.includes("840All calls, measured800 in, 40 out"), figs.join(" | "));
   assert.ok(figs.includes("2 sTotal time6 calls"), figs.join(" | "));
@@ -423,6 +423,15 @@ test("a report from before reads existed shows the all-calls figure and no per-r
   assert.equal(select(app, "section", "reads").length, 0);
   const noUsage = rendered({ totalUsage: undefined, usage: undefined }).app;
   assert.ok(select(noUsage, "div", "fig").some((fig) => fig.textContent === "–All calls, measurednot reported by the API"));
+  // "none needed" only when repair calls were allowed and none was skipped or failed.
+  const noRepairCell = (overrides) => {
+    const table = select(rendered({ reads: READS.slice(0, 1), ...overrides }).app, "table", "grid")[0];
+    return select(table, "tbody")[0].children[0].children.at(-1).textContent;
+  };
+  assert.equal(noRepairCell({ repair: true }), "none needed");
+  assert.equal(noRepairCell({ repair: false }), "none", "--no-repair");
+  assert.equal(noRepairCell({}), "none", "a report that does not say");
+  assert.equal(noRepairCell({ repair: true, findings: { verified: [], unverified: [{ ...finding(), reasons: ["repair not run: too large"] }] } }), "none");
   // Without "not reviewed" reads the note about it is left out.
   const reviewed = rendered({ reads: READS.slice(0, 1) }).app;
   assert.doesNotMatch(texts(reviewed, "p", "sub").join(" "), /Not reviewed/);
