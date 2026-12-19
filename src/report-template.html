@@ -168,7 +168,9 @@ h2.sec { font: 400 24px/1.2 var(--serif); margin: 0 0 4px; }
 .panel { background: var(--surface); border: 1px solid var(--hair); border-radius: 6px; padding: 16px 18px; margin: 0 0 16px; }
 .panel h3 { font: 600 14px/1.3 var(--sans); margin: 0 0 2px; }
 .panel p.sub { margin: 0 0 12px; color: var(--ink-2); font-size: 12.5px; }
-.bars { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 10px; align-items: center; font-size: 13px; }
+.bars { display: grid; grid-template-columns: minmax(0, max-content) minmax(60px, 1fr) auto; gap: 8px 10px; align-items: center; font-size: 13px; }
+.bars > span:first-child, .bars .label { overflow-wrap: anywhere; }
+.bars .bar-sub { display: block; color: var(--ink-2); font-size: 11.5px; }
 .bars .bar { height: 14px; background: var(--track); border-radius: 0 4px 4px 0; position: relative; }
 .bars .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; background: var(--b, var(--rule_break)); min-width: 2px; }
 .bars .num { font-variant-numeric: tabular-nums; text-align: right; }
@@ -320,9 +322,11 @@ table.kv td:first-child { color: var(--ink-2); }
   // A cut's budget covers the events only; the rules and diff are sent on top. While the request
   // is at most 1.25 times the budget the short form stays: "200K", else
   // "200K of the session (676K with rules and diff)".
+  function cutClose(c) { var est = c.estimate; return !(typeof est === "number" && est > c.budget * 1.25); }
+  // The request part alone: "(676K with rules and diff)", or "" when close.
+  function cutRequest(c) { return cutClose(c) ? "" : "(" + compact(c.estimate) + " with rules and diff)"; }
   function cutSize(c) {
-    var est = c.estimate;
-    return typeof est === "number" && est > c.budget * 1.25 ? compact(c.budget) + " of the session (" + compact(est) + " with rules and diff)" : compact(c.budget);
+    return cutClose(c) ? compact(c.budget) : compact(c.budget) + " of the session " + cutRequest(c);
   }
   // As rulesDiffNote in src/terminal.mjs: absent rulesDiffTokens (older audit.json) means no note.
   function rulesDiffNote(c) {
@@ -355,6 +359,7 @@ table.kv td:first-child { color: var(--ink-2); }
     var big = cuts[0];
     var first = n + " verified finding" + (n === 1 ? "" : "s") + " across " + compact(packed) + " tokens of session.";
     if (big && (big.lost || []).length) {
+      if (!cutClose(big)) return first + " A read of the first " + cutSize(big) + " finds " + (big.kept || []).length + ".";
       return first + " " + an(compact(big.budget)) + compact(big.budget) + "-token read finds " + (big.kept || []).length + ".";
     }
     return first;
@@ -405,8 +410,11 @@ table.kv td:first-child { color: var(--ink-2); }
     // what a smaller context never reads
     if (armBudget && armEnd < packed) {
       svg.appendChild(s("rect", { x: x(armEnd), y: 14, width: x(limit) - x(armEnd), height: H - 44, fill: cssVar("beyond") }));
-      var t = s("text", { x: Math.min(x(armEnd) + 8, W - 190), y: 28, text: "Not read at " + compact(armBudget) + " tokens" });
-      svg.appendChild(t);
+      // A cut whose request is much larger than its budget says so on a second line.
+      var armClose = !armCut || cutClose(armCut);
+      var tx = Math.min(x(armEnd) + 8, W - (armClose ? 190 : 260));
+      svg.appendChild(s("text", { x: tx, y: 28, text: armClose ? "Not read at " + compact(armBudget) + " tokens" : "Not read in the first " + compact(armBudget) + " of the session" }));
+      if (!armClose) svg.appendChild(s("text", { x: tx, y: 44, text: cutRequest(armCut) }));
     }
 
     // reference lines: the cuts and the end of the session
@@ -507,7 +515,8 @@ table.kv td:first-child { color: var(--ink-2); }
       var o = offsets(f);
       var apart = o.length > 1 ? Math.max.apply(null, o) - Math.min.apply(null, o) : 0;
       if (apart >= 1000) meta.push(h("span", { text: compact(apart) + " tokens between claim and evidence" }));
-      meta.push(h("span", { class: "tag lostmark", text: "not found at " + compact(Number(state.arm) || 0) + " tokens" }));
+      var lostCut = cuts.filter(function (c) { return String(c.budget) === state.arm; })[0];
+      meta.push(h("span", { class: "tag lostmark", text: lostCut && !cutClose(lostCut) ? "not found in the first " + cutSize(lostCut) : "not found at " + compact(Number(state.arm) || 0) + " tokens" }));
       var kids = [
         h("div", { class: "meta" }, meta),
         h("p", { class: "rule", text: f.rule }),
@@ -524,7 +533,8 @@ table.kv td:first-child { color: var(--ink-2); }
   function barRows(rows, max) {
     var g = h("div", { class: "bars" });
     rows.forEach(function (r) {
-      g.appendChild(h("span", {}, [r.swatch ? h("i", { class: "sw", style: "margin-right:6px;background:" + r.color }) : null, r.label]));
+      g.appendChild(h("span", { class: "label" }, [r.swatch ? h("i", { class: "sw", style: "margin-right:6px;background:" + r.color }) : null, r.label,
+        r.sub ? h("span", { class: "bar-sub", text: r.sub }) : null]));
       // null: not reviewed, so no count to show.
       var shown = r.value == null ? "not reviewed" : NF.format(r.value);
       g.appendChild(h("span", { class: "bar", title: r.label + ": " + shown }, [h("i", { style: "width:" + (max && r.value ? (r.value / max) * 100 : 0) + "%;--b:" + r.color })]));
@@ -537,7 +547,7 @@ table.kv td:first-child { color: var(--ink-2); }
     if (!cuts.length && !notRun.length) return null;
     var rows = [{ label: "Full, " + compact(packed), value: notReviewed ? null : verified.length, color: "var(--rule_break)" }]
       .concat(cuts.map(function (c) {
-        return { label: "Cut to " + cutSize(c), value: (c.kept || []).length, color: "var(--rule_break)" };
+        return { label: "Cut to " + compact(c.budget) + (cutClose(c) ? "" : " of the session"), sub: cutRequest(c), value: (c.kept || []).length, color: "var(--rule_break)" };
       }));
     var extra = cuts.reduce(function (n, c) { return n + (c.extra || []).length; }, 0);
     var sizeNotes = (D.comparison || []).slice().sort(bySize).map(rulesDiffNote).filter(Boolean);
@@ -548,7 +558,7 @@ table.kv td:first-child { color: var(--ink-2); }
       sizeNotes.length ? h("p", { class: "sub cut-note", style: "margin:10px 0 0", text: sizeNotes.join(" ") }) : null,
       extra ? h("p", { class: "sub", style: "margin:10px 0 0", text: "The cut runs also reported " + extra + " finding" + (extra === 1 ? "" : "s") + " the full run did not verify." }) : null,
       notRun.length ? h("p", { class: "sub", style: "margin:10px 0 0", text: notRun.map(function (c) {
-        return "Cut to " + compact(c.budget) + (c.notReviewed || c.notRun ? ": " + c.error : c.error ? " failed: " + c.error : " not run: " + c.skipped);
+        return "Cut to " + cutSize(c) + (c.notReviewed || c.notRun ? ": " + c.error : c.error ? " failed: " + c.error : " not run: " + c.skipped);
       }).map(function (t) { return String(t).replace(/\.$/, "") + "."; }).join(" ") }) : null
     ]);
   }

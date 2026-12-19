@@ -4,6 +4,7 @@
 // review-fixes.test.mjs.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { planCalls, planLines, readTimeLine, REVIEWED_READ_TIMES, runAudit } from "../src/audit.mjs";
 import { buildHtml } from "../src/html.mjs";
@@ -210,4 +211,79 @@ test("an older audit.json without rulesDiffTokens still renders, with no note", 
   const page = renderPage(buildHtml({ report: json })).app;
   assert.equal(select(page, "p", "cut-note").length, 0);
   assert.ok(select(page, "section", "panel").length > 0);
+});
+
+// Review round 1 (PR #21).
+
+const realCuts = [
+  cutWith({ budget: 1_000_000, estimate: 1_490_000, rulesDiffTokens: 457_000, kept: [], lost: [] }),
+  cutWith({ budget: 200_000, estimate: 676_000, rulesDiffTokens: 457_000, kept: [], lost: [] }),
+];
+
+function findingFor(rule) {
+  return { verified: true, reasons: [], finding: { type: "rule_break", severity: "major", rule, evidence: [{ event_id: "E000001", quote: "q" }], missing_check: "", explanation: "e" } };
+}
+
+test("the HTML headline, overlay, lost tag and not-run line name a cut's request when it is much larger", () => {
+  const one = findingFor("Never force-push");
+  const two = findingFor("Run the tests");
+  const input = reportInput([
+    { ...realCuts[0], kept: [one.finding], lost: [two.finding] },
+    { ...realCuts[1], kept: [], lost: [one.finding, two.finding], notRun: true, error: "not run: x" },
+  ]);
+  input.results = { verified: [one, two], unverified: [] };
+  const { json } = buildReport(input);
+  const page = renderPage(buildHtml({ report: json })).app;
+  const h1 = select(page, "h1")[0].textContent;
+  assert.match(h1, /A read of the first 1M of the session \(1\.49M with rules and diff\) finds 1\.$/);
+  const panelText = select(page, "section", "panel").map((p) => p.textContent).join(" ");
+  assert.match(panelText, /Cut to 200K of the session \(676K with rules and diff\): not run/);
+  // The bars keep a visible column: the long part is its own line, and the grid gives the bar a minimum width.
+  const template = readFileSync(new URL("../src/report-template.html", import.meta.url), "utf8");
+  assert.match(template, /\.bars \{[^}]*grid-template-columns: minmax\(0, max-content\) minmax\(60px, 1fr\) auto/);
+  assert.ok(select(page, "span", "bar-sub").some((el) => el.textContent === "(1.49M with rules and diff)"));
+  // The strip overlay and the lost tag, after choosing the 1M cut.
+  const button = select(page, "button").find((el) => el.dataset.arm === "1000000");
+  assert.ok(button, "the 1M switch");
+  button.dispatch("click");
+  const all = select(page, "text").map((el) => el.textContent).join(" | ");
+  assert.match(all, /Not read in the first 1M of the session/);
+  assert.match(all, /\(1\.49M with rules and diff\)/);
+  const tags = select(page, "span", "lostmark").map((el) => el.textContent);
+  assert.ok(tags.includes("not found in the first 1M of the session (1.49M with rules and diff)"), tags.join(" | "));
+});
+
+test("the demo's headline and overlay keep the short form", () => {
+  const one = findingFor("Never force-push");
+  const two = findingFor("Run the tests");
+  const input = reportInput([cutWith({ budget: 1_000_000, estimate: 1_157_000, rulesDiffTokens: 12_000, kept: [one.finding], lost: [two.finding] })]);
+  input.results = { verified: [one, two], unverified: [] };
+  const page = renderPage(buildHtml({ report: buildReport(input).json })).app;
+  assert.match(select(page, "h1")[0].textContent, /A 1M-token read finds 1\.$/);
+});
+
+test("the Markdown per-cut lines name a cut's request when it is much larger", () => {
+  const lost = findingFor("Run the tests").finding;
+  const { markdown } = buildReport(reportInput([{ ...realCuts[1], lost: [lost] }, cutWith({ budget: 100_000, estimate: 110_000 })]));
+  assert.match(markdown, /^- 200,000 of the session \(676,000 with rules and diff\) lost: /m);
+  assert.match(markdown, /^- 100,000: no verified finding lost\./m);
+});
+
+test("the page's close ratio is in step with CLOSE_RATIO", () => {
+  const template = readFileSync(new URL("../src/report-template.html", import.meta.url), "utf8");
+  assert.ok(template.includes(`est > c.budget * ${CLOSE_RATIO}`));
+});
+
+test("on an 80-column terminal a long cut label is shortened, never the running time", () => {
+  const out = { isTTY: true, columns: 80, text: "", write(chunk) { this.text += chunk; } };
+  const progress = createProgress({ stdout: out, env: { NO_COLOR: "1" }, now: () => 12_000, setTimer: () => null, clearTimer: () => {} });
+  const cut = { kind: "audit", arm: 200_000, run: 1, runs: 1, estimate: 676_000, attempts: 5, labelWidth: 54 };
+  progress({ phase: "start", ...cut, attempt: 2 });
+  const last = out.text.split("\r").at(-1).replace(/\x1b\[2K/, "");
+  assert.ok(last.length <= 79, last);
+  assert.match(last, /676K tokens +running 0m 00s/);
+  assert.match(last, /…/);
+  progress({ phase: "done", ...cut, attempt: 2, findings: 1 });
+  const done = out.text.split("\r").at(-1).replace(/\x1b\[2K/, "");
+  assert.match(done, /676K tokens +done in/);
 });

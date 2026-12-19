@@ -6,7 +6,7 @@ import { redactText } from "./redact.mjs";
 import { effortLabel } from "./subq.mjs";
 import { bySeverity } from "./schema.mjs";
 import { findingKey, MATCHING_RULE, uniqueKeys } from "./compare.mjs";
-import { rulesDiffExceed, rulesDiffNote } from "./terminal.mjs";
+import { requestIsClose, rulesDiffExceed, rulesDiffNote } from "./terminal.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
 
@@ -400,20 +400,25 @@ export function buildReport(input) {
       lines.push("");
     }
     for (const cut of input.comparison) {
+      // As cutSize in src/terminal.mjs, in full numbers: "200,000 of the
+      // session (676,000 with rules and diff)" when the request is much larger.
+      const name = requestIsClose(cut.budget, cut.estimate) || cut.skipped
+        ? nf.format(cut.budget)
+        : `${nf.format(cut.budget)} of the session (${nf.format(cut.estimate)} with rules and diff)`;
       if (cut.notRun || cut.notReviewed) {
-        lines.push(`- ${nf.format(cut.budget)}: ${cut.error}`);
+        lines.push(`- ${name}: ${cut.error}`);
       } else if (cut.error) {
-        lines.push(`- ${nf.format(cut.budget)}: the cut run failed: ${cut.error}`);
+        lines.push(`- ${name}: the cut run failed: ${cut.error}`);
       } else if (cut.skipped) {
-        lines.push(`- ${nf.format(cut.budget)}: skipped, the whole transcript is ${nf.format(cut.estimate ?? 0)} estimated tokens`);
+        lines.push(`- ${name}: skipped, the whole transcript is ${nf.format(cut.estimate ?? 0)} estimated tokens`);
       } else if (cut.lost?.length) {
-        lines.push(`- ${nf.format(cut.budget)} lost: ${cut.lost.map((f) => `\`${f.type}\` ${escapeCell(f.rule).slice(0, 80)}`).join("; ")}`);
+        lines.push(`- ${name} lost: ${cut.lost.map((f) => `\`${f.type}\` ${escapeCell(f.rule).slice(0, 80)}`).join("; ")}`);
       } else {
-        lines.push(`- ${nf.format(cut.budget)}: no verified finding lost.`);
+        lines.push(`- ${name}: no verified finding lost.`);
       }
       if (cut.extra?.length) {
         lines.push(
-          `- ${nf.format(cut.budget)} extra: ${cut.extra.map((f) => `\`${f.type}\` ${escapeCell(f.rule).slice(0, 80)}`).join("; ")}`,
+          `- ${name} extra: ${cut.extra.map((f) => `\`${f.type}\` ${escapeCell(f.rule).slice(0, 80)}`).join("; ")}`,
         );
       }
     }

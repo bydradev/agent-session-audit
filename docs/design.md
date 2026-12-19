@@ -607,7 +607,9 @@ whole session (attempt 2 of 5)", after a line that says "attempt 1 of 5
 answered at once (empty, 84 output tokens); asking again, attempt 2 of 5". Each
 event carries `labelWidth`, the widest label of the plan (its last run and
 attempt), and the lines pad every label to the widest seen so far, so the
-size and status columns stay aligned when "(attempt 2 of 5)" is added. `src/terminal.mjs` turns those into one ticking
+size and status columns stay aligned when "(attempt 2 of 5)" is added. On a
+terminal the label column is capped so the size and status columns fit the
+width; a longer label is shortened with "…", never the status. `src/terminal.mjs` turns those into one ticking
 line per call on a terminal (clipped to its width), or plain `started`/`done`
 lines when the output is not a terminal or `TERM=dumb`. A header line says the
 sizes are one request, estimated. Findings sent to the repair call are counted
@@ -642,7 +644,14 @@ progress lines and summary bars the label says "of the session" and the size
 column carries the request. When the rules and diff alone (`rulesDiffTokens`)
 exceed a cut's budget, the preview prints one "Note:" line per such cut and
 the Markdown comparison and the HTML "Findings by how much was read" panel
-repeat it (`rulesDiffNote`).
+repeat it (`rulesDiffNote`). The long form also reaches the HTML headline ("A
+read of the first 1M of the session (1.49M with rules and diff) finds 1."; the
+demo keeps "A 1M-token read finds 1."), the strip overlay ("Not read in the
+first 1M of the session" with the request on a second line), the lost tag
+("not found in the first 1M of the session (…)"), the not-run lines, and the
+Markdown per-cut lines ("- 200,000 of the session (676,000 with rules and
+diff) lost: …"). In the side panel's bars the request part is a line of its
+own under the label, and the grid keeps the bar at least 60px wide.
 
 Below the summary come the Session, Redactions, Pack, Rules and Diff lines,
 dimmed (plain without colour). The Session block is short lines, one fact

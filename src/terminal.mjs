@@ -184,6 +184,7 @@ function fitWidth(text, width) {
 }
 
 const LABEL_WIDTH = 34;
+const MIN_LABEL_WIDTH = 20;
 const TOKENS_WIDTH = 15;
 const STATUS_WIDTH = 18;
 
@@ -222,7 +223,13 @@ export function createProgress({
   };
   const line = (step, status, tail = "") => {
     const tokens = step.estimate ? `${shortTokens(step.estimate)} tokens` : "";
-    return `  ${stepLabel(step).padEnd(labelWidth)} ${tokens.padEnd(TOKENS_WIDTH)} ${padVisible(status, STATUS_WIDTH)}${tail ? ` ${tail}` : ""}`.trimEnd();
+    // On a narrow terminal the label column gives way first (shortened with
+    // "…"), so the size and status columns always fit and stay aligned.
+    const room = stdout.columns ? stdout.columns - 1 - 2 - 1 - TOKENS_WIDTH - 1 - STATUS_WIDTH : Infinity;
+    const width = Math.max(MIN_LABEL_WIDTH, Math.min(labelWidth, room));
+    const label = stepLabel(step);
+    const shown = label.length > width ? `${label.slice(0, width - 1)}…` : label;
+    return `  ${shown.padEnd(width)} ${tokens.padEnd(TOKENS_WIDTH)} ${padVisible(status, STATUS_WIDTH)}${tail ? ` ${tail}` : ""}`.trimEnd();
   };
   // The ticking line must not wrap, or the next redraw cannot replace it.
   const width = () => (stdout.columns ? stdout.columns - 1 : 0);
