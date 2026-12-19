@@ -219,7 +219,17 @@ export function summaryText({
     const max = Math.max(1, ...rows.map((row) => row.count ?? 0));
     out.push("");
     out.push(`  ${style.bold("Found at each context size")}  ${style.dim("(sizes: one request, estimated)")}`);
-    rows.forEach((row, index) => {
+    // With no whole-session findings there is nothing for a cut to keep:
+    // say so, and list only what a cut adds (its own findings, a skip or a failure).
+    // A never-reviewed session keeps its rows ("–", "not reviewed"): it is not "no findings".
+    if (reviewed && verified.length === 0) {
+      out.push(`    ${style.dim("No whole-session findings, so none for a cut to keep.")}`);
+      for (const row of rows.slice(1)) {
+        const note = row.note.replace(/^0 lost(, )?/, "");
+        if (note) out.push(`    ${row.label.padEnd(15)} ${style.dim(note)}`);
+      }
+    }
+    if (verified.length || !reviewed) rows.forEach((row, index) => {
       const size = row.tokens ? `${shortTokens(row.tokens)} tokens` : "";
       // Each cut's count is out of the whole session's verified findings.
       const outOf = index === 0 ? " verified" : ` of the ${verified.length} above`;

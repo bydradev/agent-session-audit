@@ -598,7 +598,9 @@ with no escape codes.
 
 The comparison bars say what they count: the whole-session row is "N
 verified" and each cut's row "K of the N above" (the whole-session findings
-the cut also found).
+the cut also found). Without whole-session findings there are no bars: one
+line says there is nothing for a cut to keep, then each cut that reported
+findings of its own, was skipped or failed says so.
 
 Below the summary come the Session, Redactions, Pack, Rules and Diff lines,
 dimmed (plain without colour). The Session block is short lines, one fact

@@ -195,9 +195,11 @@ test("--demo large runs the whole session, then the 1M cut, then the 200K cut ag
     assert.match(stdout.text, /Reading the first 200K .* done in/);
     assert.match(stdout.text, /Reading the first 1M .* done in/);
     assert.match(stdout.text, /Found at each context size  \(sizes: one request, estimated\)/);
-    assert.match(stdout.text, /Whole session +3\.\d\dM tokens/);
-    assert.match(stdout.text, /First 1M +1\.\d\dM tokens/);
-    assert.match(stdout.text, /First 200K +2\d\dK tokens/);
+    // The server reports no findings, so the sizes are on the progress lines, not on bars.
+    assert.match(stdout.text, /Reading the whole session +3\.\d\dM tokens/);
+    assert.match(stdout.text, /Reading the first 1M +1\.\d\dM tokens/);
+    assert.match(stdout.text, /Reading the first 200K +2\d\dK tokens/);
+    assert.match(stdout.text, /No whole-session findings, so none for a cut to keep\./);
     assert.match(stdout.text, /18,300 +All calls, measured/);
     assert.deepEqual(readdirSync(root), []);
   } finally {

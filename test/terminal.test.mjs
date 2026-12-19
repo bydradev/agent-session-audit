@@ -445,3 +445,19 @@ test("the summary lists findings most severe first, so a blocking one is never b
   assert.match(text, /^ +10\. minor .*: minor 8$/m);
   assert.match(text, /… 3 more in the report/);
 });
+
+test("with no whole-session findings the comparison says so instead of drawing empty bars", () => {
+  const packed = packRequest({ rules: [], events });
+  const other = item({ rule: "only in the cut" }).finding;
+  const comparison = [
+    { budget: 1_000_000, skipped: "fits", estimate: 3, kept: [], lost: [], extra: [] },
+    { budget: 200_000, estimate: 200_000, findings: [other], kept: [], lost: [], extra: [other] },
+    { budget: 100_000, estimate: 100_000, findings: [], kept: [], lost: [], extra: [] },
+  ];
+  const text = summaryText({ verified: [], unverified: [], comparison, events, packed, usage: {}, stream: stream(), env: {} });
+  assert.match(text, /Found at each context size.*\n +No whole-session findings, so none for a cut to keep\.\n/);
+  assert.match(text, /First 1M +skipped: the whole session fits\n/);
+  assert.match(text, /First 200K +1 more reported only by this cut\n/);
+  assert.doesNotMatch(text, /First 100K/);
+  assert.doesNotMatch(text, /of the 0 above|0 verified/);
+});
