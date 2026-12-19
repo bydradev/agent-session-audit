@@ -402,6 +402,12 @@ calls ("none needed" for none), and marks a read Savant never reviewed. A
 report without `reads` (made before it existed) shows no table. The Markdown
 report has the same table under "Reads".
 
+Findings are listed most severe first (blocking, major, minor; the model's
+order within a severity), and numbered in that order on the strip too; the
+Markdown report uses the same order, while `findings.verified` in the JSON
+keeps the model's. A severity filter sits beside the type filter and the two
+combine; a mark on the strip clears both before it jumps to its finding.
+
 Without a verified finding nothing is marked on the strip, so the legend and
 the sentence about marks and arcs are left out.
 

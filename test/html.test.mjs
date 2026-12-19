@@ -428,6 +428,45 @@ test("a report from before reads existed shows the all-calls figure and no per-r
   assert.doesNotMatch(texts(reviewed, "p", "sub").join(" "), /Not reviewed/);
 });
 
+test("findings are listed most severe first, and the severity filter combines with the type filter", () => {
+  const make = (severity, type, rule, id) => finding({ key: rule, severity, type, rule, evidence: [{ event_id: id, quote: "q" }] });
+  const { app } = rendered({
+    findings: {
+      verified: [
+        make("minor", "rule_break", "minor break", "E000002"),
+        make("major", "overstated_claim", "major claim", "E000003"),
+        make("blocking", "rule_break", "blocking break", "E000002"),
+        make("major", "rule_break", "major break", "E000003"),
+      ],
+      unverified: [],
+    },
+  });
+  const rules = () => select(app, "article", "finding").map((article) => select(article, "p", "rule")[0].textContent);
+  assert.deepEqual(rules(), ["blocking break", "major claim", "major break", "minor break"]);
+  // Numbers follow the shown order, and so do the strip's marks.
+  assert.deepEqual(select(app, "article", "finding").map((article) => article.id), ["finding-1", "finding-2", "finding-3", "finding-4"]);
+  assert.match(select(app, "g", "dot")[0].getAttribute("aria-label"), /^Finding 1, Rule broken/);
+  const groups = select(app, "div", "filters");
+  assert.deepEqual(groups.map((group) => group.getAttribute("aria-label")), ["Filter by type", "Filter by severity"]);
+  assert.equal(groups[0].parentNode, groups[1].parentNode, "the two filters sit side by side");
+  const sevChips = select(groups[1], "button", "chip");
+  assert.deepEqual(sevChips.map((chip) => chip.textContent), ["Any severity4", "Blocking1", "Major2", "Minor1"]);
+  const chip = (group, attr, value) => select(group, "button", "chip").find((button) => button.getAttribute(attr) === value);
+  chip(groups[1], "data-sev", "major").dispatch("click");
+  assert.deepEqual(rules(), ["major claim", "major break"]);
+  assert.equal(chip(groups[1], "data-sev", "major").getAttribute("aria-pressed"), "true");
+  chip(groups[0], "data-type", "rule_break").dispatch("click");
+  assert.deepEqual(rules(), ["major break"]);
+  chip(groups[1], "data-sev", "minor").dispatch("click");
+  assert.deepEqual(rules(), ["minor break"]);
+  chip(groups[0], "data-type", "skipped_check").dispatch("click");
+  assert.deepEqual(texts(app, "p", "empty"), ["No findings of this type and severity."]);
+  // A strip mark clears both filters before it jumps.
+  select(app, "g", "dot")[0].dispatch("click");
+  assert.equal(rules().length, 4);
+  assert.equal(chip(groups[1], "data-sev", "all").getAttribute("aria-pressed"), "true");
+});
+
 test("the template's own sample renders", () => {
   const { app } = renderPage(reportTemplate());
   assert.equal(headlineOf(app), "5 verified findings across 3.18M tokens of session. A 1M-token read finds 1.");

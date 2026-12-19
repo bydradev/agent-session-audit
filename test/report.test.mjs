@@ -333,3 +333,14 @@ test("the Markdown report has a per-read table when the report has reads, and no
   assert.match(markdown, /Not reviewed: Savant returned without reviewing the session on every attempt/);
   assert.doesNotMatch(buildReport(input()).markdown, /## Reads/);
 });
+
+test("the Markdown report lists verified findings most severe first, in report order within a severity", () => {
+  const make = (severity, rule) => ({ ...verified, finding: { ...verified.finding, severity, rule } });
+  const { markdown, json } = buildReport(
+    input({ results: { verified: [make("minor", "m1"), make("blocking", "b1"), make("major", "j1"), make("blocking", "b2")], unverified: [] }, comparison: [] }),
+  );
+  const order = [...markdown.matchAll(/\*\*Rule or claim:\*\* (\w+)/g)].map((match) => match[1]);
+  assert.deepEqual(order, ["b1", "b2", "j1", "m1"]);
+  // The JSON keeps the model's order; the page sorts for display.
+  assert.deepEqual(json.findings.verified.map((finding) => finding.rule), ["m1", "b1", "j1", "b2"]);
+});
