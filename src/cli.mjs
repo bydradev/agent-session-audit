@@ -29,7 +29,9 @@ Inputs
   --keep-demo              Keep the generated demo files.
   --search <cli,...|all>   Search these CLIs' session folders instead (omp,
                            claude, codex; all = these three). OpenCode and
-                           Antigravity sessions are not supported yet.
+                           Antigravity sessions are not supported yet. Without
+                           a terminal it only lists the sessions found, with
+                           their file paths, and audits none.
   --repo <path>            Repository to read agent rules and the diff from.
   --base <rev>             Base commit for the diff (with --head).
   --head <rev>             Head commit for the diff.
@@ -64,7 +66,10 @@ Output
                            (default 1000000,200000).
   --dry-run, --estimate-only
                            Parse, redact and pack; print sizes; make no API call.
-  --yes                    Send without the pre-audit confirmation.
+  --yes                    Send without the pre-audit confirmation. Without a
+                           terminal a real session is sent only with --yes
+                           (otherwise nothing is sent, exit 2); --demo and
+                           --dry-run need none.
   --format <md|json|both|none>
                            What to save after the audit (default: ask; both
                            without a terminal). --out implies both.
@@ -78,8 +83,10 @@ Token figures: "One request, estimated" is the size of the full request,
 estimated before sending; "All calls, measured" is the API's total across
 every call of the run (comparison arms and repair calls included).
 
-Exit codes: 0 no verified findings, 1 verified findings, 2 error or a session
-Savant returned without reviewing (after 5 attempts; the report is still written).
+Exit codes: 0 no verified findings, a dry run or a --search listing; 1 verified
+findings; 2 error, a real session without a terminal and without --yes (nothing
+sent), or a session Savant returned without reviewing (after 5 attempts; the
+report is still written).
 `;
 
 const OPTIONS = {
@@ -226,7 +233,8 @@ export function parseArgs(argv) {
 }
 
 export const NO_TERMINAL = `agent-session-audit: no terminal to ask in, so there is no guided start.
-Pass session files, --search <cli,...|all> or --demo quick|large; --help lists every flag.
+Pass session files with --yes (or --dry-run to see what would be sent), --search <cli,...|all>
+to list sessions, or --demo quick|large; --help lists every flag.
 `;
 
 export async function main(argv, io = {}) {
@@ -258,6 +266,19 @@ export async function main(argv, io = {}) {
       if (options.sessions.length > 0 || options.search) {
         throw new AuditError("--demo audits the invented demo session; drop the session files or --search");
       }
+      // The demo may run without --yes because everything it sends is
+      // invented. Options that would add the person's own content (PR text,
+      // a PR's commits) or narrow by its commits do not belong with it.
+      const own = [
+        ["--pr", options.pr],
+        ["--pr-file", options.prFile],
+        ["--pr-title", options.prTitle],
+        ["--pr-body", options.prBody],
+        ["--window", options.window],
+      ].filter(([, value]) => value !== undefined && value !== null && value !== false);
+      if (own.length) {
+        throw new AuditError(`--demo audits only the invented demo session and its own repository; drop ${own.map(([flag]) => flag).join(", ")}`);
+      }
       return await runDemo(options, runIo);
     }
     if (options.sessions.length === 0 && !options.search && prompter) {
@@ -277,6 +298,8 @@ export async function main(argv, io = {}) {
           maxContext: options.maxContext,
           stdout,
         });
+        // Without a terminal the search only lists: nothing is picked.
+        if (found.reason === "listed") return 0;
         if (found.reason === "none-chosen") {
           stdout.write("\nNothing audited. Run agent-session-audit again to choose another session or the demo.\n");
           return 0;

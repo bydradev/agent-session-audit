@@ -749,7 +749,7 @@ test("--quiet prints only the one-line summary, with both token labels", async (
   const subq = await fakeSubq();
   try {
     const stdout = sink();
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--quiet", "--format", "none"], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--quiet", "--format", "none"], {
       stdout,
       stderr: sink(),
       env: KEY_ENV,
@@ -981,13 +981,21 @@ test("own session: a session that made the repository's first commit says there 
   }
 });
 
-test("--search without a terminal audits the newest session and parses no transcript for a listing", async () => {
+test("--search without a terminal lists the sessions with their paths, picks none and parses no transcript", async () => {
   const home = listingHome();
   try {
     const stdout = sink();
     const found = await searchSessions({ search: "omp", homeDir: home, maxContext: 4_000_000, stdout });
-    assert.equal(found.selected[0].repository, "small");
-    assert.match(stdout.text, /Auditing the newest session: 2026-01-04  OMP  small\n/);
+    // Nothing is picked: the newest session may be the caller's own live one.
+    assert.equal(found.reason, "listed");
+    assert.deepEqual(found.selected, []);
+    assert.deepEqual(found.inputs, []);
+    assert.doesNotMatch(stdout.text, /Auditing the newest session/);
+    // Newest first, each with its lead file's path, home shown as ~.
+    assert.match(stdout.text, /Sessions found, newest first:\n  2026-01-04  OMP  small  ~\/\.omp\/agent\/sessions\/\S+\.jsonl\n/);
+    assert.ok(!stdout.text.includes(home), "the home directory is shown as ~");
+    assert.match(stdout.text, /Nothing audited: without a terminal a session is never picked for you/);
+    assert.match(stdout.text, /--dry-run\n.*--yes/s);
     // Regression: the 20 largest sessions were parsed only to print a table nobody chose from.
     assert.doesNotMatch(stdout.text, /est\. tokens/);
     for (const run of found.entries[0].runs) assert.equal(run.estimated, null, run.repository);

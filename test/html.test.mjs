@@ -202,7 +202,7 @@ test("headline: a cut that lost findings", () => {
       { budget: 100, error: "the cut run failed", kept: [], lost: [two[0].key, two[1].key], extra: [], extraFindings: [] },
     ],
   });
-  assert.equal(headlineOf(app), "2 verified findings across 500 tokens of session. A 200-token read finds 1.");
+  assert.equal(headlineOf(app), "2 verified findings across 500 tokens of session. A read cut off after the first 200 tokens finds 1 of them.");
   // Skipped and failed cuts get no switch button.
   assert.deepEqual(texts(app, "button").slice(0, 2), ["Whole session", "First 200"]);
   const cut = select(app, "button").find((button) => button.textContent === "First 200");
@@ -222,7 +222,7 @@ test("headline: the largest cut is quoted only when it lost something (the templ
   assert.equal(headlineOf(kept.app), "2 verified findings across 500 tokens of session.");
 });
 
-test("headline: the article fits the number that follows it", () => {
+test("headline: a cut is named by where it stops, whatever its size", () => {
   const cases = [
     [8_000, "An 8,000"],
     [11_000, "An 11K"],
@@ -238,7 +238,7 @@ test("headline: the article fits the number that follows it", () => {
       findings: { verified: [two[0]], unverified: [] },
       comparison: [{ budget, estimate: 210, includedEvents: 1, kept: [], lost: [two[0].key], extra: [], extraFindings: [] }],
     });
-    assert.equal(headlineOf(app), `1 verified finding across 500 tokens of session. ${words}-token read finds 0.`);
+    assert.equal(headlineOf(app), `1 verified finding across 500 tokens of session. A read cut off after the first ${words.split(" ")[1]} tokens finds 0 of them.`);
   }
 });
 
@@ -497,7 +497,7 @@ test("findings are listed most severe first, and the severity filter combines wi
 
 test("the template's own sample renders", () => {
   const { app } = renderPage(reportTemplate());
-  assert.equal(headlineOf(app), "5 verified findings across 3.18M tokens of session. A 1M-token read finds 1.");
+  assert.equal(headlineOf(app), "5 verified findings across 3.18M tokens of session. A read cut off after the first 1M tokens finds 1 of them.");
 });
 
 test("the default HTML path is timestamped, in the temp directory and outside the repository", (t) => {
@@ -567,13 +567,13 @@ test("the audit writes the HTML file only when asked", async () => {
     const htmlPath = path.join(out, "report.html");
     const io = () => ({ stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "test-key" } });
 
-    const plain = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], io());
+    const plain = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out], io());
     assert.equal(plain, 0);
     assert.equal(existsSync(htmlPath), false);
 
     const stdout = sink();
     const asked = await main(
-      [FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--html", htmlPath],
+      [FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--html", htmlPath],
       { ...io(), stdout },
     );
     assert.equal(asked, 0);
@@ -700,7 +700,7 @@ test("a script-closing payload in a cited event stays data, end to end", async (
   try {
     const session = hostileSession(dir);
     const htmlPath = path.join(dir, "report.html");
-    const code = await main([session, "--base-url", subq.baseUrl, "--out", dir, "--format", "json", "--html", htmlPath], {
+    const code = await main([session, "--yes", "--base-url", subq.baseUrl, "--out", dir, "--format", "json", "--html", htmlPath], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -754,7 +754,7 @@ test("a cited event is redacted in the HTML report like everything else", async 
   try {
     const session = hostileSession(dir);
     const htmlPath = path.join(dir, "report.html");
-    const code = await main([session, "--base-url", subq.baseUrl, "--out", dir, "--format", "none", "--html", htmlPath], {
+    const code = await main([session, "--yes", "--base-url", subq.baseUrl, "--out", dir, "--format", "none", "--html", htmlPath], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -834,7 +834,7 @@ test("a cut that quotes the same break in another order keeps it: the headline r
   assert.deepEqual(json.comparison[0].extra, []);
   assert.ok(markdown.includes("A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events."));
   const { app } = renderPage(buildHtml({ report: json }));
-  assert.equal(headlineOf(app), "2 verified findings across 2,000 tokens of session. A 1,000-token read finds 1.");
+  assert.equal(headlineOf(app), "2 verified findings across 2,000 tokens of session. A read cut off after the first 1,000 tokens finds 1 of them.");
   assert.ok(texts(app, "p", "sub").some((text) => text.endsWith("A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events.")));
 });
 
@@ -853,7 +853,7 @@ test("the page lists cuts largest first whatever their order in the data", () =>
     };
   });
   assert.deepEqual(views[0], views[1]);
-  assert.equal(views[0].headline, "2 verified findings across 500 tokens of session. A 400-token read finds 1.");
+  assert.equal(views[0].headline, "2 verified findings across 500 tokens of session. A read cut off after the first 400 tokens finds 1 of them.");
   assert.deepEqual(views[0].buttons, ["Whole session", "First 400", "First 200"]);
   assert.ok(views[0].panel.includes("Cut to 1M not run: the whole transcript fits. Cut to 100 failed: busy."));
 });
@@ -895,7 +895,7 @@ test("two breaks quoted with the same text keep their own keys, and the page dim
     assert.deepEqual(json.comparison[0].extraFindings.map((finding) => finding.key), json.comparison[0].extra);
 
     const { app } = renderPage(buildHtml({ report: json }));
-    assert.equal(headlineOf(app), "2 verified findings across 2,000 tokens of session. A 1,000-token read finds 1.");
+    assert.equal(headlineOf(app), "2 verified findings across 2,000 tokens of session. A read cut off after the first 1,000 tokens finds 1 of them.");
     select(app, "button").find((button) => button.textContent === "First 1,000").dispatch("click");
     const dimmed = select(app, "article", "lost").map((article) => select(article, "p", "why")[0]?.textContent ?? article.textContent);
     assert.equal(dimmed.length, 1);

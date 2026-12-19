@@ -14,7 +14,7 @@ const apiKeySamples = {
 };
 
 test("CATEGORIES lists every redaction category", () => {
-  assert.deepEqual(CATEGORIES, ["api_key", "bearer", "private_key", "jwt", "home_dir"]);
+  assert.deepEqual(CATEGORIES, ["api_key", "bearer", "private_key", "jwt", "home_dir", "webhook", "url_password", "secret_value"]);
 });
 
 for (const [name, secret] of Object.entries(apiKeySamples)) {
@@ -138,4 +138,288 @@ test("redacts a JSON-escaped home directory", () => {
   assert.equal(result.text.includes("Users"), false);
   assert.equal(result.counts.home_dir, 1);
   assert.match(result.text, /\$HOME/);
+});
+
+// Each later pattern: one text it must redact (with the exact output and
+// category) and one near miss it must leave alone. Every value is invented.
+const LATER_PATTERNS = [
+  {
+    name: "GitHub fine-grained token",
+    match: [`push github_pat_11${"A".repeat(20)}_${"b1".repeat(30)} done`, "push [REDACTED:api_key] done", "api_key"],
+    miss: "the github_pat_ prefix, or github_pat_example in prose",
+  },
+  {
+    name: "Stripe live secret key",
+    match: [`STRIPE sk_live_${"a1B2".repeat(6)} end`, "STRIPE [REDACTED:api_key] end", "api_key"],
+    miss: "sk_live_short and task_live_events_handler",
+  },
+  {
+    name: "Stripe test secret key",
+    match: [`key sk_test_${"Z9y8".repeat(6)}`, "key [REDACTED:api_key]", "api_key"],
+    miss: "sk_test_ is the test-mode prefix",
+  },
+  {
+    name: "Stripe restricted key",
+    match: [`rk_live_${"q".repeat(24)}`, "[REDACTED:api_key]", "api_key"],
+    miss: "work_live_settings_and_more_words",
+  },
+  {
+    name: "Stripe publishable key",
+    match: [`pk_test_${"7".repeat(24)}`, "[REDACTED:api_key]", "api_key"],
+    miss: "pk_test_1 is too short",
+  },
+  {
+    name: "npm token",
+    match: [`//registry.npmjs.org/:_authToken=npm_${"aB3".repeat(12)}`, "//registry.npmjs.org/:_authToken=[REDACTED:api_key]", "api_key"],
+    miss: "npm_config_cache=/tmp/npm and npm_package_version",
+  },
+  {
+    name: "Google OAuth access token",
+    match: [`token ya29.${"a0AfH6SMB".repeat(3)}`, "token [REDACTED:api_key]", "api_key"],
+    miss: "ya29 alone, or ya29.short",
+  },
+  {
+    name: "Google OAuth refresh token",
+    match: [`refresh 1//0${"gAbC-dEf_".repeat(4)}`, "refresh [REDACTED:api_key]", "api_key"],
+    miss: "http://1//0gAbCdEfGhIjKlMnOpQrStUvWxYz0123 is part of a URL",
+  },
+  {
+    name: "Google OAuth client secret",
+    match: [`GOCSPX-${"x1Y2z3".repeat(5)}`, "[REDACTED:api_key]", "api_key"],
+    miss: "GOCSPX-short",
+  },
+  {
+    name: "Slack webhook URL",
+    match: ["curl -X POST https://hooks.slack.com/services/T0000/B0000/XXXXXXXXXXXXXXXXXXXXXXXX -d x", "curl -X POST [REDACTED:webhook] -d x", "webhook"],
+    miss: "see https://hooks.slack.com/ and https://api.slack.com/messaging/webhooks",
+  },
+  {
+    name: "credentials in a URL, password only",
+    match: ["DATABASE postgres://admin:p4ss-w0rd@db.internal:5432/app", "DATABASE postgres://admin:[REDACTED:url_password]@db.internal:5432/app", "url_password"],
+    miss: "https://user@example.com, http://localhost:8080/a@b, postgres://admin:${DB_PASSWORD}@db/app and scheme://user:password@host",
+  },
+  {
+    name: "env assignment",
+    match: ["export DB_PASSWORD=hunter22 && GITHUB_TOKEN='abc123def456' npm test", "export DB_PASSWORD=[REDACTED:secret_value] && GITHUB_TOKEN='[REDACTED:secret_value]' npm test", "secret_value"],
+    miss: "MAX_TOKENS=4000 TOKEN_LIMIT=5 GITHUB_TOKEN=$GITHUB_TOKEN PASSWORD= SECRET=*** API_KEY=<your-key> DB_PASSWORD=changeme",
+  },
+  {
+    name: "JSON assignment",
+    match: ['{"user": "ana", "password": "s3cret-pass", "apiKey": "abcdef123456"}', '{"user": "ana", "password": "[REDACTED:secret_value]", "apiKey": "[REDACTED:secret_value]"}', "secret_value"],
+    miss: '{"total_tokens": 9100, "max_tokens": 4000, "token": "<your token>", "password": null, "secret": ""}',
+  },
+  {
+    name: "JSON assignment escaped inside a JSON string",
+    match: ['{"input": "{\\"client_secret\\": \\"zyx987wvu654\\"}"}', '{"input": "{\\"client_secret\\": \\"[REDACTED:secret_value]\\"}"}', "secret_value"],
+    miss: '{"input": "{\\"tokens\\": \\"zyx987wvu654\\"}"}',
+  },
+  {
+    name: "YAML assignment",
+    match: ["db:\n  password: correct-horse-9\n  - api_key: \"plain words here\"\n  secret: p@ss#word9 # rotated\n", "db:\n  password: [REDACTED:secret_value]\n  - api_key: \"[REDACTED:secret_value]\"\n  secret: [REDACTED:secret_value] # rotated\n", "secret_value"],
+    miss: "token: response\npassword: ${{ secrets.DB_PASSWORD }}\nsecret: config.db.secret\napi_key: process.env.KEY,\n  token = fetchToken(user)",
+  },
+  {
+    name: "secret key name (SECRET_KEY, secret_key_base)",
+    match: ["DJANGO_SECRET_KEY=abcdef123\nsecret_key_base: a1a1b2b2c3c3\n", "DJANGO_SECRET_KEY=[REDACTED:secret_value]\nsecret_key_base: [REDACTED:secret_value]\n", "secret_value"],
+    miss: "SECRET_KEY_FILE=/run/secrets/key and secret_keys: 3",
+  },
+  {
+    name: "URL password with an empty user",
+    match: ["redis://:supersecret123@localhost:6379/0", "redis://:[REDACTED:url_password]@localhost:6379/0", "url_password"],
+    miss: "redis://localhost:6379/0 and redis://:${REDIS_PASSWORD}@localhost:6379",
+  },
+  {
+    name: "value with brackets that is not a call",
+    match: ["password: Xy(9!kQ2z\n", "password: [REDACTED:secret_value]\n", "secret_value"],
+    miss: "API_TOKEN=getToken() PASSWORD=$HOME TOKEN=$(cat token.txt) SECRET=%APP_SECRET% PASSWORD=${DB_PASSWORD}",
+  },
+  {
+    name: "AWS secret access key, labelled",
+    match: ["[default]\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n", "[default]\naws_secret_access_key = [REDACTED:secret_value]\n", "secret_value"],
+    miss: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY on its own is 40 characters with no label",
+  },
+];
+
+for (const { name, match: [input, expected, category], miss } of LATER_PATTERNS) {
+  test(`redacts a ${name}`, () => {
+    const result = redactText(input, {});
+    assert.equal(result.text, expected);
+    assert.ok(result.counts[category] >= 1, JSON.stringify(result.counts));
+    assert.deepEqual(Object.keys(result.counts), [category]);
+  });
+  test(`leaves a near miss of a ${name} alone`, () => {
+    const result = redactText(miss, {});
+    assert.equal(result.text, miss);
+    assert.deepEqual(result.counts, {});
+  });
+}
+
+test("an env assignment inside an escaped JSON string keeps the escaped quote", () => {
+  const result = redactText('{"command": "\\"DB_PASSWORD=hunter22x\\" npm start"}', {});
+  assert.equal(result.text, '{"command": "\\"DB_PASSWORD=[REDACTED:secret_value]\\" npm start"}');
+});
+
+test("a key an earlier rule redacts keeps its category inside an assignment", () => {
+  const result = redactText(`API_KEY=sk-${"a1B2c3D4e5F6g7H8i9J0"}`, {});
+  assert.equal(result.text, "API_KEY=[REDACTED:api_key]");
+  assert.deepEqual(result.counts, { api_key: 1 });
+});
+
+test("counts stay by category when several kinds appear together", () => {
+  const text = [
+    `sk_live_${"a".repeat(20)}`,
+    "https://hooks.slack.com/services/T1/B2/abcdefghijkl",
+    "mysql://root:toor-123@localhost/db",
+    "SECRET=abcdefghij",
+  ].join("\n");
+  assert.deepEqual(redactText(text, {}).counts, { api_key: 1, webhook: 1, url_password: 1, secret_value: 1 });
+});
+
+test("redaction stays linear on long runs of letters, digits, quotes and URL-like text", () => {
+  // A scheme pattern without a word boundary rescanned every run of letters
+  // from each position: 20K letters took 200 ms and a 7M-byte transcript hung.
+  // A literal regex retried from every escaped quote of a JSON line cut
+  // mid-string took 100 s for 760K characters.
+  const size = 1_000_000;
+  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`, `PASSWORD="${"\\a".repeat(size / 2)}`, `PASSWORD=${"\\!".repeat(size / 2)}`]) {
+    const started = Date.now();
+    redactText(text, {});
+    assert.ok(Date.now() - started < 2_000, `${text.slice(0, 12)}… took ${Date.now() - started} ms`);
+  }
+});
+
+test("tool-call arguments are redacted inside their JSON: env lines, a quoted export and YAML", () => {
+  // As the parsers write a tool call: JSON.stringify(args), newlines as \n.
+  const args = {
+    command: 'export DB_PASSWORD="hunter22-zzq" && npm start',
+    content: "DB_HOST=x\nDB_PASSWORD=second-line-pw9\nAPI_TOKEN=third-line-tk9\ndb:\n  password: yaml-pw-777\n",
+  };
+  const result = redactText(JSON.stringify(args), {});
+  for (const secret of ["hunter22-zzq", "second-line-pw9", "third-line-tk9", "yaml-pw-777"]) assert.ok(!result.text.includes(secret), secret);
+  assert.deepEqual(result.counts, { secret_value: 4 });
+  assert.deepEqual(JSON.parse(result.text), {
+    command: 'export DB_PASSWORD="[REDACTED:secret_value]" && npm start',
+    content: "DB_HOST=x\nDB_PASSWORD=[REDACTED:secret_value]\nAPI_TOKEN=[REDACTED:secret_value]\ndb:\n  password: [REDACTED:secret_value]\n",
+  });
+});
+
+test("JSON inside a JSON string is redacted too, and a __proto__ key stays a plain key", () => {
+  const nested = JSON.stringify({ input: JSON.stringify({ content: "API_TOKEN=nested-tk-99\n" }) });
+  assert.equal(redactText(nested, {}).text, JSON.stringify({ input: JSON.stringify({ content: "API_TOKEN=[REDACTED:secret_value]\n" }) }));
+  const proto = '{"__proto__":{"x":"DB_PASSWORD=abc123456"}}';
+  assert.equal(redactText(proto, {}).text, '{"__proto__":{"x":"DB_PASSWORD=[REDACTED:secret_value]"}}');
+});
+
+test("only the literal holding the secret changes: spacing, numbers and duplicate keys keep their bytes", () => {
+  const text = '{\n  "id": 12345678901234567890,\n  "f": 1.50,\n  "a": 1, "a": 2,\n  "e": "x\\nAPI_TOKEN=tk-12345\\n"\n}';
+  const result = redactText(text, {});
+  assert.equal(result.text, '{\n  "id": 12345678901234567890,\n  "f": 1.50,\n  "a": 1, "a": 2,\n  "e": "x\\nAPI_TOKEN=[REDACTED:secret_value]\\n"\n}');
+  assert.deepEqual(result.counts, { secret_value: 1 });
+});
+
+test("JSON lines and JSON after prose are redacted inside their strings too", () => {
+  const text = 'log: {"cmd":"a\\nSECRET=abcdefgh\\n"}\n{"x":"y\\npassword: yaml-pw-1\\n"}';
+  assert.equal(redactText(text, {}).text, 'log: {"cmd":"a\\nSECRET=[REDACTED:secret_value]\\n"}\n{"x":"y\\npassword: [REDACTED:secret_value]\\n"}');
+});
+
+test("a JSON value holding escapes is redacted whole", () => {
+  assert.equal(redactText('{"password": "p\\"ss1234"}', {}).text, '{"password": "[REDACTED:secret_value]"}');
+  assert.equal(redactText('{"password": "ab\\\\cd1234"}', {}).text, '{"password": "[REDACTED:secret_value]"}');
+  // Decoded, "\u0024HOME" is $HOME: a reference, left alone.
+  assert.equal(redactText('{"password": "\\u0024HOME"}', {}).text, '{"password": "\\u0024HOME"}');
+});
+
+test("a JSON line cut mid-string skips only the rest of its own line", () => {
+  const text = '{"c":"cut {\\"a\\":\\"b\n{"cmd":"x\\nSECRET=abcdefgh\\n"}';
+  assert.equal(redactText(text, {}).text, '{"c":"cut {\\"a\\":\\"b\n{"cmd":"x\\nSECRET=[REDACTED:secret_value]\\n"}');
+});
+
+test("an env value holding escapes is redacted whole", () => {
+  assert.equal(redactText('export PASSWORD="ab\\"cd123456"', {}).text, 'export PASSWORD="[REDACTED:secret_value]"');
+  assert.equal(redactText("PASSWORD=abc\\!def123456", {}).text, "PASSWORD=[REDACTED:secret_value]");
+});
+
+test("a port followed by a query or fragment holding @ is not a URL password", () => {
+  for (const text of ["https://example.com:8080?email=a@b.com", "https://example.com:8080#a@b", "http://localhost:3000#x@y"]) {
+    assert.deepEqual(redactText(text, {}), { text, counts: {} });
+  }
+});
+
+test("line-anchored secrets on a unified diff's added or removed lines are redacted", () => {
+  assert.equal(redactText('+  password: "yaml-secret-991"', {}).text, '+  password: "[REDACTED:secret_value]"');
+  assert.equal(redactText("-aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", {}).text, "-aws_secret_access_key = [REDACTED:secret_value]");
+  // Moving a committed secret into the environment: the removed line holds it.
+  assert.equal(redactText("x\n-SECRET_KEY=abcdef123456\n+SECRET_KEY=${SECRET}", {}).text, "x\n-SECRET_KEY=[REDACTED:secret_value]\n+SECRET_KEY=${SECRET}");
+  assert.equal(redactText("-DB_PASSWORD=hunter22x", {}).text, "-DB_PASSWORD=[REDACTED:secret_value]");
+  assert.equal(
+    redactText("-postgres://u:hunter22@db\n+postgres://u:newpass99@db", {}).text,
+    "-postgres://u:[REDACTED:url_password]@db\n+postgres://u:[REDACTED:url_password]@db",
+  );
+  // Mid-line, a "-" or "+" before the name still blocks it (a-DB_PASSWORD=x is
+  // part of a longer word).
+  assert.deepEqual(redactText("a-DB_PASSWORD=hunter22x", {}).counts, {});
+});
+
+test("a quoted YAML value holding escapes is redacted whole", () => {
+  assert.equal(redactText('password: "ab\\"cd123456"', {}).text, 'password: "[REDACTED:secret_value]"');
+  assert.equal(redactText("password: 'it''s-a-secret'", {}).text, "password: '[REDACTED:secret_value]'");
+});
+
+test("a URL password holding # or ? is still redacted", () => {
+  for (const [text, want] of [
+    ["redis://:my#secret99@localhost:6379", "redis://:[REDACTED:url_password]@localhost:6379"],
+    ["postgres://admin:Pa?ss9word@db/app", "postgres://admin:[REDACTED:url_password]@db/app"],
+    // No host before the ":", so the digits cannot be a port.
+    ["redis://:123#abc999@host", "redis://:[REDACTED:url_password]@host"],
+    // A user name, not a host, before the ":": the digits are no port.
+    ["postgres://admin:123#abc999@db/app", "postgres://admin:[REDACTED:url_password]@db/app"],
+    // A single-label host cannot be told from a user name: redacted, by choice
+    // (the README says so), since reading admin:123#… as a port would leak.
+    ["http://web:8080?next=a@b", "http://web:[REDACTED:url_password]@b"],
+  ]) {
+    assert.equal(redactText(text, {}).text, want);
+  }
+});
+
+test("a quoted bearer header value is redacted", () => {
+  assert.equal(redactText('Authorization: Bearer "abcd1234efgh5678"', {}).text, 'Authorization: Bearer "[REDACTED:bearer]"');
+  assert.equal(redactText("Authorization: Bearer 'abcd1234'", {}).text, "Authorization: Bearer '[REDACTED:bearer]'");
+});
+
+test("a bearer header in an escaped JSON string is counted once and keeps its closing quote", () => {
+  const text = JSON.stringify({ command: 'curl -H "Authorization: Bearer abcdef1234567890"' });
+  const result = redactText(text, {});
+  assert.equal(result.text, '{"command":"curl -H \\"Authorization: Bearer [REDACTED:bearer]\\""}');
+  assert.deepEqual(result.counts, { bearer: 1 });
+});
+
+test("a subshell's closing bracket stays outside the redacted value", () => {
+  const result = redactText("$(API_TOKEN=abc123def) and (cd app && API_TOKEN=abc123def)", {});
+  assert.equal(result.text, "$(API_TOKEN=[REDACTED:secret_value]) and (cd app && API_TOKEN=[REDACTED:secret_value])");
+});
+
+test("JSON text with nothing to redact keeps its exact bytes, spacing included", () => {
+  for (const text of ['{"a": 1,  "b": "plain"}', '[ "x", {"total_tokens": 9100} ]', "{not json", '{"path": "/tmp/x"}']) {
+    assert.equal(redactText(text, {}).text, text);
+    assert.deepEqual(redactText(text, {}).counts, {});
+  }
+});
+
+test("a secret in JSON is counted once, not again in the serialized text", () => {
+  const result = redactText(JSON.stringify({ command: `curl -H x sk-${"a1B2c3D4e5F6g7H8i9J0"}`, env: "SECRET=abcdefghij" }), {});
+  assert.deepEqual(result.counts, { api_key: 1, secret_value: 1 });
+});
+
+test("deeply nested JSON is redacted without overflowing the stack", () => {
+  const deep = `${"[".repeat(5_000)}"DB_PASSWORD=abc123456"${"]".repeat(5_000)}`;
+  const result = redactText(deep, {});
+  assert.equal(result.text, `${"[".repeat(5_000)}"DB_PASSWORD=[REDACTED:secret_value]"${"]".repeat(5_000)}`);
+  // JSON in a JSON string, 12 levels down (each level doubles the escaping,
+  // so far deeper strings cannot exist in practice; past 16 the plain rules
+  // take over): still redacted.
+  let nested = "API_TOKEN=deep-tk-12345";
+  for (let i = 0; i < 12; i += 1) nested = JSON.stringify({ v: nested });
+  const inner = redactText(nested, {});
+  assert.deepEqual(inner.counts, { secret_value: 1 });
+  assert.ok(!inner.text.includes("deep-tk-12345"));
 });

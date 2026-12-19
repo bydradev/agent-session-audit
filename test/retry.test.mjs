@@ -72,7 +72,7 @@ async function audit(answers, extra = []) {
   const stderr = sink();
   const progress = [];
   try {
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, `--html=${join(out, "audit.html")}`, ...extra], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, `--html=${join(out, "audit.html")}`, ...extra], {
       stdout,
       stderr,
       env: KEY_ENV,
@@ -158,7 +158,7 @@ test("the terminal progress says an attempt answered at once and that it asks ag
   const subq = await fakeSubq([{ findings: [], completion: 84 }, { findings: [FINDING], completion: 20_000 }]);
   try {
     const stdout = sink();
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], { stdout, stderr: sink(), env: KEY_ENV });
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out], { stdout, stderr: sink(), env: KEY_ENV });
     assert.equal(code, 1);
     assert.match(stdout.text, /attempt 1 of 5 answered at once \(empty, 84 output tokens\); asking again, attempt 2 of 5/);
     assert.match(stdout.text, /Reading the whole session \(attempt 2 of 5\)/);
@@ -256,7 +256,7 @@ test("a run that must wait says so in the progress line", { timeout: 20_000 }, a
   const pacer = createPacer({ limit: 1000, now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms; } });
   try {
     const stdout = sink();
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], { stdout, stderr: sink(), env: KEY_ENV, pacer });
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out], { stdout, stderr: sink(), env: KEY_ENV, pacer });
     assert.equal(code, 1);
     assert.deepEqual(slept, [60_000]);
     assert.match(stdout.text, /waiting 60s +to stay under SubQ's 5M input tokens a minute/);

@@ -82,7 +82,7 @@ async function audit(answers, args = [FIXTURE], io = {}) {
   const stderr = sink();
   const progress = [];
   try {
-    const code = await main([...args, "--base-url", subq.baseUrl, "--out", out, `--html=${join(out, "audit.html")}`], {
+    const code = await main([...args, "--yes", "--base-url", subq.baseUrl, "--out", out, `--html=${join(out, "audit.html")}`], {
       stdout,
       stderr,
       env: KEY_ENV,

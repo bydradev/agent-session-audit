@@ -235,7 +235,7 @@ test("the HTML headline, overlay, lost tag and not-run line name a cut's request
   const { json } = buildReport(input);
   const page = renderPage(buildHtml({ report: json })).app;
   const h1 = select(page, "h1")[0].textContent;
-  assert.match(h1, /A read of the first 1M of the session \(1\.49M with rules and diff\) finds 1\.$/);
+  assert.match(h1, /A read cut off after the first 1M of the session \(1\.49M with rules and diff\) finds 1 of them\.$/);
   const panelText = select(page, "section", "panel").map((p) => p.textContent).join(" ");
   assert.match(panelText, /Cut to 200K of the session \(676K with rules and diff\): not run/);
   // The bars keep a visible column: the long part is its own line, and the grid gives the bar a minimum width.
@@ -259,7 +259,7 @@ test("the demo's headline and overlay keep the short form", () => {
   const input = reportInput([cutWith({ budget: 1_000_000, estimate: 1_157_000, rulesDiffTokens: 12_000, kept: [one.finding], lost: [two.finding] })]);
   input.results = { verified: [one, two], unverified: [] };
   const page = renderPage(buildHtml({ report: buildReport(input).json })).app;
-  assert.match(select(page, "h1")[0].textContent, /A 1M-token read finds 1\.$/);
+  assert.match(select(page, "h1")[0].textContent, /A read cut off after the first 1M tokens finds 1 of them\.$/);
 });
 
 test("the Markdown per-cut lines name a cut's request when it is much larger", () => {

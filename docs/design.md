@@ -164,10 +164,44 @@ packed or reported: the request text is the same with or without it.
 
 Before anything leaves the machine, `src/redact.mjs` replaces:
 
-- API keys and tokens: `sk-…`, `oc_sk_…`, GitHub `gh[pousr]_…`, AWS `AKIA…`,
-  Slack `xox…-…`, Google `AIza…`, JWTs (`eyJ…`), `Authorization: Bearer …`
-  headers and PEM private-key blocks;
-- the user's home directory in paths, with `$HOME`.
+- API keys and tokens (`api_key`): `sk-…`, `oc_sk_…`, GitHub `gh[pousr]_…`
+  and `github_pat_…`, AWS `AKIA…`, Slack `xox[baprs]-…`, Google `AIza…`,
+  Stripe `(sk|rk|pk)_(live|test)_…`, npm `npm_` plus 36 characters, and
+  Google OAuth `ya29.…`, `1//0…` and `GOCSPX-…`;
+- JWTs (`eyJ…`, `jwt`), `Authorization: Bearer …` headers (`bearer`) and PEM
+  private-key blocks (`private_key`);
+- Slack webhook URLs (`webhook`);
+- the password in `scheme://user:password@host`, the user possibly empty
+  (`url_password`); digits then `?` or `#` after a host-like name are a port
+  and a query, not a password;
+- the value assigned to a name ending in PASSWORD, PASSWD, PASSPHRASE, SECRET,
+  SECRET_KEY, SECRET_KEY_BASE, TOKEN, API_KEY, ACCESS_KEY or PRIVATE_KEY
+  (`secret_value`), in three forms:
+  env `NAME=value` (upper-case name, no spaces), JSON `"name": "value"` (also
+  escaped inside a JSON string) and YAML `name: value` at the start of a line
+  (a diff's `+` or `-` may lead it),
+  plus the AWS credentials file's `aws_secret_access_key = …`. A value is kept
+  when it is shorter than 6 characters, a reference (`$NAME`, `${…}`, `$(…)`,
+  `%NAME%`, `{{ … }}`, `process.env…`), a placeholder (`<…>`, `***`,
+  `password`, `changeme`), or looks like code (a whole call, a dotted name, a
+  trailing `,` or `;`, or an unquoted bare word in YAML). `name = value` is
+  not matched: in a transcript it is mostly code. Inside a JSON string a
+  newline is `\n` and a quote `\"` (tool-call arguments are
+  `JSON.stringify(args)`, and tool output is often JSON or JSON lines), so
+  each JSON string literal holding an escape is decoded, redacted as text of
+  its own (recursively, up to 16 levels of JSON in strings) and encoded again
+  in place only when that changed it; everything else in the text keeps its
+  bytes (inside a changed literal, `JSON.stringify` may write other escapes
+  differently, such as `\u00e9` as `é`). Literals pair from the first quote
+  on a line, so an odd quote earlier in a line, or a line cut off inside a
+  string, leaves the rest of that line to the plain rules; the scan is one
+  pass, skipping to the next line when a literal does not close;
+- the user's home directory in paths, with `$HOME` (`home_dir`).
+
+The later rules (from `github_pat_` on) run after the earlier ones and skip
+text already redacted, so what the earlier rules produced is unchanged. Every
+pattern is linear in the text length (the URL scheme starts at a word
+boundary).
 
 It returns the text and a count per category. Only counts are reported; the
 removed values are never logged, stored in the report or written to disk.
@@ -459,7 +493,10 @@ person's own sessions. It checks `SUBQ_API_KEY` first, before the first
 menu (unless `--dry-run`), and without it stops with exit 2 and says how to
 set it (`export SUBQ_API_KEY=<your key>`, then run again). Without a terminal
 and without arguments it prints how to run it and exits 2 instead of waiting
-for input.
+for input. Without a terminal a real session is sent only with `--yes`:
+`runAudit` checks this before reading any file and otherwise stops with exit 2
+and nothing sent (`NO_TERMINAL_CONSENT`); the invented demo
+(`inventedSession`) and `--dry-run` are exempt.
 
 - Demo (`--demo quick|large`; on a terminal it still asks "Continue?" unless `--yes` is given, and whether to keep the demo files): `generateFixture` from
   `fixtures/recall/generate.mjs` (shipped in the package) writes the session,
@@ -491,8 +528,10 @@ for input.
   request without rules or diff, with a fit state (`fits`; `may not fit` within
   5% of the limit or when the file is over 256 MiB and only a rough ratio of
   its size is shown; `over`) and a mark over 1M tokens. Without a terminal
-  (`--search`) the newest session is audited, with no listing and no
-  transcript read for one; on a terminal `--search` runs the same
+  `--search` picks nothing: it lists every session found, newest first, with
+  its lead file path, subagent count and subagent folder, reads no
+  transcript for a size,
+  audits nothing and exits 0 (auditing needs the files named); on a terminal `--search` runs the same
   own-session flow (`runOwnSession`) as the guided start, revisions included.
   A repository with no commits yet (unborn HEAD) counts as no repository for
   inference, and its working-tree diff is taken against the empty tree.
@@ -649,8 +688,10 @@ column carries the request. When the rules and diff alone (`rulesDiffTokens`)
 exceed a cut's budget, the preview prints one "Note:" line per such cut and
 the Markdown comparison and the HTML "Findings by how much was read" panel
 repeat it (`rulesDiffNote`). The long form also reaches the HTML headline ("A
-read of the first 1M of the session (1.49M with rules and diff) finds 1."; the
-demo keeps "A 1M-token read finds 1."), the strip overlay ("Not read in the
+read cut off after the first 1M of the session (1.49M with rules and diff)
+finds 1 of them."; the demo keeps "A read cut off after the first 1M tokens
+finds 1 of them."; the wording says the read was cut short, since a cut can
+only find what lies inside it), the strip overlay ("Not read in the
 first 1M of the session" with the request on a second line), the lost tag
 ("not found in the first 1M of the session (…)"), the not-run lines, and the
 Markdown per-cut lines ("- 200,000 of the session (676,000 with rules and
