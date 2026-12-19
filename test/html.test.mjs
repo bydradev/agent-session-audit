@@ -410,12 +410,19 @@ test("all calls, measured has its own figure, and each read gets a row with its 
   assert.ok(figs.includes("2 sTotal time6 calls"), figs.join(" | "));
   const table = select(app, "table", "grid")[0];
   assert.ok(table, "a per-read table");
-  assert.deepEqual(select(table, "th").map((th) => th.textContent), ["Read", "Input tokens", "Output tokens", "Time", "Attempts", "Repair calls"]);
+  assert.deepEqual(select(select(table, "thead")[0], "th").map((th) => th.textContent), ["Read", "Input tokens", "Output tokens", "Time", "Attempts", "Repair calls"]);
+  // Labelled by its heading, and each row by its first cell.
+  assert.equal(table.getAttribute("aria-labelledby"), "reads-title");
+  assert.equal(select(app, "h3").find((heading) => heading.id === "reads-title").textContent, "Each read");
+  for (const tr of select(table, "tbody")[0].children) {
+    assert.equal(tr.children[0].tagName, "th");
+    assert.equal(tr.children[0].getAttribute("scope"), "row");
+  }
   const rows = select(table, "tbody")[0].children.map((tr) => tr.children.map((td) => td.textContent));
   assert.deepEqual(rows, [
     ["Whole session", "800", "40", "2 s", "1", "none needed"],
     ["First 1M", "1,100", "2,050", "1 min 37 s", "2 (1 without reviewing)", "1"],
-    ["First 200Knot reviewed", "200", "5", "1 s", "1 (1 without reviewing)", "none needed"],
+    ["First 200K not reviewed", "200", "5", "1 s", "1 (1 without reviewing)", "none needed"],
   ]);
   assert.match(texts(app, "p", "sub").join(" "), /Not reviewed: Savant returned without reviewing the session on every attempt/);
 });

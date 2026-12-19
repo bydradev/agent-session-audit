@@ -120,10 +120,11 @@ h1 {
 .reads p.sub { margin: 0 0 10px; color: var(--ink-2); font-size: 12.5px; }
 table.grid { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 table.grid th { text-align: right; font-weight: 600; color: var(--ink-2); font-size: 12.5px; padding: 4px 8px; border-bottom: 1px solid var(--hair); white-space: nowrap; }
-table.grid td { text-align: right; padding: 6px 8px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
-table.grid tr:first-child td { border-top: 0; }
+table.grid td, table.grid tbody th { text-align: right; padding: 6px 8px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.grid tbody th { font-weight: 400; color: var(--ink); font-size: 13.5px; border-bottom: 0; }
+table.grid tbody tr:first-child td, table.grid tbody tr:first-child th { border-top: 0; }
 table.grid th:first-child, table.grid td:first-child { text-align: left; padding-left: 0; }
-.tag.notrev { border-color: var(--critical); margin-left: 8px; }
+.tag.notrev { border-color: var(--critical); margin-left: 4px; }
 
 /* body grid */
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; align-items: start; }
@@ -606,7 +607,7 @@ table.kv td:first-child { color: var(--ink-2); }
       var atOnce = attempts.filter(function (a) { return a.answeredAtOnce; }).length;
       var label = r.label || (r.arm === "full" || r.budget == null ? "Whole session" : "First " + compact(r.budget));
       return h("tr", {}, [
-        h("td", {}, [label, r.reviewed === false ? h("span", { class: "tag notrev", text: "not reviewed" }) : null]),
+        h("th", { scope: "row" }, r.reviewed === false ? [label + " ", h("span", { class: "tag notrev", text: "not reviewed" })] : [label]),
         h("td", { text: NF.format(r.promptTokens || 0) }),
         h("td", { text: NF.format(r.completionTokens || 0) }),
         h("td", { text: duration((r.seconds || 0) * 1000) }),
@@ -615,10 +616,10 @@ table.kv td:first-child { color: var(--ink-2); }
       ]);
     });
     return h("section", { class: "reads" }, [
-      h("h3", { text: "Each read" }),
+      h("h3", { id: "reads-title", text: "Each read" }),
       h("p", { class: "sub", text: "Tokens and time are measured, over every call of that read." +
         (notReviewed ? " Not reviewed: Savant returned without reviewing the session on every attempt, so that read has no findings to count." : "") }),
-      h("table", { class: "grid" }, [
+      h("table", { class: "grid", "aria-labelledby": "reads-title" }, [
         h("thead", {}, [h("tr", {}, head.map(function (t) { return h("th", { scope: "col", text: t }); }))]),
         h("tbody", {}, rows)
       ])
