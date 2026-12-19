@@ -560,13 +560,29 @@ test("an exit from elsewhere during a demo still removes the demo directory", as
   }
 });
 
-test("own session: the key is checked before any question (except with --dry-run)", async () => {
+test("the guided start checks the key before the first menu and says how to set it (except with --dry-run)", async () => {
   const { ask, asked } = scripted("2");
+  const stdout = sink();
   const stderr = sink();
-  const code = await main([], { ask, stdout: sink(), stderr, env: {} });
+  const code = await main([], { ask, stdout, stderr, env: {} });
   assert.equal(code, 2);
-  assert.equal(asked.length, 1, "only the guided choice was asked");
-  assert.match(stderr.text, /SUBQ_API_KEY is not set/);
+  assert.equal(asked.length, 0, "no question is asked without a key");
+  assert.doesNotMatch(stdout.text, /What would you like to audit/);
+  assert.match(stderr.text, /SUBQ_API_KEY is not set\. Set it in this shell, then run again:\n  export SUBQ_API_KEY=<your key>\n/);
+  // An empty key is no key.
+  const empty = scripted("2");
+  assert.equal(await main([], { ask: empty.ask, stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "" } }), 2);
+  assert.equal(empty.asked.length, 0);
+  // --dry-run sends nothing, so it needs no key and the menu is shown.
+  const home = mkdtempSync(join(tmpdir(), "guided-home-"));
+  try {
+    const dry = scripted("2", "n", "n", "n", "n", "n");
+    const dryOut = sink();
+    assert.equal(await main(["--dry-run"], { ask: dry.ask, homeDir: home, stdout: dryOut, stderr: sink(), env: {} }), 2);
+    assert.match(dryOut.text, /What would you like to audit/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("own session: choosing none ends with a message and exit 0", async () => {

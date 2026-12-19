@@ -423,8 +423,11 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 
 `agent-session-audit` with no session arguments on a terminal runs
 `src/guided.mjs`: it asks whether to audit the invented demo or one of the
-person's own sessions. Without a terminal and without arguments it prints how
-to run it and exits 2 instead of waiting for input.
+person's own sessions. It checks `SUBQ_API_KEY` first, before the first
+menu (unless `--dry-run`), and without it stops with exit 2 and says how to
+set it (`export SUBQ_API_KEY=<your key>`, then run again). Without a terminal
+and without arguments it prints how to run it and exits 2 instead of waiting
+for input.
 
 - Demo (`--demo quick|large` without questions): `generateFixture` from
   `fixtures/recall/generate.mjs` (shipped in the package) writes the session,

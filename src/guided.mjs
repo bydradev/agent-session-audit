@@ -30,16 +30,21 @@ function tildify(file, homeDir = os.homedir()) {
   return file === homeDir || file.startsWith(`${homeDir}${path.sep}`) ? `~${file.slice(homeDir.length)}` : file;
 }
 
+/** How to set the key, in the error every path without one gives. */
+export const MISSING_KEY =
+  "SUBQ_API_KEY is not set. Set it in this shell, then run again:\n" +
+  "  export SUBQ_API_KEY=<your key>\n" +
+  "It is read from the environment only, never from a file in the repository. --dry-run needs no key.";
+
 function requireKey(options, io) {
-  if (!options.dryRun && !io.env.SUBQ_API_KEY) {
-    throw new AuditError(
-      "SUBQ_API_KEY is not set. Export it, or run the CLI with the key in its environment; it is never read from a file in the repository.",
-    );
-  }
+  if (!options.dryRun && !io.env.SUBQ_API_KEY) throw new AuditError(MISSING_KEY);
 }
 
 /** The guided flow. Returns the exit code. */
 export async function runGuided(options, io) {
+  // Before the first menu: without a key every path but --dry-run would stop
+  // after the questions, so say how to set it now.
+  requireKey(options, io);
   const out = io.stdout;
   const style = createStyle(out, io.env);
   out.write(`${style.bold("agent-session-audit")}\n\n`);

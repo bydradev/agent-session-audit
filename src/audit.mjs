@@ -774,7 +774,7 @@ export async function runAudit(options, io) {
   const apiKey = io.env.SUBQ_API_KEY;
   if (!apiKey) {
     throw new AuditError(
-      "SUBQ_API_KEY is not set. Export it, or run the CLI with the key in its environment; it is never read from a file in the repository.",
+      "SUBQ_API_KEY is not set. Set it in this shell, then run again:\n  export SUBQ_API_KEY=<your key>\nIt is read from the environment only, never from a file in the repository. --dry-run needs no key.",
     );
   }
   // The comparison cuts are packed before the preview, so it can show what

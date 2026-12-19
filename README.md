@@ -37,8 +37,11 @@ The audit is one long-context request, not a map-reduce over chunks:
 Requires Node.js 20+ and a SubQ API key in `SUBQ_API_KEY`; the demo also needs git 2.28 or later on `PATH` (it builds a small repository with `git init --initial-branch`). Nothing to clone, install or build:
 
 ```sh
+export SUBQ_API_KEY=<your key>
 npx github:bydradev/agent-session-audit
 ```
+
+Without the key it stops before the first question and says how to set it (`--dry-run`, which sends nothing, needs no key).
 
 On a terminal it opens a short guided start:
 
