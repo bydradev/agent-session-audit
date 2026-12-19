@@ -175,12 +175,26 @@ test("the HTML page's inline effort rule is in step with DEFAULT_EFFORT", () => 
   assert.ok(template.includes(`D.effort === ${JSON.stringify(DEFAULT_EFFORT)} ? ${JSON.stringify(effortLabel(DEFAULT_EFFORT))}`));
 });
 
-test("runAudit called without an effort records and shows the default", async () => {
+test("runAudit called without an effort records and shows the default", { timeout: 20_000 }, async () => {
   const { runAudit } = await import("../src/audit.mjs");
-  const stdout = sink();
   const { createPrompter } = await import("../src/interactive.mjs");
+  // Shown in the preview (declined at "Continue?", so nothing is sent).
+  const stdout = sink();
   const { ask } = scripted("n");
   const prompter = createPrompter({ isTTY: true, ask, stdout });
   await runAudit({ sessions: [FIXTURE], baseUrl: "http://127.0.0.1:1/v1" }, { stdout, stderr: sink(), env: KEY_ENV, prompter });
   assert.ok(stdout.text.includes("  Effort: high (default)\n"), stdout.text);
+  // Sent and recorded: a full run with no effort in its options.
+  const subq = await fakeSubq();
+  const out = mkdtempSync(join(tmpdir(), "audit-effort-api-"));
+  try {
+    const options = parseArgs([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--yes"]);
+    delete options.effort;
+    await runAudit(options, { stdout: sink(), stderr: sink(), env: KEY_ENV });
+    assert.equal(subq.requests[0].reasoning_effort, DEFAULT_EFFORT);
+    assert.equal(JSON.parse(readFileSync(join(out, "audit.json"), "utf8")).effort, DEFAULT_EFFORT);
+  } finally {
+    subq.close();
+    rmSync(out, { recursive: true, force: true });
+  }
 });
