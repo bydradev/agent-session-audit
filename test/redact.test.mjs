@@ -278,8 +278,10 @@ test("counts stay by category when several kinds appear together", () => {
 test("redaction stays linear on long runs of letters, digits, quotes and URL-like text", () => {
   // A scheme pattern without a word boundary rescanned every run of letters
   // from each position: 20K letters took 200 ms and a 7M-byte transcript hung.
+  // A literal regex retried from every escaped quote of a JSON line cut
+  // mid-string took 100 s for 760K characters.
   const size = 1_000_000;
-  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`]) {
+  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`]) {
     const started = Date.now();
     redactText(text, {});
     assert.ok(Date.now() - started < 2_000, `${text.slice(0, 12)}… took ${Date.now() - started} ms`);
@@ -318,6 +320,18 @@ test("only the literal holding the secret changes: spacing, numbers and duplicat
 test("JSON lines and JSON after prose are redacted inside their strings too", () => {
   const text = 'log: {"cmd":"a\\nSECRET=abcdefgh\\n"}\n{"x":"y\\npassword: yaml-pw-1\\n"}';
   assert.equal(redactText(text, {}).text, 'log: {"cmd":"a\\nSECRET=[REDACTED:secret_value]\\n"}\n{"x":"y\\npassword: [REDACTED:secret_value]\\n"}');
+});
+
+test("a JSON value holding escapes is redacted whole", () => {
+  assert.equal(redactText('{"password": "p\\"ss1234"}', {}).text, '{"password": "[REDACTED:secret_value]"}');
+  assert.equal(redactText('{"password": "ab\\\\cd1234"}', {}).text, '{"password": "[REDACTED:secret_value]"}');
+  // Decoded, "\u0024HOME" is $HOME: a reference, left alone.
+  assert.equal(redactText('{"password": "\\u0024HOME"}', {}).text, '{"password": "\\u0024HOME"}');
+});
+
+test("a JSON line cut mid-string skips only the rest of its own line", () => {
+  const text = '{"c":"cut {\\"a\\":\\"b\n{"cmd":"x\\nSECRET=abcdefgh\\n"}';
+  assert.equal(redactText(text, {}).text, '{"c":"cut {\\"a\\":\\"b\n{"cmd":"x\\nSECRET=[REDACTED:secret_value]\\n"}');
 });
 
 test("a subshell's closing bracket stays outside the redacted value", () => {

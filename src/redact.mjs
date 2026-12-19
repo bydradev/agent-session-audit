@@ -39,8 +39,13 @@ const ENV_ASSIGNMENT = new RegExp(
   `(?<![A-Za-z0-9_$.-])([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("[^"\\n]*"|'[^'\\n]*'|[^\\s'"\`;|&\\\\]+)`,
   "g",
 );
-// JSON: "name": "value", also as it appears escaped inside a JSON string.
+// JSON: "name": "value"; the value may hold escapes (\" or \\).
 const JSON_ASSIGNMENT = new RegExp(
+  `((?<![A-Za-z0-9_\\\\])"[A-Za-z0-9_.-]*(?:${SECRET_WORDS})"\\s*:\\s*")((?:[^"\\\\\\n]|\\\\[^\\n])+)(")`,
+  "gi",
+);
+// The same as it appears escaped inside a JSON string (\"name\": \"value\").
+const JSON_ESCAPED_ASSIGNMENT = new RegExp(
   `((?<![A-Za-z0-9_])(\\\\?)"[A-Za-z0-9_.-]*(?:${SECRET_WORDS})\\2"\\s*:\\s*\\2")([^"\\\\\\n]+)(\\2")`,
   "gi",
 );
@@ -113,9 +118,53 @@ export function redactText(text, { homeDir } = {}) {
   return redactAt(text, homeDir, 0);
 }
 
-// A JSON string literal on one line: quotes, then characters or escapes. The
-// two alternatives cannot overlap, so the scan is linear.
-const STRING_LITERAL = /"(?:[^"\\\n]|\\.)*"/g;
+// Calls `replace` for each JSON string literal on one line ("…", escapes
+// allowed) that holds a backslash, and returns the text with its answers.
+// One pass: a literal that does not close before the end of its line (a JSON
+// line cut mid-string) skips to the next line, so no character is scanned
+// twice. A regex retried from every later quote was quadratic there.
+function mapEscapedLiterals(text, replace) {
+  let out = "";
+  let copied = 0;
+  let i = text.indexOf('"');
+  while (i >= 0) {
+    let j = i + 1;
+    let escaped = false;
+    let closed = false;
+    while (j < text.length) {
+      const c = text.charCodeAt(j);
+      if (c === 34) {
+        closed = true;
+        break;
+      }
+      if (c === 10) break;
+      if (c === 92) {
+        if (text.charCodeAt(j + 1) === 10 || j + 1 >= text.length) break;
+        escaped = true;
+        j += 2;
+        continue;
+      }
+      j += 1;
+    }
+    if (!closed) {
+      // Unclosed: nothing on the rest of this line is a literal we can pair.
+      const next = text.indexOf("\n", j);
+      if (next < 0) break;
+      i = text.indexOf('"', next + 1);
+      continue;
+    }
+    if (escaped) {
+      const literal = text.slice(i, j + 1);
+      const replacement = replace(literal);
+      if (replacement !== literal) {
+        out += text.slice(copied, i) + replacement;
+        copied = j + 1;
+      }
+    }
+    i = text.indexOf('"', j + 1);
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
 // JSON inside strings deeper than this is left to the plain rules. Each level
 // doubles the escaping, so real text never gets near it.
 const MAX_JSON_DEPTH = 16;
@@ -124,10 +173,9 @@ function redactAt(text, homeDir, depth) {
   const counts = {};
   let decoded = text;
   if (depth < MAX_JSON_DEPTH && text.includes("\\")) {
-    decoded = text.replace(STRING_LITERAL, (literal) => {
-      // Without an escape the literal reads the same in the text itself, and
-      // the plain rules below see it there.
-      if (!literal.includes("\\")) return literal;
+    // Without an escape a literal reads the same in the text itself, and the
+    // plain rules below see it there.
+    decoded = mapEscapedLiterals(text, (literal) => {
       let value;
       try {
         value = JSON.parse(literal);
@@ -218,7 +266,19 @@ function redactPlain(text, homeDir) {
     bump(counts, "secret_value");
     return `${name}${redactValue(secret)}${tail}`;
   });
-  out = out.replace(JSON_ASSIGNMENT, (match, prefix, _slash, value, suffix) => {
+  out = out.replace(JSON_ASSIGNMENT, (match, prefix, value, suffix) => {
+    // Check the value as JSON reads it ("p\"ss1234" is p"ss1234).
+    let decoded = value;
+    try {
+      decoded = JSON.parse(`"${value}"`);
+    } catch {
+      // An invalid escape: check the raw text.
+    }
+    if (!isSecretValue(decoded)) return match;
+    bump(counts, "secret_value");
+    return `${prefix}[REDACTED:secret_value]${suffix}`;
+  });
+  out = out.replace(JSON_ESCAPED_ASSIGNMENT, (match, prefix, _slash, value, suffix) => {
     if (!isSecretValue(value)) return match;
     bump(counts, "secret_value");
     return `${prefix}[REDACTED:secret_value]${suffix}`;

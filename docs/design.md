@@ -189,7 +189,11 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
   each JSON string literal holding an escape is decoded, redacted as text of
   its own (recursively, up to 16 levels of JSON in strings) and encoded again
   in place only when that changed it; everything else in the text keeps its
-  bytes;
+  bytes (inside a changed literal, `JSON.stringify` may write other escapes
+  differently, such as `\u00e9` as `é`). Literals pair from the first quote
+  on a line, so an odd quote earlier in a line, or a line cut off inside a
+  string, leaves the rest of that line to the plain rules; the scan is one
+  pass, skipping to the next line when a literal does not close;
 - the user's home directory in paths, with `$HOME` (`home_dir`).
 
 The later rules (from `github_pat_` on) run after the earlier ones and skip
