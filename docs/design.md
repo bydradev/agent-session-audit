@@ -514,8 +514,9 @@ discarded, exactly:
   read and dropped.
 - Keys typed before a question without Enter are not delivered while no
   question is open, so nothing can drop them then. At the questions with no
-  default or a 200 ms window ("Continue?", own session or demo, and the
-  session question) consent means typed after the question appears, on every
+  default or a 200 ms window ("Continue?", own session or demo, the
+  session question, and for an own session "Also compare with shorter
+  reads?") consent means typed after the question appears, on every
   platform, so `askOnce` with `typed: true` refuses them when they arrive.
   Where they arrive depends on the platform:
   - macOS (checked on a pty): the terminal holds them until Enter and
@@ -539,11 +540,12 @@ discarded, exactly:
   answer must be typed key by key and that scripts can pass session files
   with `--yes` (for the demo, `--demo quick|large --yes`). Ctrl-C still
   cancels.
-- At "Continue?" (own session or demo) an answer line that arrives within
-  200 ms of the prompt being drawn is dropped and the prompt is drawn again.
+- At "Continue?" (own session or demo) and "Also compare with shorter
+  reads?" (own session) an answer line that arrives within 200 ms of the
+  prompt being drawn is dropped and the prompt is drawn again.
 - Nothing else: at other questions the next line is the answer; at these,
-  the next line typed key by key after the prompt (and, for "Continue?",
-  after 200 ms) is the answer.
+  the next line typed key by key after the prompt (and, for "Continue?" and
+  the compare question, after 200 ms) is the answer.
 
 For one of the person's own sessions, after the repository and commits and
 before the request preview, it asks "Also compare with shorter reads (the
