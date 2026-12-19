@@ -126,11 +126,13 @@ export function matchFindings(fullFindings, cutFindings) {
  * @param {Array<{ budget: number, findings?: object[], error?: string,
  *   estimate?: number, includedEvents?: number, droppedEvents?: number }>} cuts
  */
-export function compareRuns(fullFindings, cuts) {
+export function compareRuns(fullFindings, cuts, { reviewed = true } = {}) {
   return cuts.map((cut) => {
     // A cut never reviewed (or never sent) measured nothing: no kept, lost or
-    // extra findings, rather than every whole-session finding "lost".
-    if (cut.notReviewed || cut.notRun) {
+    // extra findings, rather than every whole-session finding "lost". A
+    // skipped cut is the whole session's result, so when that was never
+    // reviewed it measured nothing either.
+    if (cut.notReviewed || cut.notRun || (cut.skipped && !reviewed)) {
       return { ...cut, kept: null, lost: null, extra: null };
     }
     if (cut.error) {

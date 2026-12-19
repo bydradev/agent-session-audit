@@ -155,7 +155,8 @@ skips and reports as skipped.
 
 Parsers also set an internal `callId` on tool-call and tool-result events
 (Claude Code `tool_use.id` / `tool_result.tool_use_id`, OMP `toolCall.id` /
-`toolResult.toolCallId`, Codex `call_id`) for the evidence check. It is never
+`toolResult.toolCallId`, on the block or, when the output is a text block of a
+`toolResult` message, on the message; Codex `call_id`) for the evidence check. It is never
 packed or reported: the request text is the same with or without it.
 
 ## Redaction
@@ -416,7 +417,7 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 | `reviewed` | false when every attempt at the whole session answered at once (see Answers given at once); then nothing in the report says "no findings" | `src/audit.mjs` |
 | `reads[]` | one entry per audit read in run order (the whole session first, then each cut largest first; with `--runs N`, each run of an arm is a read): `{ arm: "full" \| "cut", budget: null \| number, atOnceBelow: 1000 \| 5000 (the threshold that applied), label: "Whole session" \| "First 1M" \| … (with " (run k of N)" when `--runs` is over 1), reviewed, attempts: [{ promptTokens, completionTokens, seconds, findings, answeredAtOnce, questionRepeated }], repairCalls, promptTokens, completionTokens, seconds }`. An attempt's `findings` is the count Savant returned (before the evidence check); its token figures are the API's measured usage (null when not reported). The read's last three fields are totals over its attempts and repair calls. A read that failed with an error has no entry | `src/audit.mjs` (`runOne`, `runMany`) |
 | `rulesSource` | `{ kind: "commit", rev, short }` when the rules were read at the head commit, `{ kind: "working-tree" }` otherwise, null without `--repo` | `src/audit.mjs`, `src/repo.mjs` |
-| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full); `notReviewed: true` when every attempt at the cut answered at once, `notRun: true` when the cut was not sent because the whole session was not reviewed (both with `error` saying so); for those two, `kept`, `lost`, `extra` and `extraFindings` are null (nothing was measured), and the Markdown and terminal show "–" | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
+| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full); `notReviewed: true` when every attempt at the cut answered at once, `notRun: true` when the cut was not sent because the whole session was not reviewed (both with `error` saying so); for those two, and for a skipped cut when the whole session was not reviewed, `kept`, `lost`, `extra` and `extraFindings` are null (nothing was measured), and the Markdown and terminal show "–" | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
 
 ## Guided start
 

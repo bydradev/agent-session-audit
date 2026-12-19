@@ -881,7 +881,7 @@ export async function runAudit(options, io) {
       }
     }
   }
-  const comparison = compareRuns(full.verified.map((item) => item.finding), cuts);
+  const comparison = compareRuns(full.verified.map((item) => item.finding), cuts, { reviewed: full.reviewed });
   const totalUsage = cuts
     .filter((cut) => cut.usage)
     .reduce((usage, cut) => addUsage(usage, cut.usage), { ...full.usage });

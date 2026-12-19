@@ -628,7 +628,7 @@ table.kv td:first-child { color: var(--ink-2); }
     listEl = h("div", {});
     var main = h("div", {}, [
       h("h2", { class: "sec", text: "Findings" }),
-      h("p", { class: "sec-note", text: "Every quote was found in the place cited. Open a line to read the whole event." }),
+      notReviewed ? null : h("p", { class: "sec-note", text: "Every quote was found in the place cited. Open a line to read the whole event." }),
       D.findingsDropped ? h("p", { class: "sec-note", text: "The model reported " + D.findingsDropped + " more finding" + (D.findingsDropped === 1 ? "" : "s") + " over the cap of " + D.maxFindings + "; they were dropped unchecked." }) : null,
       chipsEl, listEl
     ]);

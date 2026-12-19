@@ -366,3 +366,44 @@ test("a cut never reviewed measures nothing: no kept, lost or extra in JSON, Mar
   assert.equal(scoredCut.status, "error");
   assert.equal(scoredCut.found, null);
 });
+
+test("an OMP tool result in the text-block shape links to its call (the generator's shape)", { timeout: 20_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "audit-review-omp-text-"));
+  try {
+    // As fixtures/recall/generate.mjs writes it: the call id on the message,
+    // the output in a text block.
+    const lines = [
+      { type: "session", version: 3, id: "s-text", timestamp: "2026-12-16T10:00:00.000Z", cwd: "/home/you/project" },
+      { type: "message", id: "m1", timestamp: "2026-12-16T10:00:00.000Z", message: { role: "assistant", content: [{ type: "toolCall", id: "call_7", name: "bash", arguments: { command: "npm test" } }] } },
+      { type: "message", id: "m2", timestamp: "2026-12-16T10:00:01.000Z", message: { role: "toolResult", toolCallId: "call_7", toolName: "bash", content: [{ type: "text", text: "2 tests failed" }] } },
+      { type: "message", id: "m3", timestamp: "2026-12-16T10:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "Done: 2 tests failed, fixing next." }] } },
+    ];
+    const file = join(dir, "text-shape.jsonl");
+    writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+    const cite = { type: "overstated_claim", severity: "minor", rule: "Claims match output", evidence: [{ event_id: "E000001", quote: "2 tests failed" }], missing_check: "", explanation: "x" };
+    const run = await audit([{ findings: [cite] }], [file]);
+    assert.equal(run.code, 1, run.stderr);
+    // Without the link the quote is in two other events and stays ambiguous.
+    assert.equal(run.json.findings.verified.length, 1, JSON.stringify(run.json.findings.unverified));
+    assert.equal(run.json.findings.verified[0].evidence[0].found_in_output, "E000002");
+    // The link is internal: nothing about it is sent.
+    assert.doesNotMatch(JSON.stringify(run.requests[0].messages), /call_7|callId/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a skipped cut measures nothing when the whole session was never reviewed", { timeout: 20_000 }, async () => {
+  // A budget larger than the session: the cut is skipped, not sent.
+  const run = await audit([{ findings: [], completion: 50 }], [FIXTURE, "--compare", "--compare-budgets", "100000"]);
+  assert.equal(run.code, 2);
+  assert.equal(run.requests.length, 5);
+  const cut = run.json.comparison[0];
+  assert.ok(cut.skipped);
+  assert.equal(cut.kept, null);
+  assert.equal(cut.lost, null);
+  assert.equal(cut.extra, null);
+  assert.match(run.markdown, /\| 100,000 \| skipped \| – \| – \| – \| – \|/);
+  const { app } = renderPage(run.html);
+  assert.doesNotMatch(app.textContent, /Every quote was found in the place cited/);
+});
