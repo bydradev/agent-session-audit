@@ -115,6 +115,8 @@ export async function runDemo(options, io) {
         // The session is generated, so "Continue?" may default to yes; for
         // anyone's own session it has no default.
         inventedSession: true,
+        // A session Savant never reviewed is shown as a plain message here.
+        guided: true,
         base,
         head,
         compare: options.compare || size.compare,
@@ -161,7 +163,8 @@ export async function runOwnSession(options, io) {
   if (!options.repo && !options.pr) {
     next = { ...next, ...(await chooseRevisions({ run: found.selected[0], input: found.inputs[0], options, io })) };
   }
-  return (await runAudit(next, io)).exitCode;
+  // guided: a session Savant never reviewed is shown as a plain message.
+  return (await runAudit({ ...next, guided: true }, io)).exitCode;
 }
 
 function describe(info, homeDir) {

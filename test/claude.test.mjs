@@ -92,6 +92,7 @@ test("parseRecord emits assistant text and tool call events", () => {
     source: "lead",
     file: "f.jsonl",
     recordIndex: 2,
+    callId: "toolu_01",
   });
 });
 
@@ -106,6 +107,7 @@ test("parseRecord maps a tool_result to one tool event", () => {
   assert.equal(event.kind, "tool_result");
   assert.equal(event.tool, undefined);
   assert.equal(event.text, "README.md\nsrc\n");
+  assert.equal(event.callId, "toolu_01");
 });
 
 test("parseRecord ignores metadata records and meta user records", () => {

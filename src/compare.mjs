@@ -19,9 +19,20 @@ function ruleOf(finding) {
   return normalizeForMatch(finding?.rule).slice(0, 200);
 }
 
-/** Session event ids a finding cites; quotes from the rules, diff or PR text name none. */
-function citedIds(finding) {
-  return new Set((finding?.evidence ?? []).filter((item) => !item?.source && item?.event_id).map((item) => item.event_id));
+/**
+ * Session event ids a finding cites; quotes from the rules, diff or PR text
+ * name none. A quote found in the cited command's output (`found_in_output`)
+ * cites that output event too, so it matches a finding that cites the output
+ * directly.
+ */
+export function citedIds(finding) {
+  const ids = new Set();
+  for (const item of finding?.evidence ?? []) {
+    if (item?.source) continue;
+    if (item?.event_id) ids.add(item.event_id);
+    if (item?.found_in_output) ids.add(item.found_in_output);
+  }
+  return ids;
 }
 
 /**
@@ -115,8 +126,15 @@ export function matchFindings(fullFindings, cutFindings) {
  * @param {Array<{ budget: number, findings?: object[], error?: string,
  *   estimate?: number, includedEvents?: number, droppedEvents?: number }>} cuts
  */
-export function compareRuns(fullFindings, cuts) {
+export function compareRuns(fullFindings, cuts, { reviewed = true } = {}) {
   return cuts.map((cut) => {
+    // A cut never reviewed (or never sent) measured nothing: no kept, lost or
+    // extra findings, rather than every whole-session finding "lost". A
+    // skipped cut is the whole session's result, so when that was never
+    // reviewed it measured nothing either.
+    if (cut.notReviewed || cut.notRun || (cut.skipped && !reviewed)) {
+      return { ...cut, kept: null, lost: null, extra: null };
+    }
     if (cut.error) {
       return { ...cut, kept: [], lost: fullFindings, extra: [] };
     }

@@ -7,6 +7,7 @@
 
 import { AuditError } from "./errors.mjs";
 import { FINDINGS_SCHEMA, malformedReason } from "./schema.mjs";
+import { byteLength, estimateTokens } from "./tokens.mjs";
 
 export const DEFAULT_BASE_URL = "https://api.subq.ai/v1";
 export const DEFAULT_MODEL = "subq-savant-1.4";
@@ -99,6 +100,7 @@ export async function callSavant({
   retryDelayMs = 2_000,
   stream = true,
   signal,
+  beforeSend,
 }) {
   if (!apiKey) {
     throw new AuditError("SUBQ_API_KEY is not set; export it or point the CLI at your key file");
@@ -123,11 +125,15 @@ export async function callSavant({
     ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
   });
 
+  // The estimated input of this request, for the caller's pacing
+  // (`beforeSend` runs before every send, the automatic retry included).
+  const inputEstimate = estimateTokens(messages.reduce((sum, message) => sum + byteLength(String(message.content ?? "")), 0));
   let lastError;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (attempt > 0) {
       await sleep(retryDelayMs);
     }
+    if (beforeSend) await beforeSend(inputEstimate);
     const started = Date.now();
     let response;
     try {

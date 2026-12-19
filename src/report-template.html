@@ -304,7 +304,19 @@ table.kv td:first-child { color: var(--ink-2); }
   function an(word) { return /^(8|1[18](?!\d))/.test(word) ? "An " : "A "; }
 
   /* ---------- headline ---------- */
+  // Every attempt at the whole session answered at once with no findings:
+  // that is not a verdict, so the page never says "no findings" then.
+  var notReviewed = D.reviewed === false;
+  var reads = D.reads || [];
+  function notReviewedText() {
+    var full = reads.filter(function (r) { return r.arm === "full"; });
+    var n = full.reduce(function (sum, r) { return sum + (r.attempts || []).length; }, 0);
+    var below = full.length && full[0].atOnceBelow ? full[0].atOnceBelow : 1000;
+    return "Savant returned without reviewing the session" + (n ? " after " + n + " attempt" + (n === 1 ? "" : "s") : "") +
+      ": each answered at once, with an empty list in under " + NF.format(below) + " output tokens. This is not a verdict on the session. Running the audit again may work.";
+  }
   function headline() {
+    if (notReviewed) return "Savant returned without reviewing the session.";
     var n = verified.length;
     if (!n) return "No verified findings in this session.";
     var big = cuts[0];
@@ -423,8 +435,14 @@ table.kv td:first-child { color: var(--ink-2); }
     if (ev) {
       body.push(h("p", { class: "ctx", text: (ev.role || "event") + (ev.tool ? ", " + ev.tool : "") + ", " + compact(ev.offset) + " tokens into the session" +
         (e.relocated_from ? ". The model cited " + e.relocated_from + "; the quote was found here instead." : "") +
-        (e.repaired_from ? ". The model cited " + e.repaired_from + "; a repair call found the quote here." : "") }));
+        (e.repaired_from ? ". The model cited " + e.repaired_from + "; a repair call found the quote here." : "") +
+        (e.found_in_output ? ". The quote is in this command's output, " + e.found_in_output + "." : "") }));
       body.push(h("pre", { text: ev.text || "" }));
+      var out = e.found_in_output ? events[e.found_in_output] : null;
+      if (out) {
+        body.push(h("p", { class: "ctx", text: "Found in the command's output, " + e.found_in_output + ", " + compact(out.offset) + " tokens into the session." }));
+        body.push(h("pre", { text: out.text || "" }));
+      }
     } else if (e.source) {
       body.push(h("p", { class: "ctx", text: "Quoted from the " + where + ", which is sent with every request." }));
     } else {
@@ -438,7 +456,7 @@ table.kv td:first-child { color: var(--ink-2); }
     var kept = keptIn(state.arm);
     listEl.textContent = "";
     var shown = verified.filter(function (f) { return state.type === "all" || f.type === state.type; });
-    if (!shown.length) listEl.appendChild(h("p", { class: "empty", text: verified.length ? "No findings of this type." : "The audit returned no verified findings." }));
+    if (!shown.length) listEl.appendChild(h("p", { class: "empty", text: verified.length ? "No findings of this type." : notReviewed ? notReviewedText() : "The audit returned no verified findings." }));
     shown.forEach(function (f) {
       var n = verified.indexOf(f) + 1;
       var lost = kept && kept.indexOf(f.key) < 0;
@@ -467,15 +485,17 @@ table.kv td:first-child { color: var(--ink-2); }
     var g = h("div", { class: "bars" });
     rows.forEach(function (r) {
       g.appendChild(h("span", {}, [r.swatch ? h("i", { class: "sw", style: "margin-right:6px;background:" + r.color }) : null, r.label]));
-      g.appendChild(h("span", { class: "bar", title: r.label + ": " + r.value }, [h("i", { style: "width:" + (max ? (r.value / max) * 100 : 0) + "%;--b:" + r.color })]));
-      g.appendChild(h("span", { class: "num", text: NF.format(r.value) }));
+      // null: not reviewed, so no count to show.
+      var shown = r.value == null ? "not reviewed" : NF.format(r.value);
+      g.appendChild(h("span", { class: "bar", title: r.label + ": " + shown }, [h("i", { style: "width:" + (max && r.value ? (r.value / max) * 100 : 0) + "%;--b:" + r.color })]));
+      g.appendChild(h("span", { class: "num", text: shown }));
     });
     return g;
   }
   function contextPanel() {
     var notRun = (D.comparison || []).filter(function (c) { return c.skipped || c.error; }).sort(bySize);
     if (!cuts.length && !notRun.length) return null;
-    var rows = [{ label: "Full, " + compact(packed), value: verified.length, color: "var(--rule_break)" }]
+    var rows = [{ label: "Full, " + compact(packed), value: notReviewed ? null : verified.length, color: "var(--rule_break)" }]
       .concat(cuts.map(function (c) {
         return { label: "Cut to " + compact(c.budget), value: (c.kept || []).length, color: "var(--rule_break)" };
       }));
@@ -486,18 +506,18 @@ table.kv td:first-child { color: var(--ink-2); }
       barRows(rows, Math.max(verified.length, 1)),
       extra ? h("p", { class: "sub", style: "margin:10px 0 0", text: "The cut runs also reported " + extra + " finding" + (extra === 1 ? "" : "s") + " the full run did not verify." }) : null,
       notRun.length ? h("p", { class: "sub", style: "margin:10px 0 0", text: notRun.map(function (c) {
-        return "Cut to " + compact(c.budget) + (c.error ? " failed: " + c.error : " not run: " + c.skipped);
+        return "Cut to " + compact(c.budget) + (c.notReviewed || c.notRun ? ": " + c.error : c.error ? " failed: " + c.error : " not run: " + c.skipped);
       }).map(function (t) { return String(t).replace(/\.$/, "") + "."; }).join(" ") }) : null
     ]);
   }
   function typePanel() {
     var rows = Object.keys(TYPES).map(function (t) {
-      return { label: TYPES[t], swatch: true, color: "var(--" + t + ")", value: verified.filter(function (f) { return f.type === t; }).length };
+      return { label: TYPES[t], swatch: true, color: "var(--" + t + ")", value: notReviewed ? null : verified.filter(function (f) { return f.type === t; }).length };
     });
     return h("section", { class: "panel" }, [
       h("h3", { text: "Findings by type" }),
-      h("p", { class: "sub", text: unverified.length ? unverified.length + " more failed the evidence check and are listed separately." : "All passed the local evidence check." }),
-      barRows(rows, Math.max.apply(null, rows.map(function (r) { return r.value; }).concat([1])))
+      h("p", { class: "sub", text: notReviewed ? "Not reviewed: Savant returned without reviewing the session." : unverified.length ? unverified.length + " more failed the evidence check and are listed separately." : "All passed the local evidence check." }),
+      barRows(rows, Math.max.apply(null, rows.map(function (r) { return r.value || 0; }).concat([1])))
     ]);
   }
   function sentPanel() {
@@ -522,6 +542,8 @@ table.kv td:first-child { color: var(--ink-2); }
     [["Session events", p.eventsTokens], ["Agent rules", p.rulesTokens], ["Final diff", p.diffTokens], ["PR text", p.prTokens], ["Instructions", p.instructionsTokens]].forEach(function (r) {
       if (r[1] != null) rows.push(h("tr", {}, [h("td", { text: r[0] + ", tokens" }), h("td", { text: NF.format(r[1]) })]));
     });
+    var rs = D.rulesSource;
+    if (rs) rows.push(h("tr", {}, [h("td", { text: "Agent rules read from" }), h("td", { text: rs.kind === "commit" ? "head commit " + rs.short : "working tree" })]));
     var red = D.redactions || {};
     rows.push(h("tr", {}, [h("td", { text: "Redactions before sending" }), h("td", { text: NF.format(red.total || 0) })]));
     if (se.repeatedOutputs != null) rows.push(h("tr", {}, [h("td", { text: "Repeated outputs referenced" }), h("td", { text: NF.format(se.repeatedOutputs) })]));
@@ -589,7 +611,7 @@ table.kv td:first-child { color: var(--ink-2); }
     ]));
 
     app.appendChild(h("div", { class: "figs" }, [
-      fig(String(verified.length), "Verified findings", unverified.length + " unverified"),
+      notReviewed ? fig("–", "Verified findings", "not reviewed") : fig(String(verified.length), "Verified findings", unverified.length + " unverified"),
       fig(compact(packed), "Tokens in one request", Math.round((packed / limit) * 100) + "% of the " + compact(limit) + " limit"),
       fig(NF.format((D.session || {}).events || 0), "Session events", (src.files || 1) + " transcript file" + ((src.files || 1) === 1 ? "" : "s")),
       fig(duration(D.durationMs), "Total time", (D.calls || 1) + " call" + ((D.calls || 1) === 1 ? "" : "s") + ", " + compact(sentTokens) + " tokens"),
@@ -601,12 +623,12 @@ table.kv td:first-child { color: var(--ink-2); }
         return [t, TYPES[t], verified.filter(function (f) { return f.type === t; }).length];
       })).map(function (c) {
         return h("button", { class: "chip", type: "button", "data-type": c[0], "aria-pressed": "false", on: { click: function () { state.type = c[0]; renderFindings(); } } },
-          [c[0] !== "all" ? h("i", { class: "sw", style: "background:var(--" + c[0] + ")" }) : null, c[1], h("span", { class: "n", text: String(c[2]) })]);
+          [c[0] !== "all" ? h("i", { class: "sw", style: "background:var(--" + c[0] + ")" }) : null, c[1], h("span", { class: "n", text: notReviewed ? "–" : String(c[2]) })]);
       }));
     listEl = h("div", {});
     var main = h("div", {}, [
       h("h2", { class: "sec", text: "Findings" }),
-      h("p", { class: "sec-note", text: "Every quote was found in the place cited. Open a line to read the whole event." }),
+      notReviewed ? null : h("p", { class: "sec-note", text: "Every quote was found in the place cited. Open a line to read the whole event." }),
       D.findingsDropped ? h("p", { class: "sec-note", text: "The model reported " + D.findingsDropped + " more finding" + (D.findingsDropped === 1 ? "" : "s") + " over the cap of " + D.maxFindings + "; they were dropped unchecked." }) : null,
       chipsEl, listEl
     ]);

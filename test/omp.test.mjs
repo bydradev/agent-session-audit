@@ -74,6 +74,7 @@ test("parseRecord emits assistant text and tool call events", () => {
     source: "lead",
     file: "f.jsonl",
     recordIndex: 3,
+    callId: "t1",
   });
 });
 
@@ -85,6 +86,7 @@ test("parseRecord maps a toolResult block to one tool event", () => {
   assert.equal(event.tool, "bash");
   assert.equal(event.command, undefined);
   assert.equal(event.text, "README.md\nsrc\n");
+  assert.equal(event.callId, "t1");
 });
 
 test("parseRecord ignores non-message records", () => {

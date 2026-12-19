@@ -26,13 +26,17 @@ async function fakeSubq(findingsFor) {
       requests.push(body);
       const payload = findingsFor(requests.length, body);
       const content = JSON.stringify(Array.isArray(payload) ? { findings: payload } : payload);
+      // A reviewed answer with no findings has 1,000 or more completion tokens;
+      // fewer would count as an answer given at once and be asked again.
+      const completion = Array.isArray(payload) && payload.length === 0 ? 1500 : 10;
+      const usage = { prompt_tokens: 100, completion_tokens: completion, total_tokens: 100 + completion };
       const id = `resp_${requests.length}`;
       if (body.stream) {
         response.writeHead(200, { "content-type": "text/event-stream" });
         for (let at = 0; at < content.length; at += 9) {
           response.write(`data: ${JSON.stringify({ id, model: "subq-savant-1.4", choices: [{ delta: { content: content.slice(at, at + 9) } }] })}\n\n`);
         }
-        response.write(`data: ${JSON.stringify({ id, choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\n`);
+        response.write(`data: ${JSON.stringify({ id, choices: [], usage })}\n\n`);
         response.end("data: [DONE]\n\n");
         return;
       }
@@ -42,7 +46,7 @@ async function fakeSubq(findingsFor) {
           id,
           model: "subq-savant-1.4",
           choices: [{ message: { role: "assistant", content } }],
-          usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+          usage,
         }),
       );
     });

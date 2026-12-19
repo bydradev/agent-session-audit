@@ -8,19 +8,21 @@ import { buildEvents, narrowBytes, restoreMissingReferences } from "./events.mjs
 import {
   collectDiff,
   collectRules,
+  collectRulesAtCommit,
   commitTimes,
   filterEventsByWindow,
   readPrText,
   resolveWindow,
 } from "./repo.mjs";
 import { redactEvents, redactText } from "./redact.mjs";
-import { buildNarrowingError, eventTokenOffset, packRequest } from "./pack.mjs";
+import { buildNarrowingError, eventTokenOffset, packRequest, withRepeatedQuestion } from "./pack.mjs";
+import { createPacer } from "./pace.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
 import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkEvidence, checkFindings } from "./evidence.mjs";
 import { repairAmbiguous } from "./repair.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
-import { buildReport, sessionBytesLine, sessionSummary } from "./report.mjs";
+import { buildReport, rulesSourceText, sessionBytesLine, sessionSummary } from "./report.mjs";
 import { askChoice, askYesNo } from "./interactive.mjs";
 import { buildHtml, defaultHtmlPath } from "./html.mjs";
 import { oneLineSummary, summaryText, TOKEN_LABELS } from "./summary.mjs";
@@ -119,8 +121,28 @@ export async function loadEvents(sessions, options) {
   return { events, stats, files: inputs, excluded, skipped, format };
 }
 
+// A head that is not in the local repository (a pull request's commits not
+// fetched) is a usage error with a hint, not a stack trace.
+async function rulesAtHead(repoPath, head) {
+  try {
+    return await collectRulesAtCommit(repoPath, head);
+  } catch (error) {
+    throw new AuditError(
+      `could not read the rule files at ${head}; fetch the pull request's commits before auditing it (${error.message})`,
+      { cause: error },
+    );
+  }
+}
+
 export async function loadRepositoryContext(options) {
-  const rules = options.repo ? collectRules(options.repo) : { files: [], bytes: 0 };
+  // The rules as they were at the session's head commit when one is known
+  // (--head, --pr or the guided flow's inferred head); otherwise the working
+  // tree, which may have changed since the session.
+  const rules = !options.repo
+    ? { files: [], bytes: 0, source: null }
+    : options.head
+      ? await rulesAtHead(options.repo, options.head)
+      : { ...collectRules(options.repo), source: { kind: "working-tree" } };
   const diff = options.repo
     ? await collectDiff({ repoPath: options.repo, base: options.base, head: options.head })
     : { diff: "", files: [], commits: [] };
@@ -172,7 +194,9 @@ function printStats(io, { stats, session, redactions, packed, context, skipped =
       (packed.droppedEvents ? `, ${nf.format(packed.droppedEvents)} left out by narrowing` : "") +
       `, limit ${nf.format(context.maxContext)}\n`,
   );
-  if (context.rulesBytes) out.write(`Rules: ${nf.format(context.rulesBytes)} bytes from ${plural(context.ruleFiles, "file")}\n`);
+  if (context.rulesBytes) {
+    out.write(`Rules: ${nf.format(context.rulesBytes)} bytes from ${plural(context.ruleFiles, "file")}${context.rulesSource ? `, read from the ${rulesSourceText(context.rulesSource)}` : ""}\n`);
+  }
   if (context.diffBytes) out.write(`Diff: ${nf.format(context.diffBytes)} bytes over ${plural(context.diffFiles, "file")}\n`);
   if (context.verbose) {
     for (const [key, text] of Object.entries(packed.sections ?? {})) {
@@ -233,6 +257,10 @@ export function planCalls({ packed, cuts = [], runs = 1, repair = true }) {
     repairCalls: repair ? auditCalls : 0,
     expectedTokens,
     withRepairTokens: repair ? expectedTokens * 2 : expectedTokens,
+    // Each read can be sent up to MAX_ATTEMPTS times when Savant answers
+    // without reviewing: the upper bound of audit requests and their input.
+    maxAttemptCalls: auditCalls * MAX_ATTEMPTS,
+    maxAttemptTokens: expectedTokens * MAX_ATTEMPTS,
     sentBudgets: sent.map((cut) => cut.budget),
     skippedBudgets: cuts.filter((cut) => cut.skipped).map((cut) => cut.budget),
   };
@@ -259,7 +287,10 @@ export function planLines({ plan, runs = 1, estimate, maxContext }) {
     `about ${shortTokens(plan.expectedTokens)} across all calls, estimated` +
     (plan.repairCalls ? `; about ${shortTokens(plan.withRepairTokens)} if every call needs a repair call (input only)` : "");
   const one = `${nf.format(estimate)} (${TOKEN_LABELS.request}); limit ${nf.format(maxContext)} per request - fits`;
-  return { requests, tokens: [`Tokens: ${total}`, `        ${one}`] };
+  const retries =
+    `Retries: up to ${MAX_ATTEMPTS} attempts per read if Savant answers without reviewing: ` +
+    `up to ${plural(plan.maxAttemptCalls, "audit request")} and up to about ${shortTokens(plan.maxAttemptTokens)} tokens (input only)`;
+  return { requests, tokens: [`Tokens: ${total}`, `        ${one}`], retries };
 }
 
 // What will be sent, before it is sent. Only asked when a prompt can be shown;
@@ -273,7 +304,12 @@ async function confirmAudit({ options, io, packed, files, context, plan }) {
   out.write(`  Events: ${nf.format(packed.includedEvents)} of ${nf.format(packed.totalEvents)} included\n`);
   out.write(`  ${lines.requests}\n`);
   for (const line of lines.tokens) out.write(`  ${line}\n`);
-  out.write(`  Rules:  ${nf.format(context.rules.bytes)} bytes from ${plural(context.rules.files.length, "file")}\n`);
+  out.write(`  ${lines.retries}\n`);
+  out.write(
+    `  Rules:  ${nf.format(context.rules.bytes)} bytes from ${plural(context.rules.files.length, "file")}` +
+      (context.rules.source ? `, read from the ${rulesSourceText(context.rules.source)}` : "") +
+      "\n",
+  );
   out.write(`  Diff:   ${nf.format(context.diff.diff.length)} bytes over ${plural(context.diff.files.length, "file")}\n`);
   // Consent to send. For the person's own session there is no default: only
   // a typed y sends. The invented demo keeps the default yes. Either way an
@@ -323,7 +359,9 @@ function addUsage(left, right) {
 // verified in any run, so two findings with the same rule but different cited
 // events stay apart.
 function mergeKey(finding) {
-  const evidence = (finding.evidence ?? []).map((item) => item.event_id).join(",");
+  // A quote found in the cited command's output counts as citing the output,
+  // like a citation of the output itself.
+  const evidence = (finding.evidence ?? []).map((item) => item.found_in_output ?? item.event_id).join(",");
   return `${findingKey(finding)}|${evidence}`;
 }
 
@@ -367,13 +405,32 @@ function mergeRuns(results, runs) {
 
 // progress: an optional callback for each Savant call (start, done, fail);
 // arm is null for the whole session or the token budget of a comparison cut.
-async function runMany({ packed, options, apiKey, evidenceContext, progress, arm = null, counter }) {
+async function runMany({ packed, options, apiKey, evidenceContext, progress, arm = null, counter, pacer, reads }) {
   const results = [];
   for (let index = 0; index < options.runs; index += 1) {
     const step = { arm, run: index + 1, runs: options.runs, estimate: packed.estimate };
-    results.push(await runOne({ packed, options, apiKey, evidenceContext, progress, step, counter }));
+    let result;
+    try {
+      result = await runOne({ packed, options, apiKey, evidenceContext, progress, step, counter, pacer });
+    } catch (error) {
+      // The usage of the runs before, and of the failed read's attempts.
+      error.runUsage = results.reduce((usage, done) => addUsage(usage, done.usage), error.readUsage ?? {});
+      throw error;
+    }
+    const label = (arm === null ? "Whole session" : `First ${shortTokens(arm)}`) + (options.runs > 1 ? ` (run ${index + 1} of ${options.runs})` : "");
+    reads?.push({ arm: arm === null ? "full" : "cut", budget: arm, label, ...result.read });
+    results.push(result);
   }
-  return mergeRuns(results, options.runs);
+  // Only reviewed runs count: a run that answered at once every time says
+  // nothing about the session, so it adds no findings and is not "none".
+  const reviewed = results.filter((result) => result.read.reviewed);
+  const merged = mergeRuns(reviewed, options.runs);
+  merged.usage = results.reduce((usage, result) => addUsage(usage, result.usage), {});
+  merged.durationMs = results.reduce((sum, result) => sum + (result.durationMs ?? 0), 0);
+  merged.model ??= results.find((result) => result.model)?.model ?? options.model;
+  merged.reviewed = reviewed.length > 0;
+  merged.attempts = results.reduce((sum, result) => sum + result.read.attempts.length, 0);
+  return merged;
 }
 
 /** The command that opens a local file in the browser, per platform. */
@@ -396,6 +453,42 @@ function openHtmlReport(file, io, { platform = process.platform, spawnImpl = spa
   }
 }
 
+// Savant often answers a long request almost at once without reviewing it:
+// no findings and a few hundred completion tokens, mostly reasoning. Such an
+// answer is not "no findings"; the read is asked again, up to MAX_ATTEMPTS in
+// all. A reviewed answer with no findings (at or above the threshold below)
+// is accepted as it is.
+export const MAX_ATTEMPTS = 5;
+export const AT_ONCE_COMPLETION_TOKENS = 1000;
+// A large request needs a higher bar: on a ~2.3M-token session an answer of
+// 1,822 output tokens with no findings was accepted under the 1,000 rule,
+// while every reviewed answer there ran to 13K tokens or more.
+export const AT_ONCE_LARGE_REQUEST = 500_000;
+export const AT_ONCE_COMPLETION_TOKENS_LARGE = 5000;
+
+/** The completion tokens below which an empty answer is no answer, by request size. */
+export function atOnceThreshold(estimate) {
+  return estimate > AT_ONCE_LARGE_REQUEST ? AT_ONCE_COMPLETION_TOKENS_LARGE : AT_ONCE_COMPLETION_TOKENS;
+}
+
+/**
+ * True when a reply has no findings and fewer measured completion tokens than
+ * the threshold for the request's estimated size: 5,000 over 500K estimated
+ * tokens, 1,000 otherwise.
+ */
+export function answeredAtOnce(reply, estimate = 0) {
+  const completion = reply?.usage?.completion_tokens;
+  return (reply?.findings?.length ?? 0) === 0 && typeof completion === "number" && completion < atOnceThreshold(estimate);
+}
+
+/** What a run says when no attempt at the whole session was reviewed. */
+export function notReviewedMessage(attempts, threshold = AT_ONCE_COMPLETION_TOKENS) {
+  return (
+    `Savant returned without reviewing the session after ${plural(attempts, "attempt")}: each answered at once, with an empty list in under ${nf.format(threshold)} output tokens. ` +
+    "This is not a verdict on the session. Running the audit again may work."
+  );
+}
+
 async function tracked(progress, step, call) {
   progress?.({ phase: "start", ...step });
   try {
@@ -416,20 +509,83 @@ async function runOne({
   progress,
   step = { arm: null, run: 1, runs: 1 },
   counter = { calls: 0 },
+  pacer = createPacer(),
 }) {
-  const auditStep = { kind: "audit", ...step, estimate: packed.estimate };
-  counter.calls += 1;
-  const response = await tracked(progress, auditStep, () =>
-    callSavant({
-      apiKey,
-      baseUrl: options.baseUrl,
-      model: options.model,
-      messages: packed.messages,
-      timeoutMs: options.timeoutSeconds * 1000,
-      maxTokens: OUTPUT_RESERVE,
-      effort: options.effort,
-    }),
-  );
+  const beforeSendFor = (current) => (tokens) =>
+    pacer.wait(tokens, (ms) => progress?.({ phase: "wait", ...current, seconds: Math.ceil(ms / 1000) }));
+  const read = { reviewed: false, atOnceBelow: atOnceThreshold(packed.estimate), attempts: [], repairCalls: 0, promptTokens: 0, completionTokens: 0, seconds: 0 };
+  const count = (usage, seconds) => {
+    read.promptTokens += usage?.prompt_tokens ?? 0;
+    read.completionTokens += usage?.completion_tokens ?? 0;
+    read.seconds += seconds;
+  };
+  let response = null;
+  let auditStep = null;
+  let usage = {};
+  let durationMs = 0;
+  // A retry adds the repeated question (about 150 tokens). When that no
+  // longer fits the context limit, the read gets one attempt only, and an
+  // answer given at once leaves it not reviewed instead of failing.
+  const retryMessages = withRepeatedQuestion(packed.messages);
+  const retryEstimate = estimateTokens(retryMessages.reduce((sum, message) => sum + byteLength(String(message.content ?? "")), 0));
+  const retryFits = retryEstimate + OUTPUT_RESERVE <= options.maxContext;
+  const maxAttempts = retryFits ? MAX_ATTEMPTS : 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    // The first attempt sends the request exactly as packed; only a retry
+    // repeats the question after the events.
+    const questionRepeated = attempt > 1;
+    const messages = questionRepeated ? retryMessages : packed.messages;
+    auditStep = { kind: "audit", ...step, estimate: packed.estimate, attempt, attempts: maxAttempts };
+    counter.calls += 1;
+    const current = auditStep;
+    let reply;
+    try {
+      reply = await tracked(progress, auditStep, () =>
+        callSavant({
+          apiKey,
+          baseUrl: options.baseUrl,
+          model: options.model,
+          messages,
+          timeoutMs: options.timeoutSeconds * 1000,
+          maxTokens: OUTPUT_RESERVE,
+          effort: options.effort,
+          beforeSend: beforeSendFor(current),
+        }),
+      );
+    } catch (error) {
+      // Keep what earlier attempts (and this one, when it was measured) used,
+      // so a failed read still counts in the run's totals and cost.
+      error.readUsage = addUsage(usage, error?.usage ?? {});
+      throw error;
+    }
+    const seconds = (reply.durationMs ?? 0) / 1000;
+    count(reply.usage, seconds);
+    usage = addUsage(usage, reply.usage);
+    durationMs += reply.durationMs ?? 0;
+    const atOnce = answeredAtOnce(reply, packed.estimate);
+    read.attempts.push({
+      promptTokens: reply.usage?.prompt_tokens ?? null,
+      completionTokens: reply.usage?.completion_tokens ?? null,
+      seconds,
+      findings: reply.findings.length,
+      answeredAtOnce: atOnce,
+      questionRepeated,
+    });
+    if (!atOnce) {
+      response = reply;
+      read.reviewed = true;
+      break;
+    }
+    progress?.({
+      phase: attempt < maxAttempts ? "retry" : "unreviewed",
+      ...auditStep,
+      completionTokens: reply.usage?.completion_tokens,
+      ...(retryFits ? {} : { reason: "a retry with the question repeated would not fit the context limit" }),
+    });
+  }
+  if (!read.reviewed) {
+    return { model: options.model, usage, durationMs, verified: [], unverified: [], findingsDropped: 0, read };
+  }
   const capped = capFindings(response.findings, options.maxFindings);
   const checked = checkFindings(capped.kept, evidenceContext);
   let { verified, unverified } = checked;
@@ -437,10 +593,10 @@ async function runOne({
   // up to what the summary shows.
   const toRepair = options.repair ? unverified.filter((item) => item.ambiguities?.length > 0).length : 0;
   progress?.({ phase: "done", ...auditStep, findings: verified.length, unverified: unverified.length - toRepair, toRepair });
-  let usage = response.usage;
   if (options.repair && unverified.some((item) => item.ambiguities?.length > 0)) {
     let repair = null;
     const repairStep = { kind: "repair", ...step, estimate: undefined };
+    const repairStarted = Date.now();
     try {
       progress?.({ phase: "start", ...repairStep });
       repair = await repairAmbiguous({
@@ -456,6 +612,7 @@ async function runOne({
         timeoutMs: options.timeoutSeconds * 1000,
         effort: options.effort,
         maxContext: options.maxContext,
+        beforeSend: beforeSendFor(repairStep),
       },
       });
     } catch (error) {
@@ -464,6 +621,8 @@ async function runOne({
       // findings unverified instead of discarding the run. Only the items that
       // were sent for repair get the extra reason.
       counter.calls += 1;
+      read.repairCalls += 1;
+      count(error?.usage, (Date.now() - repairStarted) / 1000);
       usage = addUsage(usage, error?.usage ?? {});
       unverified = unverified.map((item) =>
         item.ambiguities?.length > 0
@@ -478,7 +637,11 @@ async function runOne({
           : item,
       );
     }
-    if (repair && !repair.skipped) counter.calls += 1;
+    if (repair && !repair.skipped) {
+      counter.calls += 1;
+      read.repairCalls += 1;
+      count(repair.usage, (Date.now() - repairStarted) / 1000);
+    }
     if (repair) {
       usage = addUsage(usage, repair.usage);
       const originals = new Set(repair.results.map((result) => result.original));
@@ -492,7 +655,7 @@ async function runOne({
       else progress?.({ phase: "done", ...repairStep, repaired: verified.length - before });
     }
   }
-  return { ...response, usage, verified, unverified, findingsDropped: capped.dropped };
+  return { ...response, usage, durationMs, verified, unverified, findingsDropped: capped.dropped, read };
 }
 
 export async function runAudit(options, io) {
@@ -596,6 +759,7 @@ export async function runAudit(options, io) {
         maxContext: options.maxContext,
         rulesBytes: context.rules.bytes,
         ruleFiles: context.rules.files.length,
+        rulesSource: context.rules.source,
         diffBytes: context.diff.diff.length,
         diffFiles: context.diff.files.length,
         verbose: options.verbose,
@@ -643,11 +807,22 @@ export async function runAudit(options, io) {
   };
   const progress = io.onProgress;
   const counter = { calls: 0 };
-  const full = await runMany({ packed, options, apiKey, evidenceContext, progress, counter });
+  // One pacer for the whole run: every audit, retry and repair request.
+  const pacer = io.pacer ?? createPacer();
+  const reads = [];
+  const full = await runMany({ packed, options, apiKey, evidenceContext, progress, counter, pacer, reads });
 
   const cuts = [];
   if (options.compare) {
     for (const { budget, skipped: cutSkipped, pack: cutPack } of plannedCuts) {
+      // Nothing to compare a cut with when the whole session was never
+      // reviewed, so the cuts are not sent.
+      if (!full.reviewed && !cutSkipped) {
+        const reason = "not run: Savant returned without reviewing the whole session";
+        progress?.({ phase: "skip", kind: "audit", arm: budget, runs: 1, reason: "the whole session was not reviewed" });
+        cuts.push({ budget, error: reason, notRun: true });
+        continue;
+      }
       if (cutSkipped) {
         progress?.({
           phase: "skip",
@@ -672,7 +847,19 @@ export async function runAudit(options, io) {
           progress,
           arm: budget,
           counter,
+          pacer,
+          reads,
         });
+        if (!cut.reviewed) {
+          cuts.push({
+            budget,
+            error: `Savant returned without reviewing the cut read (${plural(cut.attempts, "attempt")} answered at once)`,
+            notReviewed: true,
+            estimate: cutPack.estimate,
+            usage: cut.usage,
+          });
+          continue;
+        }
         // Where the cut stops on the full request's token axis.
         const firstLeftOut = redacted.events[cutPack.includedEvents];
         cuts.push({
@@ -686,14 +873,15 @@ export async function runAudit(options, io) {
         });
       } catch (error) {
         if (error instanceof AuditError && error.exitCode === 2) {
-          cuts.push({ budget, error: error.message });
+          // A failed cut still used tokens (earlier runs and attempts).
+          cuts.push({ budget, error: error.message, ...(error.runUsage ? { usage: error.runUsage } : {}) });
         } else {
           throw error;
         }
       }
     }
   }
-  const comparison = compareRuns(full.verified.map((item) => item.finding), cuts);
+  const comparison = compareRuns(full.verified.map((item) => item.finding), cuts, { reviewed: full.reviewed });
   const totalUsage = cuts
     .filter((cut) => cut.usage)
     .reduce((usage, cut) => addUsage(usage, cut.usage), { ...full.usage });
@@ -743,6 +931,9 @@ export async function runAudit(options, io) {
     maxFindings: options.maxFindings,
     runs: options.runs,
     findingsDropped: full.findingsDropped,
+    reads,
+    reviewed: full.reviewed,
+    rulesSource: context.rules.source ?? null,
     homeDir: os.homedir(),
   });
   const summary = {
@@ -755,6 +946,8 @@ export async function runAudit(options, io) {
     usage: totalUsage,
     costUSD,
     durationMs,
+    reviewed: full.reviewed,
+    attempts: full.attempts,
   };
   if (options.quiet) io.stdout.write(`${oneLineSummary(summary)}\n`);
   else io.stdout.write(summaryText({ ...summary, stream: io.stdout, env: io.env }));
@@ -771,6 +964,7 @@ export async function runAudit(options, io) {
         maxContext: options.maxContext,
         rulesBytes: context.rules.bytes,
         ruleFiles: context.rules.files.length,
+        rulesSource: context.rules.source,
         diffBytes: context.diff.diff.length,
         diffFiles: context.diff.files.length,
         verbose: options.verbose,
@@ -804,5 +998,13 @@ export async function runAudit(options, io) {
   else if (io.prompter) io.stdout.write("Report not saved.\n");
   else io.stdout.write("Report not saved (no terminal to ask; pass --format or --out).\n");
   if (htmlPath) io.stdout.write(`HTML report: ${htmlPath}\n`);
+  if (!full.reviewed) {
+    // Not a verdict on the session, so never "no findings". Scripts get exit
+    // code 2 and the message on stderr; the guided flow shows it plainly.
+    const message = notReviewedMessage(full.attempts, atOnceThreshold(packed.estimate));
+    if (options.guided) io.stdout.write(`\n${message}\n`);
+    else io.stderr.write(`agent-session-audit: ${message}\n`);
+    return { exitCode: 2, notReviewed: true, report: report.json, htmlPath };
+  }
   return { exitCode: full.verified.length > 0 ? 1 : 0, report: report.json, htmlPath };
 }

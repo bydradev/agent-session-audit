@@ -92,6 +92,7 @@ test("parseRecord maps function_call to a tool call with its command", () => {
     source: "lead",
     file: "f.jsonl",
     recordIndex: 4,
+    callId: "call_1",
   });
 });
 
@@ -107,6 +108,7 @@ test("parseRecord maps function_call_output to a tool result", () => {
   assert.equal(event.text, "README.md\nsrc\n");
   assert.equal(event.timestamp, "2026-12-16T10:00:05.000Z");
   assert.equal("tool" in event, false);
+  assert.equal(event.callId, "call_1");
 });
 
 test("parseRecord maps the newer custom tool call and output", () => {

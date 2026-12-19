@@ -72,7 +72,8 @@ Token figures: "One request, estimated" is the size of the full request,
 estimated before sending; "All calls, measured" is the API's total across
 every call of the run (comparison arms and repair calls included).
 
-Exit codes: 0 no verified findings, 1 verified findings, 2 error.
+Exit codes: 0 no verified findings, 1 verified findings, 2 error or a session
+Savant returned without reviewing (after 5 attempts; the report is still written).
 `;
 
 const OPTIONS = {

@@ -22,6 +22,32 @@ function eventText(event) {
   return [event.tool, event.command, event.text].filter((part) => typeof part === "string").join("\n");
 }
 
+/**
+ * The id of the output event of the tool call `event` that holds `quote`, or
+ * null. Call and output are linked by the parser's `callId` (Claude
+ * tool_use.id / tool_result.tool_use_id, OMP toolCall.id /
+ * toolResult.toolCallId, Codex call_id) within one transcript file. An output
+ * replaced by `[output identical to E…]` is matched against the event it
+ * references, which is what was sent.
+ */
+function commandOutput(event, events, byId, quote) {
+  if (event.kind !== "tool_call" || typeof event.callId !== "string") return null;
+  // The call's own output is the first output after it with its id: ids can
+  // repeat in a long session, so a later output with the same id is not it.
+  const start = events.indexOf(event);
+  const candidate = events
+    .slice(start + 1)
+    .find((item) => item.kind === "tool_result" && item.callId === event.callId && item.file === event.file);
+  if (!candidate) return null;
+  if (includes(eventText(candidate), quote)) return candidate.id;
+  // A deduplicated output is matched against the text it references, but the
+  // mark names the command's own output event: two commands with identical
+  // output stay two occurrences, not one shared id.
+  const original = candidate.ref ? byId.get(candidate.ref) : null;
+  if (original && includes(eventText(original), quote)) return candidate.id;
+  return null;
+}
+
 function includes(haystack, needle) {
   if (!needle) return false;
   return normalizeForMatch(haystack).includes(normalizeForMatch(needle));
@@ -92,8 +118,9 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
   const rulesJoined = ruleTexts(rules).join("\n");
   for (const [index, item] of corrected.evidence?.entries() ?? []) {
     const label = `evidence ${index + 1}`;
-    // A re-check (after a repair) decides the source again.
+    // A re-check (after a repair) decides the source and output again.
     delete item.source;
+    delete item.found_in_output;
     const eventId = item?.event_id;
     const quote = item?.quote;
     if (typeof eventId !== "string" || !EVENT_ID.test(eventId)) {
@@ -111,6 +138,16 @@ export function checkEvidence(finding, { events, rules = [], diff = "", prText =
     }
     if (includes(eventText(event), quote)) {
       quoteLocations.push(`${eventId}`);
+      continue;
+    }
+    // A finding that cites a command and quotes what the command printed:
+    // the quote is in that command's own output event (linked by the
+    // parser's tool-call id, within the same file). Accepted, with
+    // `found_in_output` naming the output event; the cited id stays.
+    const output = commandOutput(event, events, byId, quote);
+    if (output) {
+      item.found_in_output = output;
+      quoteLocations.push(`${output} (output of ${eventId})`);
       continue;
     }
     // A quote that is not in the cited event but in material sent with every

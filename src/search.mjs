@@ -24,6 +24,7 @@ import {
   detectFormat,
   formats,
   headerEntries,
+  readHeaderRecords,
   readJsonl,
   readTranscriptText,
   sessionChildren,
@@ -355,16 +356,38 @@ function projectBasename(dir) {
   return parts.length ? parts[parts.length - 1] : name || "unknown";
 }
 
-// The cwd in the session header, read from the first few KiB only.
+// The cwd in the session header. Current files open with records that carry
+// no cwd (Claude Code's `mode`, `permission-mode`, `session-owner`, OMP's
+// `title`), so read records from the start until one has it, within
+// CWD_HEADER_RECORDS records and CWD_HEADER_BYTES bytes. A first conversation
+// record longer than that is cut; then the cwd field is looked for in the
+// raw text of its first HEADER_BYTES * 8 bytes.
+const CWD_HEADER_RECORDS = 64;
+const CWD_HEADER_BYTES = 2 * 1024 * 1024;
+
 function cwdFromFile(file) {
+  let found = null;
+  try {
+    readHeaderRecords(file, {
+      maxRecords: CWD_HEADER_RECORDS,
+      maxBytes: CWD_HEADER_BYTES,
+      until: (records) => Boolean((found = findCwd(records.at(-1)))),
+    });
+  } catch {
+    return null;
+  }
+  return found ?? cwdFromRawText(file);
+}
+
+function cwdFromRawText(file) {
   let text = "";
   try {
     if (/\.zst$/i.test(file)) {
-      text = readTranscriptText(file).slice(0, HEADER_BYTES * 4);
+      text = readTranscriptText(file).slice(0, HEADER_BYTES * 8);
     } else {
       const fd = openSync(file, "r");
       try {
-        const buffer = Buffer.alloc(HEADER_BYTES);
+        const buffer = Buffer.alloc(HEADER_BYTES * 8);
         const read = readSync(fd, buffer, 0, buffer.length, 0);
         text = buffer.subarray(0, read).toString("utf8");
       } finally {
@@ -374,20 +397,14 @@ function cwdFromFile(file) {
   } catch {
     return null;
   }
-  {
-    for (const line of text.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      let record;
-      try {
-        record = JSON.parse(line);
-      } catch {
-        continue; // the last line may be cut at the read limit
-      }
-      const cwd = findCwd(record);
-      if (cwd) return cwd;
-    }
+  const match = /"cwd"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(text);
+  if (!match) return null;
+  try {
+    const cwd = JSON.parse(match[1]);
+    return typeof cwd === "string" && cwd ? cwd : null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 function findCwd(value) {
