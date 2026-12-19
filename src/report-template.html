@@ -598,7 +598,7 @@ table.kv td:first-child { color: var(--ink-2); }
     var reads = Array.isArray(D.reads) ? D.reads : [];
     if (!reads.length) return null;
     var head = ["Read", "Input tokens", "Output tokens", "Time", "Attempts", "Repair calls"];
-    var notReviewed = reads.filter(function (r) { return r.reviewed === false; }).length;
+    var unreviewedReads = reads.filter(function (r) { return r.reviewed === false; }).length;
     // As noRepairText in src/report.mjs: "none needed" only when repair calls were allowed and none was skipped or failed.
     var missed = unverified.some(function (f) { return (f.reasons || []).some(function (x) { return /^repair (not run|call failed)/.test(x); }); });
     var noRepair = D.repair === true && !missed ? "none needed" : "none";
@@ -611,14 +611,14 @@ table.kv td:first-child { color: var(--ink-2); }
         h("td", { text: NF.format(r.promptTokens || 0) }),
         h("td", { text: NF.format(r.completionTokens || 0) }),
         h("td", { text: duration((r.seconds || 0) * 1000) }),
-        h("td", { text: NF.format(attempts.length) + (atOnce ? " (" + atOnce + " without reviewing)" : "") }),
+        h("td", { text: NF.format(attempts.length) + (atOnce ? " (" + atOnce + " answered at once)" : "") }),
         h("td", { text: r.repairCalls ? NF.format(r.repairCalls) : noRepair })
       ]);
     });
     return h("section", { class: "reads" }, [
       h("h3", { id: "reads-title", text: "Each read" }),
       h("p", { class: "sub", text: "Tokens and time are measured, over every call of that read." +
-        (notReviewed ? " Not reviewed: Savant returned without reviewing the session on every attempt, so that read has no findings to count." : "") }),
+        (unreviewedReads ? " Not reviewed: Savant returned without reviewing the session on every attempt, so that read gives no verdict." : "") }),
       h("table", { class: "grid", "aria-labelledby": "reads-title" }, [
         h("thead", {}, [h("tr", {}, head.map(function (t) { return h("th", { scope: "col", text: t }); }))]),
         h("tbody", {}, rows)

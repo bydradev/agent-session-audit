@@ -176,20 +176,6 @@ export function rulesSourceText(source) {
 }
 
 /**
- * @param {{
- *   generatedAt?: string, version?: string, model: string, baseUrl: string,
- *   session: object, redactions: object, pack: object, narrowing?: object|null,
- *   usage?: object, durationMs?: number, costUSD?: number,
- *   pricing?: { source: string, checked: string },
- *   results: { verified: object[], unverified: object[] },
- *   comparison?: object[], maxFindings?: number, findingsDropped?: number,
- *   homeDir?: string, sessionFiles?: string[],
- *   contextLimit?: number, source?: { cli: string, repository: string|null, files: number },
- *   sessionSummary?: object, calls?: number,
- *   events?: object[], eventOffset?: (id: string) => number|null,
- * }} input
- */
-/**
  * What a read with no repair call shows: "none needed" only when repair calls
  * were allowed and none was skipped or failed (a skipped or failed one leaves
  * its reason on the unverified findings); otherwise a plain "none", since
@@ -213,16 +199,30 @@ export function readsTable(reads, { repair = null, unverified = [] } = {}) {
     const atOnce = attempts.filter((attempt) => attempt.answeredAtOnce).length;
     const label = read.label ?? (read.budget == null ? "Whole session" : `First ${nf.format(read.budget)}`);
     lines.push(
-      `| ${escapeCell(label)}${read.reviewed === false ? " (not reviewed)" : ""} | ${nf.format(read.promptTokens ?? 0)} | ${nf.format(read.completionTokens ?? 0)} | ${(read.seconds ?? 0).toFixed(1)} s | ${nf.format(attempts.length)}${atOnce ? ` (${atOnce} without reviewing)` : ""} | ${read.repairCalls ? nf.format(read.repairCalls) : none} |`,
+      `| ${escapeCell(label)}${read.reviewed === false ? " (not reviewed)" : ""} | ${nf.format(read.promptTokens ?? 0)} | ${nf.format(read.completionTokens ?? 0)} | ${(read.seconds ?? 0).toFixed(1)} s | ${nf.format(attempts.length)}${atOnce ? ` (${nf.format(atOnce)} answered at once)` : ""} | ${read.repairCalls ? nf.format(read.repairCalls) : none} |`,
     );
   }
   lines.push("");
   if (reads.some((read) => read.reviewed === false)) {
-    lines.push("Not reviewed: Savant returned without reviewing the session on every attempt, so that read has no findings to count.", "");
+    lines.push(`Not reviewed: ${NOT_REVIEWED} on every attempt, so that read gives no verdict.`, "");
   }
   return lines;
 }
 
+/**
+ * @param {{
+ *   generatedAt?: string, version?: string, model: string, baseUrl: string,
+ *   session: object, redactions: object, pack: object, narrowing?: object|null,
+ *   usage?: object, durationMs?: number, costUSD?: number,
+ *   pricing?: { source: string, checked: string },
+ *   results: { verified: object[], unverified: object[] },
+ *   comparison?: object[], maxFindings?: number, findingsDropped?: number,
+ *   homeDir?: string, sessionFiles?: string[],
+ *   contextLimit?: number, source?: { cli: string, repository: string|null, files: number },
+ *   sessionSummary?: object, calls?: number,
+ *   events?: object[], eventOffset?: (id: string) => number|null,
+ * }} input
+ */
 export function buildReport(input) {
   const context = { homeDir: input.homeDir };
   const generatedAt = input.generatedAt ?? new Date().toISOString();
@@ -276,8 +276,8 @@ export function buildReport(input) {
   if (input.totalUsage) {
     lines.push(`| All calls, measured | ${usageText(input.totalUsage)} |`);
   }
-  if (input.reads?.length) lines.push(`| Reads | ${input.reads.map(readSummary).join("; ")} |`);
   if (input.rulesSource) lines.push(`| Rules read from | ${rulesSourceText(input.rulesSource)} |`);
+  if (input.reads?.length) lines.push(`| Reads | ${input.reads.map(readSummary).join("; ")} |`);
   lines.push(`| Time | ${((input.durationMs ?? 0) / 1000).toFixed(1)} s |`);
   lines.push(`| Cost | $${(input.costUSD ?? 0).toFixed(2)} (SubQ list price; free at the time of writing) |`);
   if (input.narrowing) {

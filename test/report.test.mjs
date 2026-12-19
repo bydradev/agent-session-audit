@@ -330,7 +330,7 @@ test("the Markdown report has a per-read table when the report has reads, and no
   assert.equal(json.repair, true);
   assert.match(markdown, /## Reads\n\n\| Read \| Input tokens \| Output tokens \| Time \| Attempts \| Repair calls \|/);
   assert.match(markdown, /\| Whole session \| 16,000 \| 400 \| 60\.2 s \| 1 \| none needed \|/);
-  assert.match(markdown, /\| First 200K \(not reviewed\) \| 18,050 \| 250 \| 6\.0 s \| 2 \(2 without reviewing\) \| 2 \|/);
+  assert.match(markdown, /\| First 200K \(not reviewed\) \| 18,050 \| 250 \| 6\.0 s \| 2 \(2 answered at once\) \| 2 \|/);
   assert.match(markdown, /Not reviewed: Savant returned without reviewing the session on every attempt/);
   assert.doesNotMatch(buildReport(input()).markdown, /## Reads/);
   // Repair off, or not recorded: a plain "none".

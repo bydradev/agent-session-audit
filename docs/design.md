@@ -397,10 +397,12 @@ The figures give "All calls, measured" (the API's `usage` across every call,
 input and output) a tile of its own. When the report JSON has `reads` (one
 entry per read: the whole session and each cut, with its attempts and repair
 calls), a table under the figures lists each read's measured input and output
-tokens, time, attempts (and how many came back without reviewing), and repair
+tokens, time, attempts (and how many were answered at once), and repair
 calls (for none: "none needed" when `repair` is true and no unverified
 finding says a repair call was skipped or failed, otherwise "none"), and marks a read Savant never reviewed. A
-report without `reads` (made before it existed) shows no table. The Markdown
+report without `reads` (made before it existed) shows no table. A cut that
+was skipped, not run or failed has no `reads` entry, so the table never shows
+a row of zeros. The Markdown
 report has the same table under "Reads".
 
 Findings are listed most severe first (blocking, major, minor; the model's
