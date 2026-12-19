@@ -43,7 +43,7 @@ While it runs, each Savant call gets a line with its elapsed time (a ticking lin
   Reading the first 200K             230K tokens     running 0m 12s
 ```
 
-A cut's request is a little larger than its budget: the budget counts the events only, and the request adds the rules, the diff and each event's header.
+A cut's size is a budget for the session's events only: every request adds the rules, the diff and each event's header, so a cut's request is larger than its budget, a little in the demo and much more with a large diff. When the request is more than 25% above the budget, the label names both, as in "Reading the first 200K of the session" (the size column is the request) or "First 200K of the session (676K with rules and diff)" in the summary and reports. When the rules and diff alone exceed a cut, the preview says so in a "Note:" line before "Continue?", and the reports repeat it beside the comparison; the cut is still sent if you continue. Labels are padded so the columns stay put when "(attempt 2 of 5)" is added.
 
 When it finishes it prints a summary you can read without the report: the findings by type with their severity, how many findings each context size found (as small bars, when the comparison ran), each finding in one or two lines with how far apart its cited events are in the request (shown from 1K tokens apart), the two token figures, the time, the cost and the reasoning effort. Below that, dimmed, it lists what was read and sent (session files and bytes, redactions, the packed request, rules and diff). Then it asks "Open the report in your browser?" and whether to save Markdown, JSON, both or nothing.
 
