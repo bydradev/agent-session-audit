@@ -23,5 +23,5 @@ Date each entry, and delete it once it no longer applies.
 - Open choice: plant 3 is scored only as `skipped_check`; the audit prompt's
   `rule_break` definition also fits it. No run so far reported it as a
   `rule_break`.
-- `package.json` still declares `engines` `>=20`; the suite needs Node.js 20.3
-  (`AbortSignal.any`), as the README now says.
+- `package.json` `engines` is `>=20.3`, matching the README: the suite needs
+  `AbortSignal.any`, added in Node.js 20.3.0. CI still tests one Node version.

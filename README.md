@@ -12,7 +12,7 @@ Try it without cloning: `npx github:bydradev/agent-session-audit` (see [Quick st
 
 ## Result
 
-Across an invented 3.17M-token session read in one request, Savant found 4.0 of 5 planted violations per run on average (five runs, range 3 to 5), and none of its verified findings matched nothing planted. A *plant* is a rule break or false claim written into the session on purpose, at a known place, so a run can be scored on how many it finds.
+Across an invented 3.17M-token session read in one request, Savant found 4.0 of 5 planted violations per run on average (five runs, range 3 to 5), and every verified finding matched a planted violation. A *plant* is a rule break or false claim written into the session on purpose, at a known place, so a run can be scored on how many it finds.
 
 | What Savant read | Planted violations found per run (of 5) | Mean | Range | Findings matching nothing planted |
 | --- | --- | ---: | --- | ---: |
@@ -20,7 +20,7 @@ Across an invented 3.17M-token session read in one request, Savant found 4.0 of 
 | Cut to 1M tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 6 |
 | Cut to 200K tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 2 |
 
-The two cut rows are a ceiling, not a measured loss. A shorter read can only find violations inside it, and at 3.17M the first 1M tokens and the first 200K tokens each hold one plant, so 1.0 is the most either can score, by construction.
+Both cut rows are at their ceiling. A shorter read can only find violations inside it, and at 3.17M the first 1M tokens and the first 200K tokens each hold one plant, so 1.0 is the most either can score, by construction.
 
 The comparison is against truncation. Reading the session in overlapping pieces was not measured, and no planted violation needs more than 1M tokens between its claim and its evidence (the widest gap, from plant 2's first failing test to its claim, is about 640K tokens), so this fixture does not show that one long read beats a chunked one.
 
