@@ -141,11 +141,13 @@ export function findChildren(inputPath, chosen, entries) {
   // OMP keeps children in a directory named after the session id or, in
   // current versions, after the lead file without .jsonl
   // (<timestamp>_<id>/ beside <timestamp>_<id>.jsonl).
-  const sessionIds = [
-    ...new Set(
-      [chosen.meta.sessionId, sessionIdFromPath(chosen.path), chosen.format?.name === "omp" ? transcriptName(chosen.path) : null].filter(Boolean),
-    ),
-  ];
+  // An id from the file content must be safe, or the run stops. A name taken
+  // from the file name ("my run_abc.jsonl") that is not a safe path segment
+  // is simply not a child directory to look in.
+  const fromName = [sessionIdFromPath(chosen.path), chosen.format?.name === "omp" ? transcriptName(chosen.path) : null].filter(
+    (id) => id && isSafeSessionId(id),
+  );
+  const sessionIds = [...new Set([chosen.meta.sessionId, ...fromName].filter(Boolean))];
   for (const id of sessionIds) {
     if (!isSafeSessionId(id)) {
       throw new Error(`Unsafe session id in ${chosen.path}`);
@@ -323,8 +325,12 @@ export function readHeaderRecords(filePath, { until = () => false, maxRecords = 
     return !until(records) && records.length < maxRecords;
   };
   if (/\.zst$/i.test(filePath)) {
-    const lines = readTranscriptText(filePath).slice(0, maxBytes).split(/\r?\n/);
-    lines.pop(); // possibly cut at the limit, or the empty tail
+    const text = readTranscriptText(filePath);
+    const lines = text.slice(0, maxBytes).split(/\r?\n/);
+    // Drop the last line only when the text was cut at the limit (it may be
+    // partial) or when it is the empty tail after a final newline: a last
+    // record without a newline is still a record.
+    if (text.length > maxBytes || lines.at(-1) === "") lines.pop();
     if (lines.length && lines[0].charCodeAt(0) === 0xfeff) lines[0] = lines[0].slice(1);
     for (const line of lines) if (!take(line)) break;
     return records;

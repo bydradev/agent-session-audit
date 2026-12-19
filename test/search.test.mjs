@@ -346,17 +346,23 @@ test("top findings are redacted before they reach the terminal", async () => {
   }
 });
 
-test("a session id taken from a file name is validated before its directory is scanned", async () => {
+test("an unsafe session id taken from a file name is never scanned and does not break the search", async () => {
   const home = mkdtempSync(join(tmpdir(), "search-home-"));
   try {
     const project = join(home, ".omp", "agent", "sessions", "-proj");
     mkdirSync(project, { recursive: true });
+    // ".." from the name must not become a directory to scan.
     writeFileSync(join(project, "2026-01-01T00-00-00-000Z_...jsonl"), readFileSync(FIXTURE));
+    // A name with a space is not a safe path segment either (R1-09).
+    writeFileSync(join(project, "my run_abc.jsonl"), readFileSync(FIXTURE));
+    mkdirSync(join(project, "my run_abc"));
+    writeFileSync(join(project, "my run_abc", "Child.jsonl"), readFileSync(FIXTURE));
     const { searchSessions } = await import("../src/search.mjs");
-    await assert.rejects(
-      () => searchSessions({ search: "omp", homeDir: home, maxContext: 4_000_000, stdout: sink() }),
-      /Unsafe session id/,
-    );
+    const { sessionChildren } = await import("../src/transcripts/index.mjs");
+    const found = await searchSessions({ search: "omp", homeDir: home, maxContext: 4_000_000, stdout: sink() });
+    assert.equal(found.inputs.length, 1);
+    assert.deepEqual(sessionChildren(join(project, "2026-01-01T00-00-00-000Z_...jsonl")), []);
+    assert.deepEqual(sessionChildren(join(project, "my run_abc.jsonl")), []);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
