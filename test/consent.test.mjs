@@ -176,6 +176,7 @@ test("--search without a terminal lists the sessions and audits none, with or wi
       const newer = text.indexOf("~/.omp/agent/sessions/-work-proj/2026-01-02T00-00-00-000Z_new.jsonl  (+1 subagent file)");
       const older = text.indexOf("~/.omp/agent/sessions/-work-proj/2026-01-01T00-00-00-000Z_old.jsonl\n");
       assert.ok(newer > 0 && older > newer, text);
+      assert.match(text, /\(\+1 subagent file\)\n      subagent files in ~\/\.omp\/agent\/sessions\/-work-proj\/2026-01-02T00-00-00-000Z_new\/\n/);
       assert.ok(!text.includes(home), "the home directory is shown as ~");
       assert.match(text, /Nothing audited: without a terminal a session is never picked for you/);
     }

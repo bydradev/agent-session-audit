@@ -555,6 +555,10 @@ function printPaths(stdout, runs, { homeDir }) {
   for (const run of runs) {
     const children = run.children.length ? `  (+${nf.format(run.children.length)} subagent file${run.children.length === 1 ? "" : "s"})` : "";
     stdout.write(`  ${formatDate(run)}  ${run.label}  ${safeLine(run.repository, { homeDir })}  ${safeLine(tildePath(run.lead, homeDir), { homeDir })}${children}\n`);
+    // Where the subagent files are, so they can be named too.
+    for (const dir of [...new Set(run.children.map((child) => dirname(child.path)))].sort()) {
+      stdout.write(`      subagent files in ${safeLine(tildePath(dir, homeDir), { homeDir })}/\n`);
+    }
   }
   stdout.write(
     "\nNothing audited: without a terminal a session is never picked for you. To audit one, name its files " +

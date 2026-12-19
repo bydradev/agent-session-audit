@@ -515,7 +515,8 @@ and nothing sent (`NO_TERMINAL_CONSENT`); the invented demo
   5% of the limit or when the file is over 256 MiB and only a rough ratio of
   its size is shown; `over`) and a mark over 1M tokens. Without a terminal
   `--search` picks nothing: it lists every session found, newest first, with
-  its lead file path and subagent count, reads no transcript for a size,
+  its lead file path, subagent count and subagent folder, reads no
+  transcript for a size,
   audits nothing and exits 0 (auditing needs the files named); on a terminal `--search` runs the same
   own-session flow (`runOwnSession`) as the guided start, revisions included.
   A repository with no commits yet (unborn HEAD) counts as no repository for
