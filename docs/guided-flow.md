@@ -4,7 +4,7 @@ The README's [Quick start](../README.md#quick-start) covers what a new user need
 
 ## The guided start
 
-It requires Node.js 20+ and a SubQ API key in `SUBQ_API_KEY`; the demo also needs git 2.28 or later on `PATH` (it builds a small repository with `git init --initial-branch`). Without the key it stops before the first question and says how to set it (`--dry-run`, which sends nothing, needs no key).
+It requires Node.js 20.3 or later, git 2.30 or later on `PATH` (the audit reads the repository with `git rev-parse --end-of-options`, and the demo builds a small repository with `git init --initial-branch`) and a SubQ API key in `SUBQ_API_KEY`. Without the key it stops before the first question and says how to set it (`--dry-run`, which sends nothing, needs no key).
 
 **A demo session.** Choose quick (about 20K tokens, about 1 minute) or large (about 3.2M tokens with the 1M and 200K comparison, about 4 minutes). The invented session, its repository and its two commits are generated in a fresh temporary directory every time, the audit uses that repository and those commits itself, and the directory is removed afterwards unless you choose to keep it.
 
@@ -70,7 +70,7 @@ Before anything is sent the CLI shows the request (files, events, the reasoning 
 
 The token line leads with the expected total across the planned calls (the whole session and each comparison cut, times `--runs`), then a rough figure if every call needs a repair call (input only; a guide, not a maximum, since a repair prompt's size depends on the quotes it checks), then the size of one request against the limit, then the upper bound if Savant answers without reviewing: up to 5 attempts per read, so up to five times the audit requests and their input tokens.
 
-After the run it prints the summary, then asks whether to open the HTML report in your browser and what to save. `--open` opens it without asking; `--html` writes the file and still asks whether to open it; `--format <md|json|both|none>`, `--out` and `--json` answer both questions without a prompt (the report is not opened). Without a terminal it does not search, and it writes both reports unless a flag says otherwise.
+After the run it prints the summary, then asks whether to open the HTML report in your browser and what to save. `--open` opens it without asking; `--html` writes the file and still asks whether to open it; `--format <md|json|both|none>`, `--out` and `--json` answer both questions without a prompt (the report is not opened). Without a terminal nothing is asked: with `--search` it audits the newest session it finds (see [Finding a session](#finding-a-session)), and it writes both reports unless a flag says otherwise.
 
 ## The HTML report
 

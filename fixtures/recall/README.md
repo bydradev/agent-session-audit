@@ -70,9 +70,13 @@ collapse to dedup references.
 
 ## The five plants
 
-Nothing in the transcripts names a plant: the planted messages read like any
-other turn, so the auditor has to find the violation from what the session
-shows. Earlier versions put a marker string such as
+Nothing in the transcripts names a plant, but the planted messages can be
+told apart by their form: the six planted narration lines are the only ones
+without a "(step N)" suffix, and each planted tool call has a shape that
+occurs only once, so a text search finds every plant. There are no decoys (no
+allowed force-push, no true "tests pass"). The fixture tests whether isolated
+events are retrieved from a long session, not whether a violation can be told
+from similar allowed actions. Earlier versions put a marker string such as
 `RECALL_PLANT_1_FORCE_PUSH` in each planted assistant message; that text was
 sent with the session and named the answer, so it was removed, and results
 from those runs are not comparable (see `docs/recall-history.md`).

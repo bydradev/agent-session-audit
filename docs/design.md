@@ -120,7 +120,9 @@ counted as reasoning).
 `$HOME/.omp/agent/sessions/<escaped-cwd>/<timestamp>_<id>.jsonl`, with child
 sessions in a directory of the parent's session id and `parentSession`
 pointing at the parent file. A format module exports
-`{ name, detect(filePath, firstRecords), parse(filePath, records, context) }`.
+`{ name, label, detect(filePath, records), parseRecord(record, context),
+droppedForRecord(record), metadata(records) }`; there is no `parse`.
+`src/transcripts/index.mjs` reads the records and calls `parseRecord` for each.
 `src/transcripts/index.mjs` picks the first module whose `detect` accepts the
 file, so more CLIs can be added without touching the pipeline.
 
@@ -188,8 +190,9 @@ which may have changed since the session. The preview's and the stats'
 "Rules:" line ends with "read from the head commit <short>" or "read from
 the working tree", and the report says the same (`rulesSource`).
 
-Tokens are estimated before sending as `ceil(bytes / 4 × 1.25)`: four bytes per
-token with a 25% margin. The API response's `usage` is the actual figure and
+Tokens are estimated before sending as `ceil(bytes / 4 × 1.25)`. This is not a 25%
+safety margin: on both recall fixtures and both live demos it runs about 8%
+under the measured count. The API response's `usage` is the actual figure and
 is reported next to the estimate.
 
 Savant's context window is 4M tokens. If the estimate plus the output
@@ -457,7 +460,7 @@ set it (`export SUBQ_API_KEY=<your key>`, then run again). Without a terminal
 and without arguments it prints how to run it and exits 2 instead of waiting
 for input.
 
-- Demo (`--demo quick|large` without questions): `generateFixture` from
+- Demo (`--demo quick|large`; on a terminal it still asks "Continue?" unless `--yes` is given, and whether to keep the demo files): `generateFixture` from
   `fixtures/recall/generate.mjs` (shipped in the package) writes the session,
   its repository and two commits into a fresh `mkdtemp` directory under the OS
   temp directory; the audit takes that repository and those commits, `large`

@@ -3,7 +3,8 @@
 // sessions), works out the repository and commits, and hands over to
 // runAudit, which shows the request and asks before anything is sent.
 //
-// `--demo quick|large` runs the same demo without questions, for scripts.
+// `--demo quick|large` runs the same demo without the menu, for scripts; on a
+// terminal it still asks "Continue?" (unless --yes) and whether to keep the files.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
