@@ -222,5 +222,7 @@ export function buildNarrowingError({ estimate, maxContext, outputReserve, event
       "  --lead-only             keep the lead session and drop its subagents",
   );
   error.exitCode = 2;
+  // The guided flow recognises it to offer the lead session alone.
+  error.overLimit = true;
   return error;
 }

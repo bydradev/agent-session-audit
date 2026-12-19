@@ -12,7 +12,7 @@ import { AuditError, MISSING_KEY } from "./errors.mjs";
 import { loadEvents, runAudit } from "./audit.mjs";
 import { askNumber, askYesNo } from "./interactive.mjs";
 import { describeRevision, inferRevisions, sessionClues } from "./repo.mjs";
-import { searchSessions } from "./search.mjs";
+import { estimateRun, searchSessions } from "./search.mjs";
 import { createStyle, safeLine, shortTokens } from "./terminal.mjs";
 import { DEMO_SIZES, generateFixture } from "../fixtures/recall/generate.mjs";
 
@@ -163,9 +163,53 @@ export async function runOwnSession(options, io) {
   if (!options.repo && !options.pr) {
     next = { ...next, ...(await chooseRevisions({ run: found.selected[0], input: found.inputs[0], options, io })) };
   }
-  if (await askCompare({ run: found.selected[0], options, io })) next = { ...next, compare: true };
-  // guided: a session Savant never reviewed is shown as a plain message.
-  return (await runAudit({ ...next, guided: true }, io)).exitCode;
+  let run = found.selected[0];
+  // Over the limit already by the listing's estimate: offer the lead session
+  // alone before the compare question, which then goes by the lead's size.
+  if (run?.fit === "over" && !options.leadOnly) {
+    const lead = await offerLeadOnly({ run, options, io });
+    // Quit (or nothing to offer): the packer stops it as before, with the
+    // --window and --lead-only message, before anything is sent.
+    if (!lead) return (await runAudit({ ...next, guided: true }, io)).exitCode;
+    next = { ...next, leadOnly: true };
+    run = lead;
+  }
+  const audit = async (opts, forRun) => {
+    const compare = opts.compare || (await askCompare({ run: forRun, options: opts, io }));
+    // guided: a session Savant never reviewed is shown as a plain message.
+    return (await runAudit({ ...opts, compare, guided: true }, io)).exitCode;
+  };
+  try {
+    return await audit(next, run);
+  } catch (error) {
+    // Over the limit once the rules and the diff are added: the same offer.
+    if (!error?.overLimit || next.leadOnly) throw error;
+    const lead = await offerLeadOnly({ run, options: next, io });
+    if (!lead) throw error;
+    return audit({ ...next, leadOnly: true, compare: options.compare }, lead);
+  }
+}
+
+/**
+ * A session over the limit, in the guided flow: offer to audit the lead
+ * session alone (with its estimated size), or quit. Returns the lead's run
+ * (sized) when chosen, else null. Not offered when the session has no
+ * subagent files or the lead alone is still over the limit; then it says so
+ * and the caller stops with the --window/--lead-only message. The answer
+ * follows the own-session consent rules: typed, no default, 200 ms window.
+ */
+export async function offerLeadOnly({ run, options, io }) {
+  if (!io.prompter || options.yes || !run?.children?.length) return null;
+  const lead = estimateRun({ ...run, children: [], estimated: null, clues: undefined }, { maxContext: options.maxContext });
+  const size = `${lead.estimated === "rough" ? "~" : ""}${shortTokens(lead.tokens)} tokens`;
+  io.stdout.write(`\n  The session with its ${run.children.length === 1 ? "subagent file" : `${run.children.length} subagent files`} is over the context limit.\n`);
+  if (lead.fit === "over") {
+    io.stdout.write(`  The lead session alone is ${size}, still over the limit.\n`);
+    return null;
+  }
+  io.stdout.write(`  The lead session alone is ${size} (one request, estimated before rules and the diff): ${lead.fit}.\n`);
+  const yes = await askYesNo(io.prompter, "  Audit the lead session only? n quits.", { defaultAnswer: null, ignoreMs: 200 });
+  return yes ? lead : null;
 }
 
 /**

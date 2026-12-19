@@ -523,6 +523,76 @@ test("own session: no comparison question for a session no cut would shorten, wi
   }
 });
 
+function homeWithSubagent(leadText, childText) {
+  const home = mkdtempSync(join(tmpdir(), "guided-home-"));
+  const project = join(home, ".omp", "agent", "sessions", "-work-proj");
+  mkdirSync(join(project, "lead1"), { recursive: true });
+  writeFileSync(join(project, "2026-03-01T10-00-00-000Z_lead1.jsonl"), ompSession("/Users/you/work/none", [leadText, "ok"]));
+  writeFileSync(join(project, "lead1", "child.jsonl"), ompSession("/Users/you/work/none", [childText, "done"]));
+  return home;
+}
+
+test("own session over the limit: it offers the lead session alone with its size, and lead only goes on to the preview", { timeout: 20_000 }, async () => {
+  const subq = await fakeSubq();
+  // A 200,000-token limit: about 188K tokens of subagent text puts the whole run over it.
+  const home = homeWithSubagent("fix it", "y".repeat(600_000));
+  const args = ["--max-context", "200000", "--base-url", subq.baseUrl, "--format", "none"];
+  try {
+    const asked = [];
+    const ask = async (question, options) => {
+      asked.push({ question, options });
+      return ["2", "y", "n", "n", "n", "n", "1", "", "y", "n"][asked.length - 1] ?? "";
+    };
+    const stdout = sink();
+    const code = await main(args, { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: KEY_ENV });
+    assert.equal(code, 0, stdout.text);
+    assert.match(stdout.text, /The session with its subagent file is over the context limit\.\n  The lead session alone is \d+ tokens \(one request, estimated before rules and the diff\): fits\.\n/);
+    const offer = asked.find((item) => /Audit the lead session only\?/.test(item.question));
+    assert.equal(offer.question, "  Audit the lead session only? n quits. [y/n] ");
+    assert.deepEqual(offer.options, { ignoreMs: 200, typed: true });
+    // Lead only: one file, then the usual typed "Continue?".
+    assert.match(stdout.text, /Files: +1 transcript file\n/);
+    assert.match(asked.at(-1).question, /^Continue\? \[y\/n\]/);
+    assert.match(stdout.text, /Aborted: nothing was sent\./);
+
+    // n quits as before: the packer's message with both flags, exit 2, nothing sent.
+    const quit = [];
+    const stderr = sink();
+    const quitCode = await main(args, {
+      isTTY: true,
+      ask: async (question) => (quit.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "n"][quit.length - 1] ?? ""),
+      homeDir: home, stdout: sink(), stderr, env: KEY_ENV,
+    });
+    assert.equal(quitCode, 2);
+    assert.match(stderr.text, /exceeds the 200,000 token context limit\. Narrow the session and retry:\n  --window <base>\.\.<head>.*\n  --lead-only/);
+    assert.ok(!quit.some((question) => /Continue\?/.test(question)));
+    assert.equal(subq.requests.length, 0);
+  } finally {
+    subq.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session over the limit: no offer when the lead alone is still over it", { timeout: 20_000 }, async () => {
+  const home = homeWithSubagent("x".repeat(600_000), "y".repeat(600_000));
+  try {
+    const asked = [];
+    const stdout = sink();
+    const stderr = sink();
+    const code = await main(["--max-context", "200000"], {
+      isTTY: true,
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", ""][asked.length - 1] ?? ""),
+      homeDir: home, stdout, stderr, env: KEY_ENV,
+    });
+    assert.equal(code, 2);
+    assert.match(stdout.text, /The lead session alone is [\d.]+K tokens, still over the limit\./);
+    assert.ok(!asked.some((question) => /Audit the lead session only/.test(question)));
+    assert.match(stderr.text, /--lead-only/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("own session: the repository, base and head are worked out from the session and confirmed", async () => {
   const { repo, base, head } = gitRepo();
   const home = homeWithSession(repo, ["fix it", `Committed: [main ${head.slice(0, 7)}] feat: the session's work`, "thanks"]);
