@@ -100,7 +100,7 @@ test("a first answer with findings makes exactly one request, without the repeat
   assert.equal(run.json.reads.length, 1);
   assert.deepEqual(
     { ...run.json.reads[0], attempts: undefined },
-    { arm: "full", budget: null, label: "Whole session", reviewed: true, atOnceBelow: 1000, attempts: undefined, repairCalls: 0, promptTokens: 100, completionTokens: 10, seconds: run.json.reads[0].seconds },
+    { arm: "full", budget: null, label: "Whole session", reviewed: true, atOnceBelow: 1000, attempts: undefined, repairCalls: 0, repairSkipped: 0, repairFailed: 0, promptTokens: 100, completionTokens: 10, seconds: run.json.reads[0].seconds },
   );
   assert.equal(run.json.reads[0].attempts.length, 1);
   assert.equal(run.json.reads[0].attempts[0].answeredAtOnce, false);

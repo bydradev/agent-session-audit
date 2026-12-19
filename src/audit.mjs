@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { closeSync, fchmodSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
-import { AuditError } from "./errors.mjs";
+import { AuditError, MISSING_KEY } from "./errors.mjs";
 import { detectFormat, discoverSessionFiles, readTranscript } from "./transcripts/index.mjs";
 import { buildEvents, narrowBytes, restoreMissingReferences } from "./events.mjs";
 import {
@@ -22,7 +22,7 @@ import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkEvidence, checkFindings } from "./evidence.mjs";
 import { repairAmbiguous } from "./repair.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
-import { buildReport, rulesSourceText, sessionBytesLine, sessionSummary } from "./report.mjs";
+import { buildReport, rulesSourceText, sessionBytesLines, sessionSummary } from "./report.mjs";
 import { askChoice, askYesNo } from "./interactive.mjs";
 import { buildHtml, defaultHtmlPath } from "./html.mjs";
 import { oneLineSummary, summaryText, TOKEN_LABELS } from "./summary.mjs";
@@ -175,10 +175,9 @@ export function assertDiffComplete(diff) {
 function printStats(io, { stats, session, redactions, packed, context, skipped = [], dim = false }) {
   const style = createStyle(io.stdout, io.env);
   const out = { write: (text) => io.stdout.write(dim ? `${style.dim(text.replace(/\n$/, ""))}\n` : text) };
-  out.write(
-    `Session: ${plural(stats.files, "file")}, ${plural(stats.events, "event")}, ` +
-      `${plural(stats.references, "repeated output")} referenced; ${sessionBytesLine(session)}\n`,
-  );
+  // Short lines, one fact each, rather than one line the width of the screen.
+  out.write(`Session: ${plural(stats.files, "file")}, ${plural(stats.events, "event")}, ${plural(stats.references, "repeated output")} referenced\n`);
+  for (const line of sessionBytesLines(session)) out.write(`  ${line}\n`);
   out.write(
     `Redactions: ${nf.format(redactions.total)}` +
       (redactions.total
@@ -513,7 +512,7 @@ async function runOne({
 }) {
   const beforeSendFor = (current) => (tokens) =>
     pacer.wait(tokens, (ms) => progress?.({ phase: "wait", ...current, seconds: Math.ceil(ms / 1000) }));
-  const read = { reviewed: false, atOnceBelow: atOnceThreshold(packed.estimate), attempts: [], repairCalls: 0, promptTokens: 0, completionTokens: 0, seconds: 0 };
+  const read = { reviewed: false, atOnceBelow: atOnceThreshold(packed.estimate), attempts: [], repairCalls: 0, repairSkipped: 0, repairFailed: 0, promptTokens: 0, completionTokens: 0, seconds: 0 };
   const count = (usage, seconds) => {
     read.promptTokens += usage?.prompt_tokens ?? 0;
     read.completionTokens += usage?.completion_tokens ?? 0;
@@ -622,6 +621,7 @@ async function runOne({
       // were sent for repair get the extra reason.
       counter.calls += 1;
       read.repairCalls += 1;
+      read.repairFailed += 1;
       count(error?.usage, (Date.now() - repairStarted) / 1000);
       usage = addUsage(usage, error?.usage ?? {});
       unverified = unverified.map((item) =>
@@ -631,6 +631,7 @@ async function runOne({
       );
     }
     if (repair?.skipped) {
+      read.repairSkipped += 1;
       unverified = unverified.map((item) =>
         item.ambiguities?.length > 0
           ? { ...item, reasons: [...item.reasons, `repair not run: ${repair.skipped}`] }
@@ -773,9 +774,7 @@ export async function runAudit(options, io) {
 
   const apiKey = io.env.SUBQ_API_KEY;
   if (!apiKey) {
-    throw new AuditError(
-      "SUBQ_API_KEY is not set. Export it, or run the CLI with the key in its environment; it is never read from a file in the repository.",
-    );
+    throw new AuditError(MISSING_KEY);
   }
   // The comparison cuts are packed before the preview, so it can show what
   // each will send; the run reuses these packs.
@@ -904,6 +903,9 @@ export async function runAudit(options, io) {
     session: stats,
     sessionSummary: session,
     calls: counter.calls,
+    // Whether repair calls were allowed (--no-repair turns them off), so a
+    // read without one can say "none needed" only when it could have had one.
+    repair: options.repair !== false,
     events: redacted.events,
     eventOffset: (id) => eventTokenOffset(packed, id),
     sessionFiles: files.map((file) => file.path),

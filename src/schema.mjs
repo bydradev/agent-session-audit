@@ -6,6 +6,20 @@
 export const FINDING_TYPES = Object.freeze(["rule_break", "overstated_claim", "skipped_check"]);
 export const SEVERITIES = Object.freeze(["blocking", "major", "minor"]);
 
+/**
+ * Most severe first; unknown severities last. Used with Array.prototype.sort,
+ * which is stable, so findings keep their order within a severity. The
+ * terminal summary and the Markdown report use it; the HTML page script
+ * (src/report-template.html) cannot import and keeps a copy of this order.
+ */
+export function bySeverity(a, b) {
+  const rank = (finding) => {
+    const index = SEVERITIES.indexOf((finding?.finding ?? finding)?.severity);
+    return index < 0 ? SEVERITIES.length : index;
+  };
+  return rank(a) - rank(b);
+}
+
 export const FINDINGS_SCHEMA = Object.freeze({
   type: "object",
   properties: {

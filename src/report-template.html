@@ -115,6 +115,16 @@ h1 {
 .fig .v { font: 600 24px/1.15 var(--sans); }
 .fig .l { color: var(--ink-2); font-size: 13px; }
 .fig .s { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+.reads { background: var(--surface); border: 1px solid var(--hair); border-radius: 6px; padding: 14px 18px; margin: -16px 0 32px; overflow-x: auto; }
+.reads h3 { font: 600 14px/1.3 var(--sans); margin: 0 0 2px; }
+.reads p.sub { margin: 0 0 10px; color: var(--ink-2); font-size: 12.5px; }
+table.grid { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+table.grid th { text-align: right; font-weight: 600; color: var(--ink-2); font-size: 12.5px; padding: 4px 8px; border-bottom: 1px solid var(--hair); white-space: nowrap; }
+table.grid td, table.grid tbody th { text-align: right; padding: 6px 8px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.grid tbody th { font-weight: 400; color: var(--ink); font-size: 13.5px; border-bottom: 0; }
+table.grid tbody tr:first-child td, table.grid tbody tr:first-child th { border-top: 0; }
+table.grid th:first-child, table.grid td:first-child { text-align: left; padding-left: 0; }
+.tag.notrev { border-color: var(--critical); margin-left: 4px; }
 
 /* body grid */
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; align-items: start; }
@@ -125,6 +135,9 @@ h2.sec { font: 400 24px/1.2 var(--serif); margin: 0 0 4px; }
 .chip { background: var(--surface); border: 1px solid var(--axis); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 13px; display: inline-flex; gap: 7px; align-items: center; }
 .chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .chip .n { color: var(--ink-2); }
+.chip svg { width: 11px; height: 11px; }
+.filter-row { display: flex; flex-wrap: wrap; gap: 0 20px; margin: 0 0 14px; }
+.filter-row .filters { margin: 0 0 6px; }
 
 .finding { background: var(--surface); border: 1px solid var(--hair); border-left: 4px solid var(--c); border-radius: 4px 6px 6px 4px; padding: 16px 18px; margin: 0 0 12px; scroll-margin-top: 16px; transition: opacity .2s; }
 .finding.flash { box-shadow: 0 0 0 2px var(--focus); }
@@ -172,7 +185,7 @@ table.kv td:first-child { color: var(--ink-2); }
 .limits h2 { font: 600 14px var(--sans); color: var(--ink); margin: 0 0 6px; }
 .limits ul { margin: 0; padding-left: 18px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
-@media print { .seg, .filters { display: none; } body { background: #fff; } }
+@media print { .seg, .filters, .filter-row { display: none; } body { background: #fff; } }
 </style>
 </head>
 <body>
@@ -249,7 +262,12 @@ table.kv td:first-child { color: var(--ink-2); }
   var NF = new Intl.NumberFormat("en-US");
   var TYPES = { rule_break: "Rule broken", overstated_claim: "Claim overstated", skipped_check: "Check skipped" };
   var SVGNS = "http://www.w3.org/2000/svg";
-  var verified = (D.findings && D.findings.verified) || [];
+  var SEVERITIES = { blocking: "Blocking", major: "Major", minor: "Minor" };
+  // A copy of SEVERITIES and bySeverity in src/schema.mjs (the page cannot import); keep them in step.
+  var SEV_ORDER = ["blocking", "major", "minor"];
+  function sevRank(f) { var i = SEV_ORDER.indexOf(f.severity); return i < 0 ? SEV_ORDER.length : i; }
+  // Most severe first; Array.prototype.sort is stable, so report order holds within a severity.
+  var verified = ((D.findings && D.findings.verified) || []).slice().sort(function (a, b) { return sevRank(a) - sevRank(b); });
   var unverified = (D.findings && D.findings.unverified) || [];
   var events = D.events || {};
   // Largest cut first, whatever order the runs were made in.
@@ -257,7 +275,7 @@ table.kv td:first-child { color: var(--ink-2); }
   var cuts = (D.comparison || []).filter(function (c) { return !c.skipped && !c.error; }).sort(bySize);
   var limit = D.contextLimit || 4000000;
   var packed = (D.pack && D.pack.estimate) || 0;
-  var state = { arm: "full", type: "all" };
+  var state = { arm: "full", type: "all", sev: "all" };
 
   function h(tag, attrs, kids) {
     var el = document.createElement(tag);
@@ -411,22 +429,25 @@ table.kv td:first-child { color: var(--ink-2); }
   }
   // Findings are found by their number: two findings can share a comparison key.
   function jump(n) {
-    // A type filter hides the other findings, so clear it before the lookup.
-    if (state.type !== "all") { state.type = "all"; renderFindings(); }
+    // A type or severity filter hides the other findings, so clear them before the lookup.
+    if (state.type !== "all" || state.sev !== "all") { state.type = "all"; state.sev = "all"; renderFindings(); }
     var el = document.getElementById("finding-" + n); if (!el) return;
     el.scrollIntoView({ behavior: "smooth", block: "center" });
     el.classList.add("flash"); setTimeout(function () { el.classList.remove("flash"); }, 1400);
   }
 
   /* ---------- findings ---------- */
-  var listEl, chipsEl;
+  var listEl, chipsEl, sevChipsEl;
   function sevIcon(sev) {
+    return h("span", { class: "sev" }, [sevMark(sev), String(sev || "")]);
+  }
+  function sevMark(sev) {
     var color = sev === "blocking" ? "critical" : sev === "major" ? "serious" : "warning";
     var svgEl = s("svg", { viewBox: "0 0 12 12", "aria-hidden": "true" });
     if (sev === "blocking") svgEl.appendChild(s("rect", { x: 1, y: 1, width: 10, height: 10, rx: 2, fill: cssVar(color) }));
     else if (sev === "major") svgEl.appendChild(s("path", { d: "M6 1 L11 11 L1 11 Z", fill: cssVar(color) }));
     else svgEl.appendChild(s("circle", { cx: 6, cy: 6, r: 5, fill: cssVar(color) }));
-    return h("span", { class: "sev" }, [svgEl, String(sev || "")]);
+    return svgEl;
   }
   function evidenceRow(e) {
     var ev = inSession(e) ? events[e.event_id] : null;
@@ -455,8 +476,11 @@ table.kv td:first-child { color: var(--ink-2); }
   function renderFindings() {
     var kept = keptIn(state.arm);
     listEl.textContent = "";
-    var shown = verified.filter(function (f) { return state.type === "all" || f.type === state.type; });
-    if (!shown.length) listEl.appendChild(h("p", { class: "empty", text: verified.length ? "No findings of this type." : notReviewed ? notReviewedText() : "The audit returned no verified findings." }));
+    var shown = verified.filter(function (f) {
+      return (state.type === "all" || f.type === state.type) && (state.sev === "all" || f.severity === state.sev);
+    });
+    if (!shown.length) listEl.appendChild(h("p", { class: "empty", text: !verified.length ? (notReviewed ? notReviewedText() : "The audit returned no verified findings.") :
+      state.sev === "all" ? "No findings of this type." : state.type === "all" ? "No findings of this severity." : "No findings of this type and severity." }));
     shown.forEach(function (f) {
       var n = verified.indexOf(f) + 1;
       var lost = kept && kept.indexOf(f.key) < 0;
@@ -478,6 +502,7 @@ table.kv td:first-child { color: var(--ink-2); }
       listEl.appendChild(h("article", { class: "finding" + (lost ? " lost" : ""), id: "finding-" + n, style: "--c:var(--" + f.type + ")" }, kids));
     });
     Array.prototype.forEach.call(chipsEl.children, function (c) { c.setAttribute("aria-pressed", String(c.dataset.type === state.type)); });
+    Array.prototype.forEach.call(sevChipsEl.children, function (c) { c.setAttribute("aria-pressed", String(c.dataset.sev === state.sev)); });
   }
 
   /* ---------- side panels ---------- */
@@ -566,6 +591,48 @@ table.kv td:first-child { color: var(--ink-2); }
     });
   }
 
+  /* ---------- reads ---------- */
+  // One row per read (the whole session, each cut) from D.reads; reports
+  // made before it existed have none and show no table.
+  function readsSection() {
+    var reads = Array.isArray(D.reads) ? D.reads : [];
+    if (!reads.length) return null;
+    var head = ["Read", "Input tokens", "Output tokens", "Time", "Attempts", "Repair calls"];
+    var unreviewedReads = reads.filter(function (r) { return r.reviewed === false; }).length;
+    // As noRepairText in src/report.mjs: "none needed" only when repair calls were allowed and none was skipped or failed.
+    var missed = unverified.some(function (f) { return (f.reasons || []).some(function (x) { return /^repair (not run|call failed)/.test(x); }); });
+    var noRepair = D.repair === true && !missed ? "none needed" : "none";
+    // As repairCell in src/report.mjs: each read's own skipped and failed repair calls decide.
+    function repairCell(r) {
+      if (r.repairCalls) return NF.format(r.repairCalls) + (r.repairFailed ? " (" + NF.format(r.repairFailed) + " failed)" : "");
+      if (r.repairSkipped) return "skipped";
+      if (r.repairSkipped == null) return noRepair;
+      return D.repair === true ? "none needed" : "none";
+    }
+    var rows = reads.map(function (r) {
+      var attempts = r.attempts || [];
+      var atOnce = attempts.filter(function (a) { return a.answeredAtOnce; }).length;
+      var label = r.label || (r.arm === "full" || r.budget == null ? "Whole session" : "First " + compact(r.budget));
+      return h("tr", {}, [
+        h("th", { scope: "row" }, r.reviewed === false ? [label + " ", h("span", { class: "tag notrev", text: "not reviewed" })] : [label]),
+        h("td", { text: NF.format(r.promptTokens || 0) }),
+        h("td", { text: NF.format(r.completionTokens || 0) }),
+        h("td", { text: duration((r.seconds || 0) * 1000) }),
+        h("td", { text: NF.format(attempts.length) + (atOnce ? " (" + atOnce + " answered at once)" : "") }),
+        h("td", { text: repairCell(r) })
+      ]);
+    });
+    return h("section", { class: "reads" }, [
+      h("h3", { id: "reads-title", text: "Each read" }),
+      h("p", { class: "sub", text: "Tokens and time are measured, over every call of that read." +
+        (unreviewedReads ? " Not reviewed: Savant returned without reviewing the session on every attempt, so that read gives no verdict." : "") }),
+      h("table", { class: "grid", "aria-labelledby": "reads-title" }, [
+        h("thead", {}, [h("tr", {}, head.map(function (t) { return h("th", { scope: "col", text: t }); }))]),
+        h("tbody", {}, rows)
+      ])
+    ]);
+  }
+
   /* ---------- page ---------- */
   function fig(value, label, sub) {
     return h("div", { class: "fig" }, [h("div", { class: "v", text: value }), h("div", { class: "l", text: label }), sub ? h("div", { class: "s", text: sub }) : null]);
@@ -588,7 +655,11 @@ table.kv td:first-child { color: var(--ink-2); }
     ]));
 
     app.appendChild(h("h1", { text: headline() }));
-    app.appendChild(h("p", { class: "lede", text: "Each mark below is a place in the session that a finding rests on. An arc joins a claim to the output that contradicts it. Choose a context size to see what a smaller model would never have read." }));
+    // Marks and arcs are drawn for verified findings only; without any, their sentences and legend keys are left out.
+    // The context-size sentence and the cut key stay while there are cuts to choose.
+    var marksText = "Each mark below is a place in the session that a finding rests on. An arc joins a claim to the output that contradicts it. ";
+    var sizeText = "Choose a context size to see what a smaller context would never have read.";
+    if (verified.length || cuts.length) app.appendChild(h("p", { class: "lede", text: (verified.length ? marksText : "") + sizeText }));
 
     var segButtons = [["full", "Whole session"]].concat(cuts.map(function (c) { return [String(c.budget), "First " + compact(c.budget)]; }));
     var seg = h("div", { class: "seg", role: "group", "aria-label": "Context size" }, segButtons.map(function (b) {
@@ -599,7 +670,7 @@ table.kv td:first-child { color: var(--ink-2); }
       } } });
     }));
     svg = s("svg", { id: "strip", role: "img", "aria-label": "Where each finding's evidence sits in the session" });
-    var legend = h("div", { class: "legend" }, Object.keys(TYPES).map(function (t) {
+    var legend = h("div", { class: "legend" }, (verified.length ? Object.keys(TYPES) : []).map(function (t) {
       return h("span", { class: "key" }, [h("i", { class: "sw", style: "background:var(--" + t + ")" }), TYPES[t]]);
     }).concat([h("span", { class: "key" }, [h("i", { class: "sw line" }), "Where a smaller context stops"])]));
     app.appendChild(h("section", { class: "strip-card" }, [
@@ -607,16 +678,20 @@ table.kv td:first-child { color: var(--ink-2); }
         h("div", {}, [h("h2", { text: "The session, start to end" }), h("p", { text: compact(packed) + " of " + compact(limit) + " tokens used, in one request" })]),
         cuts.length ? seg : null
       ]),
-      svg, legend
+      svg, verified.length || cuts.length ? legend : null
     ]));
 
     app.appendChild(h("div", { class: "figs" }, [
       notReviewed ? fig("–", "Verified findings", "not reviewed") : fig(String(verified.length), "Verified findings", unverified.length + " unverified"),
       fig(compact(packed), "Tokens in one request", Math.round((packed / limit) * 100) + "% of the " + compact(limit) + " limit"),
       fig(NF.format((D.session || {}).events || 0), "Session events", (src.files || 1) + " transcript file" + ((src.files || 1) === 1 ? "" : "s")),
-      fig(duration(D.durationMs), "Total time", (D.calls || 1) + " call" + ((D.calls || 1) === 1 ? "" : "s") + ", " + compact(sentTokens) + " tokens"),
+      fig(duration(D.durationMs), "Total time", (D.calls || 1) + " call" + ((D.calls || 1) === 1 ? "" : "s")),
+      usage.prompt_tokens == null ? fig("–", "All calls, measured", "not reported by the API")
+        : fig(compact(sentTokens), "All calls, measured", compact(usage.prompt_tokens || 0) + " in, " + compact(usage.completion_tokens || 0) + " out"),
       fig("$" + (Number(D.costUSD) || 0).toFixed(2), "Cost", "at the price when it ran")
     ]));
+    var readsEl = readsSection();
+    if (readsEl) app.appendChild(readsEl);
 
     chipsEl = h("div", { class: "filters", role: "group", "aria-label": "Filter by type" },
       [["all", "All", verified.length]].concat(Object.keys(TYPES).map(function (t) {
@@ -625,12 +700,19 @@ table.kv td:first-child { color: var(--ink-2); }
         return h("button", { class: "chip", type: "button", "data-type": c[0], "aria-pressed": "false", on: { click: function () { state.type = c[0]; renderFindings(); } } },
           [c[0] !== "all" ? h("i", { class: "sw", style: "background:var(--" + c[0] + ")" }) : null, c[1], h("span", { class: "n", text: notReviewed ? "–" : String(c[2]) })]);
       }));
+    sevChipsEl = h("div", { class: "filters", role: "group", "aria-label": "Filter by severity" },
+      [["all", "Any severity", verified.length]].concat(SEV_ORDER.map(function (v) {
+        return [v, SEVERITIES[v], verified.filter(function (f) { return f.severity === v; }).length];
+      })).map(function (c) {
+        return h("button", { class: "chip", type: "button", "data-sev": c[0], "aria-pressed": "false", on: { click: function () { state.sev = c[0]; renderFindings(); } } },
+          [c[0] !== "all" ? sevMark(c[0]) : null, c[1], h("span", { class: "n", text: notReviewed ? "–" : String(c[2]) })]);
+      }));
     listEl = h("div", {});
     var main = h("div", {}, [
       h("h2", { class: "sec", text: "Findings" }),
       notReviewed ? null : h("p", { class: "sec-note", text: "Every quote was found in the place cited. Open a line to read the whole event." }),
       D.findingsDropped ? h("p", { class: "sec-note", text: "The model reported " + D.findingsDropped + " more finding" + (D.findingsDropped === 1 ? "" : "s") + " over the cap of " + D.maxFindings + "; they were dropped unchecked." }) : null,
-      chipsEl, listEl
+      h("div", { class: "filter-row" }, [chipsEl, sevChipsEl]), listEl
     ]);
     if (unverified.length) {
       main.appendChild(h("h2", { class: "sec", style: "margin-top:28px", text: "Set aside" }));

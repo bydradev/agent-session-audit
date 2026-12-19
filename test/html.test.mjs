@@ -149,6 +149,22 @@ test("headline: no findings at all (the template's wording)", () => {
   assert.ok(texts(app, "p", "empty").includes("The audit returned no verified findings."));
   assert.ok(texts(app, "p", "sub").includes("All passed the local evidence check."));
   assert.equal(select(app, "div", "seg").length, 0, "no context-size switch without a comparison");
+  // Nothing is marked on the strip, so neither the legend nor the sentence about marks and arcs is shown.
+  assert.equal(select(app, "p", "lede").length, 0);
+  assert.equal(select(app, "div", "legend").length, 0);
+  assert.equal(select(app, "svg").filter((el) => el.id === "strip").length, 1, "the strip itself stays");
+  // Unverified findings draw no marks either.
+  const setAside = rendered({ findings: { verified: [], unverified: [{ ...finding(), reasons: ["x"] }] } }).app;
+  assert.equal(select(setAside, "p", "lede").length + select(setAside, "div", "legend").length, 0);
+  // With cuts but no findings, only the context-size sentence and the cut key stay.
+  const cutsOnly = rendered({ comparison: [{ budget: 200, estimate: 210, endOffset: 230, includedEvents: 1, kept: [], lost: [], extra: [], extraFindings: [] }] }).app;
+  assert.deepEqual(texts(cutsOnly, "p", "lede"), ["Choose a context size to see what a smaller context would never have read."]);
+  assert.deepEqual(select(cutsOnly, "span", "key").map((key) => key.textContent), ["Where a smaller context stops"]);
+  // With a verified finding both are back.
+  const one = rendered({ findings: { verified: [finding()], unverified: [] } }).app;
+  assert.match(texts(one, "p", "lede")[0], /^Each mark below is a place in the session/);
+  assert.match(texts(one, "p", "lede")[0], /Choose a context size to see what a smaller context would never have read\.$/);
+  assert.equal(select(one, "div", "legend").length, 1);
 });
 
 test("headline: unverified findings only", () => {
@@ -364,6 +380,119 @@ test("a minimal or older report still renders", () => {
   assert.equal(headlineOf(app), "1 verified finding across 0 tokens of session.");
   const empty = renderPage(buildHtml({ report: {} }));
   assert.equal(headlineOf(empty.app), "No verified findings in this session.");
+});
+
+const READS = [
+  {
+    arm: "full", budget: null, label: "Whole session", reviewed: true,
+    attempts: [{ promptTokens: 800, completionTokens: 40, seconds: 1.5, findings: 1, answeredAtOnce: false, questionRepeated: false }],
+    repairCalls: 0, promptTokens: 800, completionTokens: 40, seconds: 1.5,
+  },
+  {
+    arm: "cut", budget: 1_000_000, label: "First 1M", reviewed: true,
+    attempts: [
+      { promptTokens: 300, completionTokens: 10, seconds: 2, findings: 0, answeredAtOnce: true, questionRepeated: false },
+      { promptTokens: 310, completionTokens: 2_000, seconds: 95, findings: 1, answeredAtOnce: false, questionRepeated: true },
+    ],
+    repairCalls: 1, promptTokens: 1_100, completionTokens: 2_050, seconds: 97,
+  },
+  {
+    arm: "cut", budget: 200_000, label: "First 200K", reviewed: false,
+    attempts: [{ promptTokens: 200, completionTokens: 5, seconds: 1, findings: 0, answeredAtOnce: true, questionRepeated: false }],
+    repairCalls: 0, promptTokens: 200, completionTokens: 5, seconds: 1,
+  },
+];
+
+test("all calls, measured has its own figure, and each read gets a row with its tokens, time, attempts and repair calls", () => {
+  const { app } = rendered({ reads: READS, repair: true, calls: 6, findings: { verified: [finding()], unverified: [] } });
+  const figs = select(app, "div", "fig").map((fig) => fig.textContent);
+  assert.ok(figs.includes("840All calls, measured800 in, 40 out"), figs.join(" | "));
+  assert.ok(figs.includes("2 sTotal time6 calls"), figs.join(" | "));
+  const table = select(app, "table", "grid")[0];
+  assert.ok(table, "a per-read table");
+  assert.deepEqual(select(select(table, "thead")[0], "th").map((th) => th.textContent), ["Read", "Input tokens", "Output tokens", "Time", "Attempts", "Repair calls"]);
+  // Labelled by its heading, and each row by its first cell.
+  assert.equal(table.getAttribute("aria-labelledby"), "reads-title");
+  assert.equal(select(app, "h3").find((heading) => heading.id === "reads-title").textContent, "Each read");
+  for (const tr of select(table, "tbody")[0].children) {
+    assert.equal(tr.children[0].tagName, "th");
+    assert.equal(tr.children[0].getAttribute("scope"), "row");
+  }
+  const rows = select(table, "tbody")[0].children.map((tr) => tr.children.map((td) => td.textContent));
+  assert.deepEqual(rows, [
+    ["Whole session", "800", "40", "2 s", "1", "none needed"],
+    ["First 1M", "1,100", "2,050", "1 min 37 s", "2 (1 answered at once)", "1"],
+    ["First 200K not reviewed", "200", "5", "1 s", "1 (1 answered at once)", "none needed"],
+  ]);
+  assert.match(texts(app, "p", "sub").join(" "), /Not reviewed: Savant returned without reviewing the session on every attempt/);
+});
+
+test("a report from before reads existed shows the all-calls figure and no per-read table", () => {
+  const { app } = rendered();
+  assert.ok(select(app, "div", "fig").some((fig) => fig.textContent === "840All calls, measured800 in, 40 out"));
+  assert.equal(select(app, "table", "grid").length, 0);
+  assert.equal(select(app, "section", "reads").length, 0);
+  const noUsage = rendered({ totalUsage: undefined, usage: undefined }).app;
+  assert.ok(select(noUsage, "div", "fig").some((fig) => fig.textContent === "–All calls, measurednot reported by the API"));
+  // "none needed" only when repair calls were allowed and none was skipped or failed.
+  const noRepairCell = (overrides) => {
+    const table = select(rendered({ reads: READS.slice(0, 1), ...overrides }).app, "table", "grid")[0];
+    return select(table, "tbody")[0].children[0].children.at(-1).textContent;
+  };
+  assert.equal(noRepairCell({ repair: true }), "none needed");
+  // A read's own skipped or failed repair decides, whatever the whole session's findings say.
+  const cell = (read) => {
+    const table = select(rendered({ reads: [{ ...READS[0], ...read }], repair: true }).app, "table", "grid")[0];
+    return select(table, "tbody")[0].children[0].children.at(-1).textContent;
+  };
+  assert.equal(cell({ repairSkipped: 1, repairFailed: 0 }), "skipped");
+  assert.equal(cell({ repairCalls: 1, repairSkipped: 0, repairFailed: 1 }), "1 (1 failed)");
+  assert.equal(cell({ repairSkipped: 0, repairFailed: 0 }), "none needed");
+  assert.equal(noRepairCell({ repair: false }), "none", "--no-repair");
+  assert.equal(noRepairCell({}), "none", "a report that does not say");
+  assert.equal(noRepairCell({ repair: true, findings: { verified: [], unverified: [{ ...finding(), reasons: ["repair not run: too large"] }] } }), "none");
+  // Without "not reviewed" reads the note about it is left out.
+  const reviewed = rendered({ reads: READS.slice(0, 1) }).app;
+  assert.doesNotMatch(texts(reviewed, "p", "sub").join(" "), /Not reviewed/);
+});
+
+test("findings are listed most severe first, and the severity filter combines with the type filter", () => {
+  const make = (severity, type, rule, id) => finding({ key: rule, severity, type, rule, evidence: [{ event_id: id, quote: "q" }] });
+  const { app } = rendered({
+    findings: {
+      verified: [
+        make("minor", "rule_break", "minor break", "E000002"),
+        make("major", "overstated_claim", "major claim", "E000003"),
+        make("blocking", "rule_break", "blocking break", "E000002"),
+        make("major", "rule_break", "major break", "E000003"),
+      ],
+      unverified: [],
+    },
+  });
+  const rules = () => select(app, "article", "finding").map((article) => select(article, "p", "rule")[0].textContent);
+  assert.deepEqual(rules(), ["blocking break", "major claim", "major break", "minor break"]);
+  // Numbers follow the shown order, and so do the strip's marks.
+  assert.deepEqual(select(app, "article", "finding").map((article) => article.id), ["finding-1", "finding-2", "finding-3", "finding-4"]);
+  assert.match(select(app, "g", "dot")[0].getAttribute("aria-label"), /^Finding 1, Rule broken/);
+  const groups = select(app, "div", "filters");
+  assert.deepEqual(groups.map((group) => group.getAttribute("aria-label")), ["Filter by type", "Filter by severity"]);
+  assert.equal(groups[0].parentNode, groups[1].parentNode, "the two filters sit side by side");
+  const sevChips = select(groups[1], "button", "chip");
+  assert.deepEqual(sevChips.map((chip) => chip.textContent), ["Any severity4", "Blocking1", "Major2", "Minor1"]);
+  const chip = (group, attr, value) => select(group, "button", "chip").find((button) => button.getAttribute(attr) === value);
+  chip(groups[1], "data-sev", "major").dispatch("click");
+  assert.deepEqual(rules(), ["major claim", "major break"]);
+  assert.equal(chip(groups[1], "data-sev", "major").getAttribute("aria-pressed"), "true");
+  chip(groups[0], "data-type", "rule_break").dispatch("click");
+  assert.deepEqual(rules(), ["major break"]);
+  chip(groups[1], "data-sev", "minor").dispatch("click");
+  assert.deepEqual(rules(), ["minor break"]);
+  chip(groups[0], "data-type", "skipped_check").dispatch("click");
+  assert.deepEqual(texts(app, "p", "empty"), ["No findings of this type and severity."]);
+  // A strip mark clears both filters before it jumps.
+  select(app, "g", "dot")[0].dispatch("click");
+  assert.equal(rules().length, 4);
+  assert.equal(chip(groups[1], "data-sev", "all").getAttribute("aria-pressed"), "true");
 });
 
 test("the template's own sample renders", () => {

@@ -249,7 +249,7 @@ export async function askChoice(prompter, question, choices, { defaultChoice } =
 /**
  * Ask for a number from 1 to `count`. Empty takes `defaultValue` (with
  * `defaultValue: null` an empty answer asks again); an answer in
- * `extra` (such as "m" or "none") is returned as is; anything else asks again
+ * `extra` (such as "m" or "q") is returned as is; anything else asks again
  * and says what is valid. Without a default the answer must be typed key by
  * key after the prompt (see askOnce's `typed`).
  */

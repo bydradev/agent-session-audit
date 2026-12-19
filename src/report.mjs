@@ -3,6 +3,7 @@
 // the packer removed.
 
 import { redactText } from "./redact.mjs";
+import { bySeverity } from "./schema.mjs";
 import { findingKey, MATCHING_RULE, uniqueKeys } from "./compare.mjs";
 
 const nf = new Intl.NumberFormat("en-US");
@@ -87,6 +88,25 @@ export function sessionBytesLine(session) {
   return `${nf.format(session.bytesTotal)} bytes read: ${parts.join(", ")}${over}`;
 }
 
+/**
+ * The byte accounting as short lines for the terminal, one fact each: bytes
+ * read, kept and sent, then what was not sent, by kind.
+ */
+export function sessionBytesLines(session) {
+  if (session?.bytesTotal === undefined) return [];
+  const lines = [`${nf.format(session.bytesTotal)} bytes read`, `${nf.format(session.bytesKept ?? 0)} bytes kept and sent`];
+  const parts = BYTE_PARTS.filter(([key]) => key !== "bytesKept" && session[key]);
+  if (parts.length) {
+    const notSent = parts.reduce((sum, [key]) => sum + session[key], 0);
+    lines.push(`${nf.format(notSent)} bytes not sent, by kind:`);
+    for (const [key, label] of parts) lines.push(`  ${nf.format(session[key])} ${label}`);
+  }
+  if (session.bytesOvercounted) {
+    lines.push(`the parts exceed the total by ${nf.format(session.bytesOvercounted)} bytes (a counting bug, please report it)`);
+  }
+  return lines;
+}
+
 /** How the page and the report describe an event's role. */
 function eventRole(event) {
   if (event.kind === "tool_call") return "tool call";
@@ -156,6 +176,53 @@ export function rulesSourceText(source) {
 }
 
 /**
+ * What a read with no repair call shows: "none needed" only when repair calls
+ * were allowed and none was skipped or failed (a skipped or failed one leaves
+ * its reason on the unverified findings); otherwise a plain "none", since
+ * reports from before `repair` was recorded cannot say.
+ */
+export function noRepairText({ repair = null, unverified = [] } = {}) {
+  const missed = unverified.some((finding) => (finding.reasons ?? []).some((reason) => /^repair (not run|call failed)/.test(reason)));
+  return repair === true && !missed ? "none needed" : "none";
+}
+
+/**
+ * The per-read table (the whole session, each cut) from the report's
+ * `reads`: measured tokens, time, attempts and repair calls.
+ */
+/**
+ * A read's repair-calls cell. Each read records its own skipped and failed
+ * repair calls (`repairSkipped`, `repairFailed`); "none needed" only when
+ * repair calls were allowed and this read needed none. Reads recorded before
+ * those fields existed fall back to `noRepairText`.
+ */
+export function repairCell(read, { repair = null, unverified = [] } = {}) {
+  const failed = read.repairFailed ? ` (${nf.format(read.repairFailed)} failed)` : "";
+  if (read.repairCalls) return `${nf.format(read.repairCalls)}${failed}`;
+  if (read.repairSkipped) return "skipped";
+  if (read.repairSkipped === undefined) return noRepairText({ repair, unverified });
+  return repair === true ? "none needed" : "none";
+}
+
+export function readsTable(reads, { repair = null, unverified = [] } = {}) {
+  const lines = ["## Reads", ""];
+  lines.push("| Read | Input tokens | Output tokens | Time | Attempts | Repair calls |", "| --- | ---: | ---: | ---: | ---: | ---: |");
+  for (const read of reads) {
+    const attempts = read.attempts ?? [];
+    const atOnce = attempts.filter((attempt) => attempt.answeredAtOnce).length;
+    const label = read.label ?? (read.budget == null ? "Whole session" : `First ${nf.format(read.budget)}`);
+    lines.push(
+      `| ${escapeCell(label)}${read.reviewed === false ? " (not reviewed)" : ""} | ${nf.format(read.promptTokens ?? 0)} | ${nf.format(read.completionTokens ?? 0)} | ${(read.seconds ?? 0).toFixed(1)} s | ${nf.format(attempts.length)}${atOnce ? ` (${nf.format(atOnce)} answered at once)` : ""} | ${repairCell(read, { repair, unverified })} |`,
+    );
+  }
+  lines.push("");
+  if (reads.some((read) => read.reviewed === false)) {
+    lines.push(`Not reviewed: ${NOT_REVIEWED} on every attempt, so that read gives no verdict.`, "");
+  }
+  return lines;
+}
+
+/**
  * @param {{
  *   generatedAt?: string, version?: string, model: string, baseUrl: string,
  *   session: object, redactions: object, pack: object, narrowing?: object|null,
@@ -222,8 +289,8 @@ export function buildReport(input) {
   if (input.totalUsage) {
     lines.push(`| All calls, measured | ${usageText(input.totalUsage)} |`);
   }
-  if (input.reads?.length) lines.push(`| Reads | ${input.reads.map(readSummary).join("; ")} |`);
   if (input.rulesSource) lines.push(`| Rules read from | ${rulesSourceText(input.rulesSource)} |`);
+  if (input.reads?.length) lines.push(`| Reads | ${input.reads.map(readSummary).join("; ")} |`);
   lines.push(`| Time | ${((input.durationMs ?? 0) / 1000).toFixed(1)} s |`);
   lines.push(`| Cost | $${(input.costUSD ?? 0).toFixed(2)} (SubQ list price; free at the time of writing) |`);
   if (input.narrowing) {
@@ -253,6 +320,8 @@ export function buildReport(input) {
   }
   lines.push("");
 
+  if (input.reads?.length) lines.push(...readsTable(input.reads, { repair: input.repair ?? null, unverified }));
+
   lines.push("## Summary", "");
   lines.push("| Type | Verified | Unverified |", "| --- | ---: | ---: |");
   for (const type of types) {
@@ -271,7 +340,8 @@ export function buildReport(input) {
   } else if (verified.length === 0) {
     lines.push("No verified findings.", "");
   } else {
-    verified.forEach((finding, index) => {
+    // Most severe first, as on the page and in the terminal.
+    [...verified].sort(bySeverity).forEach((finding, index) => {
       const seen = finding.run_count > 1 ? `, seen in ${finding.run_count} runs` : "";
       lines.push(`### ${index + 1}. ${finding.type} (${finding.severity}${seen})`, "");
       lines.push(`**Rule or claim:** ${finding.rule}`, "");
@@ -375,6 +445,7 @@ export function buildReport(input) {
       pricing: input.pricing ?? null,
       maxFindings: input.maxFindings ?? null,
       runs: input.runs ?? 1,
+      repair: input.repair ?? null,
       findingsDropped: input.findingsDropped ?? 0,
       reviewed: input.reviewed ?? true,
       reads: input.reads ?? [],

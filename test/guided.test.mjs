@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { main, NO_TERMINAL } from "../src/cli.mjs";
 import { createPacer } from "../src/pace.mjs";
-import { formatRuns, searchSessions } from "../src/search.mjs";
+import { formatRuns, searchSessions, sessionQuestion } from "../src/search.mjs";
 
 const FIXTURE = new URL("./fixtures/omp/normal.jsonl", import.meta.url).pathname;
 
@@ -195,9 +195,11 @@ test("--demo large runs the whole session, then the 1M cut, then the 200K cut ag
     assert.match(stdout.text, /Reading the first 200K .* done in/);
     assert.match(stdout.text, /Reading the first 1M .* done in/);
     assert.match(stdout.text, /Found at each context size  \(sizes: one request, estimated\)/);
-    assert.match(stdout.text, /Whole session +3\.\d\dM tokens/);
-    assert.match(stdout.text, /First 1M +1\.\d\dM tokens/);
-    assert.match(stdout.text, /First 200K +2\d\dK tokens/);
+    // The server reports no findings, so the sizes are on the progress lines, not on bars.
+    assert.match(stdout.text, /Reading the whole session +3\.\d\dM tokens/);
+    assert.match(stdout.text, /Reading the first 1M +1\.\d\dM tokens/);
+    assert.match(stdout.text, /Reading the first 200K +2\d\dK tokens/);
+    assert.match(stdout.text, /No whole-session findings, so none for a cut to keep\./);
     assert.match(stdout.text, /18,300 +All calls, measured/);
     assert.deepEqual(readdirSync(root), []);
   } finally {
@@ -285,8 +287,8 @@ test("listed sizes come from the parsers: large first, with fits, may not fit, o
     // the over-1M mark; parsed, it is about 1.5K tokens and fits.
     assert.match(rows[2], /^ +3\. +2026-01-03  OMP +padded +1\.\dK +fits$/);
     assert.match(rows[3], /^ +4\. .* small +\d+ +fits$/);
-    assert.match(stdout.text, /est\. tokens +1,050,000 limit/);
-    assert.match(stdout.text, /est\. tokens: one request, estimated from the transcript/);
+    assert.match(stdout.text, /^ +# +date +CLI +repository +size +fits the 1,050,000 limit\?$/m);
+    assert.match(stdout.text, /size: estimated tokens of one request, from the transcript/);
     assert.match(stdout.text, /\* over 1M tokens/);
     assert.match(stdout.text, /4 session\(s\)/);
     // The chosen line has no token figure that could contradict the request preview.
@@ -341,7 +343,60 @@ test("formatRuns marks long sessions, continues numbering on later pages and cle
   assert.doesNotMatch(forged, /sk-abcdefghijklmnop/);
 });
 
-function gitRepo({ headSubject = "feat: the session's work" } = {}) {
+test("the session question says how many were found and shown, and offers m only when more remain", () => {
+  assert.equal(
+    sessionQuestion({ total: 57, shown: 20 }),
+    "57 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 20, or q to quit: ",
+  );
+  assert.equal(
+    sessionQuestion({ total: 57, shown: 40 }),
+    "57 sessions found, showing the 40 largest. Type a number (1-40) to audit that session, m to show the next 17, or q to quit: ",
+  );
+  assert.equal(sessionQuestion({ total: 57, shown: 57 }), "57 sessions found, showing all 57. Type a number (1-57) to audit that session, or q to quit: ");
+  assert.equal(sessionQuestion({ total: 5, shown: 5 }), "5 sessions found. Type a number (1-5) to audit that session, or q to quit: ");
+  assert.equal(sessionQuestion({ total: 1, shown: 1 }), "1 session found. Type 1 to audit it, or q to quit: ");
+});
+
+test("the session list has a header row, colours sizes over 1M and dims the footnotes, only with colour", async () => {
+  const { createStyle } = await import("../src/terminal.mjs");
+  const run = (extra) => ({ tokens: 10, fit: "fits", estimated: "parsed", long: false, label: "OMP", repository: "r", mtimeMs: 0, ...extra });
+  const rows = [run({ tokens: 2_500_000, long: true }), run({ fit: "may not fit" })];
+  const colour = formatRuns(rows, { style: createStyle({ isTTY: true }, {}) });
+  assert.match(colour, /^\x1b\[1m +# +date +CLI +repository +size +fits the 4M limit\?\x1b\[22m$/m);
+  assert.match(colour, /^ +1\. .* \x1b\[33m2\.5M \*\x1b\[39m  fits$/m);
+  assert.doesNotMatch(colour.split("\n").find((line) => / 2\. /.test(line)), /\x1b/, "sizes up to 1M are not coloured");
+  for (const line of colour.split("\n").filter((text) => /over 1M tokens:|size:|may not fit:|before anything/.test(text))) {
+    assert.match(line, /^\x1b\[2m.*\x1b\[22m$/, line);
+  }
+  // Without colour the columns line up exactly as with it, and there are no escape codes.
+  const strip = (text) => text.replace(/\x1b\[\d+m/g, "");
+  for (const env of [{ NO_COLOR: "1" }, { TERM: "dumb" }]) {
+    assert.equal(formatRuns(rows, { style: createStyle({ isTTY: true }, env) }), strip(colour));
+  }
+  assert.equal(formatRuns(rows, { style: createStyle({ isTTY: false }, {}) }), strip(colour));
+  assert.equal(formatRuns(rows), strip(colour));
+});
+
+test("formatRuns prints only the footnotes that apply to the rows on the page", () => {
+  const run = (extra) => ({ tokens: 10, fit: "fits", estimated: "parsed", long: false, label: "OMP", repository: "r", mtimeMs: 0, ...extra });
+  const plain = formatRuns([run()]);
+  assert.match(plain, /size: estimated tokens of one request/);
+  assert.doesNotMatch(plain, /^  \* over 1M/m);
+  assert.doesNotMatch(plain, /may not fit:/);
+  assert.doesNotMatch(plain, /~: a rough estimate/);
+  const mixed = formatRuns([run({ tokens: 2_000_000, long: true }), run({ fit: "may not fit" }), run({ estimated: "rough" })]);
+  assert.match(mixed, /^  \* over 1M tokens/m);
+  assert.match(mixed, /may not fit: close to the limit/);
+  assert.match(mixed, /~: a rough estimate from the file size\./);
+  // A later page has no column note, but its own rows' footnotes.
+  const later = formatRuns([run({ estimated: "rough" })], { header: false, offset: 20 });
+  assert.doesNotMatch(later, /size: estimated tokens/);
+  assert.match(later, /^ +# +date +CLI +repository +size +fits the 4M limit\?$/m, "every page has the header row");
+  assert.match(later, /~: a rough estimate/);
+  assert.doesNotMatch(later, /may not fit:/);
+});
+
+function gitRepo({ headSubject = "feat: the session's work", agents = "Run the tests.\n" } = {}) {
   const repo = mkdtempSync(join(tmpdir(), "guided-repo-"));
   const env = {
     ...process.env,
@@ -358,7 +413,7 @@ function gitRepo({ headSubject = "feat: the session's work" } = {}) {
       env: date ? { ...env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : env,
     }).trim();
   git(["init", "-q", "--initial-branch=main"]);
-  writeFileSync(join(repo, "AGENTS.md"), "Run the tests.\n");
+  writeFileSync(join(repo, "AGENTS.md"), agents);
   git(["add", "."]);
   git(["commit", "-qm", "chore: start"], "2026-03-01T09:00:00Z");
   const base = git(["rev-parse", "HEAD"]);
@@ -376,6 +431,247 @@ function homeWithSession(cwd, texts) {
   writeFileSync(join(project, "2026-03-01T10-00-00-000Z_s.jsonl"), ompSession(cwd, texts));
   return home;
 }
+
+test("own session: a session larger than a cut asks whether to compare before the preview, and the preview counts every call", async () => {
+  const subq = await fakeSubq();
+  // About 290K tokens: larger than the 200K cut, smaller than the 1M cut.
+  const home = homeWithSession("/Users/you/work/none", ["x".repeat(900_000), "ok"]);
+  try {
+    for (const [answer, requests] of [["y", /Requests: 2 \(the whole session, then cut to 200K; no cut to 1M/], ["n", /Requests: 1 \(the whole session\)/]]) {
+      const asked = [];
+      const ask = async (question, options) => {
+        asked.push({ question, options });
+        return ["2", "y", "n", "n", "n", "n", "1", "", answer, "n"][asked.length - 1] ?? "";
+      };
+      const stdout = sink();
+      const code = await main(["--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: KEY_ENV });
+      assert.equal(code, 0, stdout.text);
+      const compareAt = asked.findIndex((item) => /Also compare/.test(item.question));
+      assert.equal(asked[compareAt].question, "  Also compare with shorter reads (the first 200K tokens)? It adds up to 1 call. [y/n] ");
+      // No default, typed after it appears, as at Continue?.
+      assert.deepEqual(asked[compareAt].options, { ignoreMs: 200, typed: true });
+      assert.match(asked[compareAt + 1].question, /^Continue\? \[y\/n\]/);
+      assert.match(stdout.text, requests);
+      assert.match(stdout.text, /Aborted: nothing was sent\./);
+    }
+    // An empty answer asks again: there is no default.
+    const asked = [];
+    const ask = async (question) => {
+      asked.push(question);
+      return ["2", "y", "n", "n", "n", "n", "1", "", "", "n", "n"][asked.length - 1] ?? "";
+    };
+    assert.equal(await main(["--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, homeDir: home, stdout: sink(), stderr: sink(), env: KEY_ENV }), 0);
+    assert.equal(asked.filter((question) => /Also compare/.test(question)).length, 2);
+    assert.equal(subq.requests.length, 0);
+  } finally {
+    subq.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("askCompare names the cuts the session's events are larger than, counts --runs, and is skipped with --yes", async () => {
+  const { askCompare } = await import("../src/guided.mjs");
+  const ask = (answer) => {
+    const asked = [];
+    return { asked, io: { stdout: sink(), prompter: { ask: async (question) => (asked.push(question), answer), say() {} } } };
+  };
+  const big = { tokens: 3_300_000, transcriptTokens: 3_200_000 };
+  const both = ask("y");
+  assert.equal(await askCompare({ run: big, options: { runs: 1, compareBudgets: [200_000, 1_000_000] }, io: both.io }), true);
+  assert.equal(both.asked[0], "  Also compare with shorter reads (the first 1M and 200K tokens)? It adds up to 2 calls. [y/n] ");
+  const runs = ask("n");
+  assert.equal(await askCompare({ run: big, options: { runs: 3, compareBudgets: [1_000_000, 200_000] }, io: runs.io }), false);
+  assert.match(runs.asked[0], /It adds up to 6 calls\./);
+  // The events decide, as in runAudit: 250K with the prompt, 190K of events, no cut applies.
+  const near = ask("y");
+  assert.equal(await askCompare({ run: { tokens: 250_000, transcriptTokens: 190_000 }, options: { runs: 1, compareBudgets: [1_000_000, 200_000] }, io: near.io }), false);
+  assert.equal(near.asked.length, 0);
+  for (const options of [{ yes: true }, { dryRun: true }, { compare: true }]) {
+    const skipped = ask("y");
+    assert.equal(await askCompare({ run: big, options: { runs: 1, compareBudgets: [1_000_000, 200_000], ...options }, io: skipped.io }), false);
+    assert.equal(skipped.asked.length, 0, JSON.stringify(options));
+  }
+  assert.equal(await askCompare({ run: big, options: { runs: 1 }, io: { stdout: sink(), prompter: null } }), false);
+});
+
+test("own session: no comparison question for a session no cut would shorten, with --compare, or with --dry-run", async () => {
+  const subq = await fakeSubq();
+  const small = homeWithSession("/Users/you/work/none", ["fix it", "ok"]);
+  const large = homeWithSession("/Users/you/work/none", ["x".repeat(900_000), "ok"]);
+  try {
+    const run = async (home, args, answers) => {
+      const asked = [];
+      const ask = async (question) => {
+        asked.push(question);
+        return answers[asked.length - 1] ?? "";
+      };
+      const stdout = sink();
+      const code = await main([...args, "--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: KEY_ENV });
+      assert.equal(code, 0, stdout.text);
+      assert.equal(asked.filter((question) => /Also compare/.test(question)).length, 0, asked.join(" | "));
+      return stdout.text;
+    };
+    await run(small, [], ["2", "y", "n", "n", "n", "n", "1", "", "n"]);
+    const compared = await run(large, ["--compare"], ["2", "y", "n", "n", "n", "n", "1", "", "n"]);
+    assert.match(compared, /Requests: 2 \(the whole session, then cut to 200K; no cut to 1M, the whole session is smaller\)/);
+    await run(large, ["--dry-run"], ["2", "y", "n", "n", "n", "n", "1", ""]);
+    assert.equal(subq.requests.length, 0);
+  } finally {
+    subq.close();
+    rmSync(small, { recursive: true, force: true });
+    rmSync(large, { recursive: true, force: true });
+  }
+});
+
+function homeWithSubagent(leadText, childText, { cwd = "/Users/you/work/none", leadTexts = [leadText, "ok"] } = {}) {
+  const home = mkdtempSync(join(tmpdir(), "guided-home-"));
+  const project = join(home, ".omp", "agent", "sessions", "-work-proj");
+  mkdirSync(join(project, "lead1"), { recursive: true });
+  writeFileSync(join(project, "2026-03-01T10-00-00-000Z_lead1.jsonl"), ompSession(cwd, leadTexts));
+  writeFileSync(join(project, "lead1", "child.jsonl"), ompSession(cwd, [childText, "done"]));
+  return home;
+}
+
+test("own session over the limit: it offers the lead session alone with its size, and lead only goes on to the preview", { timeout: 20_000 }, async () => {
+  const subq = await fakeSubq();
+  // A 200,000-token limit: about 188K tokens of subagent text puts the whole run over it.
+  const home = homeWithSubagent("fix it", "y".repeat(600_000));
+  const args = ["--max-context", "200000", "--base-url", subq.baseUrl, "--format", "none"];
+  try {
+    const asked = [];
+    const ask = async (question, options) => {
+      asked.push({ question, options });
+      return ["2", "y", "n", "n", "n", "n", "1", "", "y", "n"][asked.length - 1] ?? "";
+    };
+    const stdout = sink();
+    const code = await main(args, { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: KEY_ENV });
+    assert.equal(code, 0, stdout.text);
+    assert.match(stdout.text, /The session with its subagent file is over the context limit\.\n  The lead session alone is \d+ tokens \(one request, estimated before rules and the diff\): fits\.\n/);
+    const offer = asked.find((item) => /Audit the lead session only\?/.test(item.question));
+    assert.equal(offer.question, "  Audit the lead session only? n quits. [y/n] ");
+    assert.deepEqual(offer.options, { ignoreMs: 200, typed: true });
+    // Lead only: one file, then the usual typed "Continue?".
+    assert.match(stdout.text, /Files: +1 transcript file\n/);
+    assert.match(asked.at(-1).question, /^Continue\? \[y\/n\]/);
+    assert.match(stdout.text, /Aborted: nothing was sent\./);
+
+    // n quits as before: the packer's message with both flags, exit 2, nothing sent.
+    const quit = [];
+    const stderr = sink();
+    const quitCode = await main(args, {
+      isTTY: true,
+      ask: async (question) => (quit.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "n"][quit.length - 1] ?? ""),
+      homeDir: home, stdout: sink(), stderr, env: KEY_ENV,
+    });
+    assert.equal(quitCode, 2);
+    assert.match(stderr.text, /with 65,536 reserved for the response is over the 200,000 token context limit\. Narrow the session and retry:\n  --window <base>\.\.<head>.*\n  --lead-only/);
+    assert.ok(!quit.some((question) => /Continue\?/.test(question)));
+    assert.equal(subq.requests.length, 0);
+  } finally {
+    subq.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session over the limit: no offer when the lead alone is still over it", { timeout: 20_000 }, async () => {
+  const home = homeWithSubagent("x".repeat(600_000), "y".repeat(600_000));
+  try {
+    const asked = [];
+    const stdout = sink();
+    const stderr = sink();
+    const code = await main(["--max-context", "200000"], {
+      isTTY: true,
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", ""][asked.length - 1] ?? ""),
+      homeDir: home, stdout, stderr, env: KEY_ENV,
+    });
+    assert.equal(code, 2);
+    assert.match(stdout.text, /The lead session alone is [\d.]+K tokens, still over the limit\./);
+    assert.ok(!asked.some((question) => /Audit the lead session only/.test(question)));
+    assert.match(stderr.text, /--lead-only/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session over the limit by the listing: n at the lead-only offer quits at once, even when redaction would make it fit", { timeout: 20_000 }, async () => {
+  // The subagent is long API keys: about 188K tokens as listed, a few K once redacted.
+  const keys = Array.from({ length: 1_150 }, (_, index) => `sk-${String(index).padStart(4, "0")}${"a".repeat(500)}`).join(" ");
+  const home = homeWithSubagent("fix it", keys);
+  try {
+    const asked = [];
+    const stderr = sink();
+    const code = await main(["--max-context", "200000", "--format", "none"], {
+      isTTY: true,
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "n"][asked.length - 1] ?? ""),
+      homeDir: home, stdout: sink(), stderr, env: KEY_ENV,
+    });
+    assert.equal(code, 2);
+    assert.ok(asked.some((question) => /Audit the lead session only/.test(question)));
+    assert.ok(!asked.some((question) => /Continue\?|Also compare/.test(question)), asked.join(" | "));
+    assert.match(stderr.text, /--window <base>\.\.<head>.*\n  --lead-only/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("own session over the limit only once the rules are added: the compare answer carries into the lead-only retry", { timeout: 20_000 }, async () => {
+  // About 44K tokens of rules, a 70K-token lead and a 60K-token subagent:
+  // listed, the session fits a 200,000 limit; packed with the rules it does not.
+  const { repo, head } = gitRepo({ agents: `${"Rule. ".repeat(23_500)}\n` });
+  const home = homeWithSubagent(null, "c".repeat(192_000), { cwd: repo, leadTexts: ["l".repeat(224_000), `Committed: [main ${head.slice(0, 7)}] done`] });
+  try {
+    const asked = [];
+    const stdout = sink();
+    const code = await main(["--max-context", "200000", "--compare-budgets", "50000", "--format", "none"], {
+      isTTY: true,
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "y", "y", "n"][asked.length - 1] ?? ""),
+      homeDir: home, cwd: repo, stdout, stderr: sink(), env: KEY_ENV,
+    });
+    assert.equal(code, 0, stdout.text);
+    assert.equal(asked.filter((question) => /Also compare/.test(question)).length, 1, asked.join(" | "));
+    assert.ok(asked.findIndex((question) => /Also compare/.test(question)) < asked.findIndex((question) => /Audit the lead session only/.test(question)));
+    assert.match(asked.at(-1), /^Continue\?/);
+    assert.match(stdout.text, /Requests: 2 \(the whole session, then cut to 50K\)/);
+    assert.match(stdout.text, /Files: +1 transcript file\n/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("with --lead-only the compare question goes by the lead's size, not the whole run's", { timeout: 20_000 }, async () => {
+  const home = homeWithSubagent("fix it", "y".repeat(900_000));
+  try {
+    const asked = [];
+    const stdout = sink();
+    const code = await main(["--lead-only", "--format", "none"], {
+      isTTY: true,
+      ask: async (question) => (asked.push(question), ["2", "y", "n", "n", "n", "n", "1", "", "n"][asked.length - 1] ?? ""),
+      homeDir: home, stdout, stderr: sink(), env: KEY_ENV,
+    });
+    assert.equal(code, 0, stdout.text);
+    assert.ok(!asked.some((question) => /Also compare/.test(question)), asked.join(" | "));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("leadOnlyRun sizes the lead file alone, bytes included, so a rough size never counts the subagents", async () => {
+  const { leadOnlyRun } = await import("../src/search.mjs");
+  const home = homeWithSubagent("fix it", "y".repeat(600_000));
+  try {
+    const project = join(home, ".omp", "agent", "sessions", "-work-proj");
+    const lead = join(project, "2026-03-01T10-00-00-000Z_lead1.jsonl");
+    const run = { lead, children: [{ path: join(project, "lead1", "child.jsonl") }], bytes: 400 * 1024 * 1024, fileTokens: 130_000_000, tokens: 130_000_000, estimated: "rough", fit: "may not fit" };
+    const alone = leadOnlyRun(run, { maxContext: 200_000 });
+    assert.equal(alone.children.length, 0);
+    assert.ok(alone.bytes < 2_000, String(alone.bytes));
+    assert.equal(alone.estimated, "parsed");
+    assert.equal(alone.fit, "fits");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("own session: the repository, base and head are worked out from the session and confirmed", async () => {
   const { repo, base, head } = gitRepo();
@@ -560,19 +856,39 @@ test("an exit from elsewhere during a demo still removes the demo directory", as
   }
 });
 
-test("own session: the key is checked before any question (except with --dry-run)", async () => {
+test("the guided start checks the key before the first menu and says how to set it (except with --dry-run)", async () => {
   const { ask, asked } = scripted("2");
+  const stdout = sink();
   const stderr = sink();
-  const code = await main([], { ask, stdout: sink(), stderr, env: {} });
+  const code = await main([], { ask, stdout, stderr, env: {} });
   assert.equal(code, 2);
-  assert.equal(asked.length, 1, "only the guided choice was asked");
-  assert.match(stderr.text, /SUBQ_API_KEY is not set/);
+  assert.equal(asked.length, 0, "no question is asked without a key");
+  assert.doesNotMatch(stdout.text, /What would you like to audit/);
+  assert.match(stderr.text, /SUBQ_API_KEY is not set\. Set it in this shell, then run again:\n  export SUBQ_API_KEY=<your key>\n/);
+  // Session files without a key get the same message, from runAudit.
+  const files = sink();
+  assert.equal(await main([FIXTURE, "--yes"], { stdout: sink(), stderr: files, env: {} }), 2);
+  assert.match(files.text, /SUBQ_API_KEY is not set\. Set it in this shell, then run again:\n  export SUBQ_API_KEY=<your key>\n/);
+  // An empty key is no key.
+  const empty = scripted("2");
+  assert.equal(await main([], { ask: empty.ask, stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "" } }), 2);
+  assert.equal(empty.asked.length, 0);
+  // --dry-run sends nothing, so it needs no key and the menu is shown.
+  const home = mkdtempSync(join(tmpdir(), "guided-home-"));
+  try {
+    const dry = scripted("2", "n", "n", "n", "n", "n");
+    const dryOut = sink();
+    assert.equal(await main(["--dry-run"], { ask: dry.ask, homeDir: home, stdout: dryOut, stderr: sink(), env: {} }), 2);
+    assert.match(dryOut.text, /What would you like to audit/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("own session: choosing none ends with a message and exit 0", async () => {
   const home = listingHome();
   try {
-    const { ask } = scripted("2", "y", "n", "n", "n", "n", "none");
+    const { ask } = scripted("2", "y", "n", "n", "n", "n", "q");
     const stdout = sink();
     const stderr = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr, env: {} });
@@ -615,11 +931,11 @@ test("own session: past the first 20 with m, and an invalid answer is asked agai
     const stdout = sink();
     const code = await main(["--dry-run"], { ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.match(asked[6], /Audit which session\? 1-20, m for more, or none: $/);
-    assert.match(stdout.text, /Please answer a number from 1 to 20, or m or none\./);
+    assert.equal(asked[6], "22 sessions found, showing the 20 largest. Type a number (1-20) to audit that session, m to show the next 2, or q to quit: ");
+    assert.match(stdout.text, /Please answer a number from 1 to 20, or m or q\./);
     assert.match(stdout.text, /… 2 smaller session\(s\) not shown yet/);
     assert.match(stdout.text, /^ +22\. .* s01 /m);
-    assert.match(asked[8], /Audit which session\? 1-22, or none: $/);
+    assert.equal(asked[8], "22 sessions found, showing all 22. Type a number (1-22) to audit that session, or q to quit: ");
     assert.match(stdout.text, /Auditing: 2026-\d\d-\d\d  OMP  s01\n/);
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -683,7 +999,7 @@ test("--search without a terminal audits the newest session and parses no transc
 test("--search on a terminal: choosing none ends with a message and exit 0, as in the guided path", async () => {
   const home = listingHome();
   try {
-    const { ask } = scripted("none");
+    const { ask } = scripted("q");
     const stdout = sink();
     const stderr = sink();
     const code = await main(["--search", "omp", "--dry-run"], { ask, homeDir: home, stdout, stderr, env: {} });
@@ -741,15 +1057,15 @@ test("own session: Continue? has no default, so only a typed y sends", async () 
 test("own session: Audit which session? has no default, an empty answer asks again", async () => {
   const home = homeWithSession("/Users/you/work/none", ["fix it"]);
   try {
-    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "", "", "none");
+    const { ask, asked } = scripted("2", "y", "n", "n", "n", "n", "", "", "q");
     const stdout = sink();
     const code = await main(["--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    const which = asked.filter((question) => question.startsWith("Audit which session?"));
+    const which = asked.filter((question) => question.startsWith("1 session found"));
     assert.equal(which.length, 3);
     assert.doesNotMatch(which[0], /\[1\]/);
-    assert.equal(which[0], "Audit which session? 1, or none: ");
-    assert.match(stdout.text, /Please answer 1, or none\./);
+    assert.equal(which[0], "1 session found. Type 1 to audit it, or q to quit: ");
+    assert.match(stdout.text, /Please answer 1, or q\./);
     assert.match(stdout.text, /Nothing audited/);
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -782,7 +1098,7 @@ test("--search on a terminal works out and confirms the repository, base and hea
     const stdout = sink();
     const code = await main(["--search", "omp", "--dry-run"], { isTTY: true, ask, homeDir: home, stdout, stderr: sink(), env: {} });
     assert.equal(code, 0, stdout.text);
-    assert.match(asked[0], /^Audit which session\? 1, or none: $/);
+    assert.equal(asked[0], "1 session found. Type 1 to audit it, or q to quit: ");
     assert.match(asked[1], /Use these\? \[Y\/n\]/);
     assert.match(stdout.text, new RegExp(`Base        ${base.slice(0, 7)}`));
     assert.match(stdout.text, new RegExp(`Head        ${head.slice(0, 7)}`));
@@ -841,6 +1157,10 @@ test("after a run the session, pack and rules lines follow the summary, dimmed o
       const tail = stdout.text.slice(session - 4, stdout.text.indexOf("Report not saved"));
       const lines = tail.split("\n").filter(Boolean);
       assert.ok(lines.some((line) => line.includes("Pack: ")) && lines.some((line) => line.includes("Redactions: ")));
+      // The session facts are short lines, not one long line.
+      assert.ok(lines.some((line) => /^(\x1b\[2m)?  [\d,]+ bytes read(\x1b\[22m)?$/.test(line)), tail);
+      assert.ok(lines.some((line) => /^(\x1b\[2m)?  [\d,]+ bytes kept and sent(\x1b\[22m)?$/.test(line)), tail);
+      assert.ok(lines.every((line) => line.replace(/\x1b\[\d+m/g, "").length <= 80), tail);
       if (env.NO_COLOR) {
         assert.doesNotMatch(stdout.text.slice(cost), /\x1b\[/);
       } else {

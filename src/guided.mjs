@@ -8,12 +8,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AuditError } from "./errors.mjs";
+import { AuditError, MISSING_KEY } from "./errors.mjs";
 import { loadEvents, runAudit } from "./audit.mjs";
 import { askNumber, askYesNo } from "./interactive.mjs";
 import { describeRevision, inferRevisions, sessionClues } from "./repo.mjs";
-import { searchSessions } from "./search.mjs";
-import { createStyle, safeLine } from "./terminal.mjs";
+import { leadOnlyRun, searchSessions } from "./search.mjs";
+import { OUTPUT_RESERVE } from "./subq.mjs";
+import { createStyle, safeLine, shortTokens } from "./terminal.mjs";
 import { DEMO_SIZES, generateFixture } from "../fixtures/recall/generate.mjs";
 
 export { DEMO_SIZES };
@@ -31,15 +32,14 @@ function tildify(file, homeDir = os.homedir()) {
 }
 
 function requireKey(options, io) {
-  if (!options.dryRun && !io.env.SUBQ_API_KEY) {
-    throw new AuditError(
-      "SUBQ_API_KEY is not set. Export it, or run the CLI with the key in its environment; it is never read from a file in the repository.",
-    );
-  }
+  if (!options.dryRun && !io.env.SUBQ_API_KEY) throw new AuditError(MISSING_KEY);
 }
 
 /** The guided flow. Returns the exit code. */
 export async function runGuided(options, io) {
+  // Before the first menu: without a key every path but --dry-run would stop
+  // after the questions, so say how to set it now.
+  requireKey(options, io);
   const out = io.stdout;
   const style = createStyle(out, io.env);
   out.write(`${style.bold("agent-session-audit")}\n\n`);
@@ -147,6 +147,7 @@ export async function runOwnSession(options, io) {
     homeDir: io.homeDir ?? os.homedir(),
     maxContext: options.maxContext,
     stdout: io.stdout,
+    env: io.env,
   });
   if (found.inputs.length === 0) {
     if (found.reason === "none-chosen") {
@@ -163,8 +164,108 @@ export async function runOwnSession(options, io) {
   if (!options.repo && !options.pr) {
     next = { ...next, ...(await chooseRevisions({ run: found.selected[0], input: found.inputs[0], options, io })) };
   }
-  // guided: a session Savant never reviewed is shown as a plain message.
-  return (await runAudit({ ...next, guided: true }, io)).exitCode;
+  let run = found.selected[0];
+  // --lead-only narrows the run: size it (and the compare question) by the lead.
+  if (next.leadOnly && run?.children?.length) run = leadOnlyRun(run, { maxContext: next.maxContext });
+  // Over the limit already by the listing's estimate: offer the lead session
+  // alone before the compare question, which then goes by the lead's size.
+  if (run?.fit === "over" && !next.leadOnly) {
+    const offer = await offerLeadOnly({ run, options: next, io });
+    // A refusal quits here, without preparing the audit again.
+    if (offer?.refused) throw overLimitStop(run, next);
+    // Nothing to offer: the packer stops it as before, with the --window and
+    // --lead-only message, before anything is sent (no compare question).
+    if (!offer) return (await runAudit({ ...next, guided: true }, io)).exitCode;
+    next = { ...next, leadOnly: true };
+    run = offer.lead;
+  }
+  // The compare question is asked once; a later lead-only retry keeps the
+  // answer, with only the cuts the lead is still larger than.
+  let compare = null;
+  const audit = async (opts, forRun) => {
+    if (!opts.compare) {
+      if (compare === null) compare = await askCompare({ run: forRun, options: opts, io });
+      else if (compare) compare = compareCuts(forRun, opts).length > 0;
+    }
+    // guided: a session Savant never reviewed is shown as a plain message.
+    return (await runAudit({ ...opts, compare: opts.compare || compare === true, guided: true }, io)).exitCode;
+  };
+  try {
+    return await audit(next, run);
+  } catch (error) {
+    // Over the limit once the rules and the diff are added: the same offer.
+    if (!error?.overLimit || next.leadOnly) throw error;
+    const offer = await offerLeadOnly({ run, options: next, io });
+    if (!offer?.lead) throw error;
+    return audit({ ...next, leadOnly: true }, offer.lead);
+  }
+}
+
+// The stop after "n" at the lead-only offer: the packer's flags, exit 2.
+function overLimitStop(run, options) {
+  return new AuditError(
+    `the session is about ${shortTokens(run.tokens)} tokens (one request, estimated before rules and the diff), which with ` +
+      `${OUTPUT_RESERVE.toLocaleString("en-US")} reserved for the response is over the ` +
+      `${(options.maxContext ?? 4_000_000).toLocaleString("en-US")} token context limit. Narrow the session and retry:\n` +
+      "  --window <base>..<head>  keep the events between two commits\n" +
+      "  --lead-only             keep the lead session and drop its subagents",
+  );
+}
+
+/**
+ * A session over the limit, in the guided flow: offer to audit the lead
+ * session alone (with its estimated size), or quit. Returns { lead } (the
+ * lead's run, sized) when chosen, { refused: true } for an explicit no, and
+ * null when there is nothing to offer: no terminal, --yes, no subagent files,
+ * or the lead alone still over the limit (then it says so). The answer
+ * follows the own-session consent rules: typed, no default, 200 ms window.
+ */
+export async function offerLeadOnly({ run, options, io }) {
+  if (!io.prompter || options.yes || !run?.children?.length) return null;
+  const lead = leadOnlyRun(run, { maxContext: options.maxContext });
+  const size = `${lead.estimated === "rough" ? "~" : ""}${shortTokens(lead.tokens)} tokens`;
+  io.stdout.write(`\n  The session with its ${run.children.length === 1 ? "subagent file" : `${run.children.length} subagent files`} is over the context limit.\n`);
+  if (lead.fit === "over") {
+    io.stdout.write(`  The lead session alone is ${size}, still over the limit.\n`);
+    return null;
+  }
+  io.stdout.write(`  The lead session alone is ${size} (one request, estimated before rules and the diff): ${lead.fit}.\n`);
+  const yes = await askYesNo(io.prompter, "  Audit the lead session only? n quits.", { defaultAnswer: null, ignoreMs: 200 });
+  return yes ? { lead } : { refused: true };
+}
+
+/** The comparison cuts a run's events are larger than, largest first (runAudit's skip rule). */
+function compareCuts(run, options) {
+  const budgets = [...(options.compareBudgets ?? [1_000_000, 200_000])].sort((a, b) => b - a);
+  const size = run?.transcriptTokens ?? run?.tokens;
+  return budgets.filter((budget) => Number.isFinite(size) && size > budget);
+}
+
+/**
+ * Asked before the request preview, so the preview lists every call and
+ * "Continue?" covers them: also audit shorter reads of the session (the
+ * comparison cuts it is larger than)? Only when at least one cut would run,
+ * and not when --compare already says so, with --yes or --dry-run. Like the
+ * other own-session consent questions it has no default and the answer must
+ * be typed after it appears. The size is the narrowed run's (the lead's with
+ * --lead-only); with --window the window is not known yet, so the count stays
+ * "up to".
+ */
+export async function askCompare({ run, options, io }) {
+  if (options.compare || options.yes || options.dryRun || !io.prompter) return false;
+  // runAudit skips a cut at least as large as the transcript's events; the
+  // listing's figure is close to its, so the count below is "up to".
+  const cuts = compareCuts(run, options);
+  if (cuts.length === 0) return false;
+  const labels = cuts.map((budget) => shortTokens(budget));
+  const list = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}` : labels[0];
+  const calls = cuts.length * (options.runs ?? 1);
+  io.stdout.write("\n");
+  return askYesNo(
+    io.prompter,
+    `  Also compare with shorter reads (the first ${list} tokens)? It adds up to ${calls === 1 ? "1 call" : `${calls} calls`}.`,
+    { defaultAnswer: null, ignoreMs: 200 },
+  );
 }
 
 function describe(info, homeDir) {

@@ -393,6 +393,31 @@ figures, failed or skipped cuts, findings dropped by the cap and the number of
 runs when there were several. The wording is the approved template's; text
 was added only for cases the template had no wording for.
 
+The figures give "All calls, measured" (the API's `usage` across every call,
+input and output) a tile of its own. When the report JSON has `reads` (one
+entry per read: the whole session and each cut, with its attempts and repair
+calls), a table under the figures lists each read's measured input and output
+tokens, time, attempts (and how many were answered at once), and repair
+calls (each read's own: "skipped" when its repair prompt was over the
+limit, "N (M failed)" for failed calls, and for none "none needed" when
+`repair` is true, otherwise "none"), and marks a read Savant never reviewed. A
+report without `reads` (made before it existed) shows no table. A cut that
+was skipped, not run or failed has no `reads` entry, so the table never shows
+a row of zeros. The Markdown
+report has the same table under "Reads".
+
+Findings are listed most severe first (blocking, major, minor; the model's
+order within a severity), and numbered in that order on the strip too; the
+Markdown report and the terminal summary use the same order (`bySeverity`
+in `src/schema.mjs`; the page script keeps a copy), while `findings.verified`
+in the JSON keeps the model's. A severity filter sits beside the type filter and the two
+combine; a mark on the strip clears both before it jumps to its finding.
+
+Without a verified finding nothing is marked on the strip, so the sentences
+about marks and arcs and the finding-type legend keys are left out; with
+comparison cuts the sentence about choosing a context size and the "Where a
+smaller context stops" key stay, and without cuts there is no lede or legend.
+
 An arc joins a finding's first and last cited events on the strip only when
 its ends are at least 12 pixels apart at the drawn width (the strip is redrawn
 on resize); closer ends would draw a blob. A finding says "N tokens between
@@ -411,6 +436,8 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 | `session` | `files`, `records`, `events`, `repeatedOutputs` and the byte accounting above; the first version's fields keep their names; their values follow the refined categories (base64 markers are no longer counted as binary, Claude `redacted_thinking` is reasoning, Codex tool display records are tool details): `inputBytes` (re-serialized record bytes), `keptBytes` (event text plus 64 bytes per event), `droppedBytes` and `dropped.{metadata,reasoning,binary}`, `references`, `referencedBytes` | `src/events.mjs` (`buildEvents`, `narrowBytes`), `src/report.mjs` (`sessionSummary`) |
 | `pack` | `estimate` and its split: `eventsTokens`, `rulesTokens`, `diffTokens`, `prTokens` (each section's estimate) and `instructionsTokens` (the system prompt and separators: the remainder, so the split adds up to `estimate`); `includedEvents`, `droppedEvents`, `totalEvents` | `src/pack.mjs` |
 | `calls` | Savant requests made: every run of every arm plus repair calls, failed ones included (the client's automatic retry is not counted) | `src/audit.mjs` |
+| `reads[]` repair fields | each read's `repairCalls` (made, failed ones included), `repairFailed` and `repairSkipped` (a repair prompt over the limit is not sent); the per-read table shows "skipped", "N (M failed)", or for none "none needed" when `repair` is true, else "none" | `src/audit.mjs` (`runOne`), `src/report.mjs` (`repairCell`) |
+| `repair` | true when repair calls were allowed, false with `--no-repair`, null in reports made before it was recorded | `src/audit.mjs` |
 | `narrowing` | null, or `{ kind: "window" \| "lead-only", … }` or `{ kind: "window+lead-only", parts }`; a window part has `range` (`base..head`), `droppedEvents`, `droppedBytes`; a lead-only part `droppedFiles`, `droppedBytes` | `src/audit.mjs` |
 | `findings.verified[]`, `findings.unverified[]` | the findings, each with `key` (the comparison key, unique in the list: a repeat gets `#2`, `#3`) and evidence items `{ event_id, quote, found_in_output?, relocated_from?, repaired_from?, source? }`; `found_in_output` is the id of the cited command's output event that holds the quote; `source` is `rules`, `diff` or `pr` when the quote is not in the cited event but in that material | `src/report.mjs`, `src/evidence.mjs` |
 | `events` | `{ [event_id]: { offset, role, tool?, text } }` for every event a verified finding or a cut run's extra finding cites (and every `found_in_output` event) (evidence with a `source` names none; an unverified finding's citation is not trusted, so its events are left out). `offset` is the estimated token position of the event's line in the full request; `role` is `user`, `assistant`, `developer`, `system`, `tool call` or `tool result`; `text` is the redacted text that was sent | `src/report.mjs` (`citedEvents`), `src/pack.mjs` (`eventTokenOffset`) |
@@ -423,8 +450,11 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 
 `agent-session-audit` with no session arguments on a terminal runs
 `src/guided.mjs`: it asks whether to audit the invented demo or one of the
-person's own sessions. Without a terminal and without arguments it prints how
-to run it and exits 2 instead of waiting for input.
+person's own sessions. It checks `SUBQ_API_KEY` first, before the first
+menu (unless `--dry-run`), and without it stops with exit 2 and says how to
+set it (`export SUBQ_API_KEY=<your key>`, then run again). Without a terminal
+and without arguments it prints how to run it and exits 2 instead of waiting
+for input.
 
 - Demo (`--demo quick|large` without questions): `generateFixture` from
   `fixtures/recall/generate.mjs` (shipped in the package) writes the session,
@@ -437,7 +467,16 @@ to run it and exits 2 instead of waiting for input.
   `*.jsonl` files, so the key is never read or sent, and
   `fixtures/recall/score.mjs` scores an `audit.json` against it.
 - Own session: `src/search.mjs` asks per CLI, then lists the sessions found,
-  largest first, in pages of 20 (`m` for the next page; numbering continues).
+  largest first, in pages of 20 (`m` for the next page; numbering continues),
+  then asks "57 sessions found, showing the 20 largest. Type a number (1-20)
+  to audit that session, m to show the next 20, or q to quit:" (the session
+  question; the `m` part only while more remain, `q` audits nothing). Each
+  page has a header row (`#`, date, CLI, repository, size, "fits the 4M
+  limit?") and prints only the footnotes that apply to its rows (the over-1M
+  mark, `may not fit`, the rough `~` size), dimmed; the note on the size
+  column goes with the first page. The size of a session over 1M tokens is
+  coloured. Colour follows the rest of the output (a terminal, `NO_COLOR`
+  unset or empty, `TERM` not `dumb`).
   Pages are cut by file size; the rows of a page are then read with the
   transcript parsers (`estimateRuns`) and ordered by the estimated size of one
   request without rules or diff, with a fit state (`fits`; `may not fit` within
@@ -476,15 +515,16 @@ discarded, exactly:
   delivers a line only when Enter is pressed) goes to a listener that
   drops it. That includes keystrokes typed while
   the event loop was blocked by synchronous work (redacting and packing
-  before "Continue?", the size estimates before "Audit which session?"):
+  before "Continue?", the size estimates before the session question):
   before a question opens, `ask()` waits turns of the event loop, two at a
   time, until two pass with no input (at most forty), so those keystrokes
   reach the listener first; then anything still in the stream's buffer is
   read and dropped.
 - Keys typed before a question without Enter are not delivered while no
   question is open, so nothing can drop them then. At the questions with no
-  default or a 200 ms window ("Continue?", own session or demo, and "Audit
-  which session?") consent means typed after the question appears, on every
+  default or a 200 ms window ("Continue?", own session or demo, the
+  session question, and for an own session "Also compare with shorter
+  reads?" and "Audit the lead session only?") consent means typed after the question appears, on every
   platform, so `askOnce` with `typed: true` refuses them when they arrive.
   Where they arrive depends on the platform:
   - macOS (checked on a pty): the terminal holds them until Enter and
@@ -508,14 +548,43 @@ discarded, exactly:
   answer must be typed key by key and that scripts can pass session files
   with `--yes` (for the demo, `--demo quick|large --yes`). Ctrl-C still
   cancels.
-- At "Continue?" (own session or demo) an answer line that arrives within
-  200 ms of the prompt being drawn is dropped and the prompt is drawn again.
+- At "Continue?" (own session or demo), "Also compare with shorter
+  reads?" and "Audit the lead session only?" (own session) an answer line that arrives within 200 ms of the
+  prompt being drawn is dropped and the prompt is drawn again.
 - Nothing else: at other questions the next line is the answer; at these,
-  the next line typed key by key after the prompt (and, for "Continue?",
-  after 200 ms) is the answer.
+  the next line typed key by key after the prompt (and, for "Continue?" and
+  the compare question, after 200 ms) is the answer.
 
-For one of the person's own sessions, "Continue?" (`[y/n]`) and "Audit
-which session?" have no default: only a typed `y` or `yes` sends, only a
+For one of the person's own sessions over the context limit (by the
+listing's estimate, or once the rules and the diff are added), the guided
+flow does not stop at the packer's message: when the session has subagent
+files it shows the lead session's own size and fit and asks "Audit the lead
+session only? n quits. [y/n]" (`offerLeadOnly` in `src/guided.mjs`). Yes
+goes on as with `--lead-only` (compare question, preview, "Continue?"); n
+stops there, without preparing the audit, with the `--window` and
+`--lead-only` flags and exit 2, as before. The lead is sized from its own
+file (`leadOnlyRun` in `src/search.mjs`), never from the whole run's bytes.
+When the run goes over only once the rules and the diff are packed, the
+compare question has already been asked; the lead-only retry keeps that
+answer (with only the cuts the lead is still larger than) and does not ask
+again. With `--lead-only` the compare question goes by the lead's size; with
+`--window` the window is not known yet, so it says "up to". When the lead alone is still over the limit it says so
+and stops the same way without asking. Outside the guided flow the message
+is unchanged.
+
+For one of the person's own sessions, after the repository and commits and
+before the request preview, it asks "Also compare with shorter reads (the
+first 1M and 200K tokens)? It adds up to 2 calls. [y/n]", naming only the
+cuts the session's events are larger than (the listing's estimate, by the
+rule runAudit uses to skip a cut; "up to" because redaction can move the
+figure slightly), and only when there is one;
+not with `--compare` (already yes), `--yes` or `--dry-run`. A yes sets
+`--compare`, so the preview lists every call and "Continue?" covers them. It
+follows the "Continue?" rules: no default, typed after it appears, and an
+answer within 200 ms is dropped (`askCompare` in `src/guided.mjs`).
+
+For one of the person's own sessions, "Continue?" (`[y/n]`) and the
+session question have no default: only a typed `y` or `yes` sends, only a
 typed number picks a session (even when one is listed), and an empty answer
 asks again. The demo's "Continue?" (`[Y/n]`) defaults to yes; its session is
 invented. `close()` stops reading so the process can exit. Ctrl-C, Ctrl-D or
@@ -548,8 +617,17 @@ line summary with the same labels. Colour is used only when the output stream
 is a terminal and `NO_COLOR` is unset or empty; anything else gets plain text
 with no escape codes.
 
+The comparison bars say what they count: the whole-session row is "N
+verified" and each cut's row "K of the N above" (the whole-session findings
+the cut also found). Without whole-session findings there are no bars: one
+line says there is nothing for a cut to keep, then each cut that reported
+findings of its own, was skipped or failed says so.
+
 Below the summary come the Session, Redactions, Pack, Rules and Diff lines,
-dimmed (plain without colour). `--dry-run` prints the same lines, undimmed,
+dimmed (plain without colour). The Session block is short lines, one fact
+each: files, events and repeated outputs; bytes read; bytes kept and sent;
+then the bytes not sent, one kind per line (`sessionBytesLines` in
+`src/report.mjs`; the Markdown report keeps the one-line form). `--dry-run` prints the same lines, undimmed,
 as its output.
 
 Before sending, the preview counts the planned calls in words ("3 (the whole

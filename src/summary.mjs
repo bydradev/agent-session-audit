@@ -6,6 +6,7 @@
 
 import os from "node:os";
 import { redactText } from "./redact.mjs";
+import { bySeverity } from "./schema.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
 import { cleanText, createStyle, formatDuration, formatNumber, padVisible, shortTokens } from "./terminal.mjs";
 
@@ -16,7 +17,6 @@ export const TOKEN_LABELS = Object.freeze({
 });
 
 const TYPE_ORDER = ["rule_break", "overstated_claim", "skipped_check"];
-const SEVERITY_ORDER = ["blocking", "major", "minor"];
 const MAX_LISTED = 10;
 
 /** Said instead of any findings count when no attempt was reviewed. */
@@ -181,7 +181,7 @@ export function summaryText({
         if (finding.type === type) severities[finding.severity] = (severities[finding.severity] ?? 0) + 1;
       }
       const detail = Object.keys(severities)
-        .sort((a, b) => (SEVERITY_ORDER.indexOf(a) + 1 || 99) - (SEVERITY_ORDER.indexOf(b) + 1 || 99))
+        .sort((a, b) => bySeverity({ severity: a }, { severity: b }))
         .map((severity) => style.severity(severity, `${severities[severity]} ${severity}`))
         .join(", ");
       out.push(`    ${type.padEnd(18)} ${String(counts[type]).padStart(3)}   ${detail}`);
@@ -219,19 +219,32 @@ export function summaryText({
     const max = Math.max(1, ...rows.map((row) => row.count ?? 0));
     out.push("");
     out.push(`  ${style.bold("Found at each context size")}  ${style.dim("(sizes: one request, estimated)")}`);
-    for (const row of rows) {
-      const size = row.tokens ? `${shortTokens(row.tokens)} tokens` : "";
-      out.push(
-        `    ${row.label.padEnd(15)} ${size.padEnd(14)} ${bar(style, row.count ?? 0, max)} ${(row.count === null ? "–" : String(row.count)).padStart(2)}${row.note ? `  ${style.dim(row.note)}` : ""}`,
-      );
+    // With no whole-session findings there is nothing for a cut to keep:
+    // say so, and list only what a cut adds (its own findings, a skip or a failure).
+    // A never-reviewed session keeps its rows ("–", "not reviewed"): it is not "no findings".
+    if (reviewed && verified.length === 0) {
+      out.push(`    ${style.dim("No whole-session findings, so none for a cut to keep.")}`);
+      for (const row of rows.slice(1)) {
+        const note = row.note.replace(/^0 lost(, )?/, "");
+        if (note) out.push(`    ${row.label.padEnd(15)} ${style.dim(note)}`);
+      }
     }
+    if (verified.length || !reviewed) rows.forEach((row, index) => {
+      const size = row.tokens ? `${shortTokens(row.tokens)} tokens` : "";
+      // Each cut's count is out of the whole session's verified findings.
+      const outOf = index === 0 ? " verified" : ` of the ${verified.length} above`;
+      out.push(
+        `    ${row.label.padEnd(15)} ${size.padEnd(14)} ${bar(style, row.count ?? 0, max)} ${(row.count === null ? "–" : String(row.count)).padStart(2)}${row.count === null || !reviewed ? "" : outOf}${row.note ? `  ${style.dim(row.note)}` : ""}`,
+      );
+    });
   }
 
   if (verified.length) {
     const offsets = eventTokenOffsets(events, packed);
     out.push("");
     out.push(`  ${style.bold("Findings")}`);
-    verified.slice(0, MAX_LISTED).forEach((item, index) => {
+    // Most severe first, numbered as in the HTML and Markdown reports.
+    [...verified].sort(bySeverity).slice(0, MAX_LISTED).forEach((item, index) => {
       const finding = item.finding ?? item;
       const rule = shorten(safe(finding.rule ?? finding.explanation ?? ""), 96);
       const number = `${index + 1}.`.padStart(4);

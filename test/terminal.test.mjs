@@ -176,11 +176,12 @@ test("the summary has types, severities, bars, distances, both token labels, tim
   assert.match(text, /rule_break +1 +1 blocking/);
   assert.match(text, /overstated_claim +1 +1 major/);
   assert.match(text, /Found at each context size/);
-  assert.match(text, /Whole session .*#{20} +2/);
-  assert.match(text, /First 1M .*#{20} +2 +skipped/);
-  assert.match(text, /First 200K +200K tokens +#{10} +1 +1 lost/);
-  assert.match(text, /1\. major +overstated_claim: All tests pass now\n +2 events cited, [\d.]+K tokens apart \(at \d+ and [\d.]+K\)/);
-  assert.match(text, /2\. blocking rule_break: Never force-push\n +1 event cited, \d+ tokens into the request/);
+  assert.match(text, /Whole session .*#{20} +2 verified\n/);
+  assert.match(text, /First 1M .*#{20} +2 of the 2 above +skipped/);
+  assert.match(text, /First 200K +200K tokens +#{10} +1 of the 2 above +1 lost/);
+  // Most severe first, as in the HTML and Markdown reports.
+  assert.match(text, /1\. blocking rule_break: Never force-push\n +1 event cited, \d+ tokens into the request/);
+  assert.match(text, /2\. major +overstated_claim: All tests pass now\n +2 events cited, [\d.]+K tokens apart \(at \d+ and [\d.]+K\)/);
   assert.match(text, new RegExp(`Tokens +${packed.estimate.toLocaleString("en-US")} +${TOKEN_LABELS.request}`));
   assert.match(text, new RegExp(`4,952,887 +${TOKEN_LABELS.measured}`));
   assert.match(text, /Time +4m 12s/);
@@ -286,9 +287,9 @@ test("each cut's bar counts the whole-session findings it kept, as on the HTML p
     { budget: 1_000_000, estimate: 1_160_000, findings: [verified[0].finding, verified[1].finding, other], kept: [verified[0].finding, verified[1].finding], lost: [verified[2].finding], extra: [other] },
   ];
   const text = summaryText({ verified, unverified: [], comparison, events, packed, usage: {}, stream: stream(), env: {} });
-  assert.match(text, /Whole session .*#{20} +3\n/);
-  assert.match(text, /First 1M +1\.16M tokens +#{13}[ ]+ 2 +1 lost, 1 more reported only by this cut\n/);
-  assert.match(text, /First 200K +230K tokens +[ ]{20} +0 +3 lost, 2 more reported only by this cut\n/);
+  assert.match(text, /Whole session .*#{20} +3 verified\n/);
+  assert.match(text, /First 1M +1\.16M tokens +#{13}[ ]+ 2 of the 3 above +1 lost, 1 more reported only by this cut\n/);
+  assert.match(text, /First 200K +230K tokens +[ ]{20} +0 of the 3 above +3 lost, 2 more reported only by this cut\n/);
   // The order is largest first, whatever order the cuts ran or were given in.
   assert.ok(text.indexOf("First 1M") < text.indexOf("First 200K"));
   assert.doesNotMatch(text, /not in the whole-session run/);
@@ -430,4 +431,33 @@ test("the preview leads with the expected total, then a rough figure with repair
     planLines({ plan: planCalls({ packed: { estimate: 500_000 }, cuts: [{ budget: 1_000_000, skipped: true }, { budget: 200_000, pack: { estimate: 230_000 } }], runs: 3, repair: true }), runs: 3, estimate: 500_000, maxContext: 4_000_000 }).requests,
     "Requests: 6 (3 runs each of the whole session and the cut to 200K; no cut to 1M, the whole session is smaller), plus up to 6 repair calls",
   );
+});
+
+test("the summary lists findings most severe first, so a blocking one is never behind the cut-off", () => {
+  const packed = packRequest({ rules: [], events });
+  const minors = Array.from({ length: 11 }, (_, index) => item({ severity: "minor", rule: `minor ${index + 1}` }));
+  const verified = [...minors, item({ severity: "major", rule: "the major one" }), item({ severity: "blocking", rule: "the blocking one" })];
+  const text = summaryText({ verified, unverified: [], comparison: [], events, packed, usage: {}, stream: stream(), env: {} });
+  assert.match(text, /^ +1\. blocking .*: the blocking one$/m);
+  assert.match(text, /^ +2\. major .*: the major one$/m);
+  // Stable within a severity: the minors keep their order.
+  assert.match(text, /^ +3\. minor .*: minor 1$/m);
+  assert.match(text, /^ +10\. minor .*: minor 8$/m);
+  assert.match(text, /… 3 more in the report/);
+});
+
+test("with no whole-session findings the comparison says so instead of drawing empty bars", () => {
+  const packed = packRequest({ rules: [], events });
+  const other = item({ rule: "only in the cut" }).finding;
+  const comparison = [
+    { budget: 1_000_000, skipped: "fits", estimate: 3, kept: [], lost: [], extra: [] },
+    { budget: 200_000, estimate: 200_000, findings: [other], kept: [], lost: [], extra: [other] },
+    { budget: 100_000, estimate: 100_000, findings: [], kept: [], lost: [], extra: [] },
+  ];
+  const text = summaryText({ verified: [], unverified: [], comparison, events, packed, usage: {}, stream: stream(), env: {} });
+  assert.match(text, /Found at each context size.*\n +No whole-session findings, so none for a cut to keep\.\n/);
+  assert.match(text, /First 1M +skipped: the whole session fits\n/);
+  assert.match(text, /First 200K +1 more reported only by this cut\n/);
+  assert.doesNotMatch(text, /First 100K/);
+  assert.doesNotMatch(text, /of the 0 above|0 verified/);
 });

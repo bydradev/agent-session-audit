@@ -98,7 +98,7 @@ test("main turns a cancel at a prompt into one line and exit 130, with no stack"
     stdout: terminal.output,
     stderr: { write: (chunk) => (stderr += chunk) },
     isTTY: true,
-    env: {},
+    env: { SUBQ_API_KEY: "test-key" },
   });
   setImmediate(() => terminal.input.end());
   const code = await Promise.race([run, new Promise((_, reject) => setTimeout(() => reject(new Error("main hung")), 2000))]);
@@ -107,7 +107,7 @@ test("main turns a cancel at a prompt into one line and exit 130, with no stack"
 
   // The injected form: null is end of input.
   let stderrNull = "";
-  const codeNull = await main([], { ask: async () => null, stdout: { write() {} }, stderr: { write: (chunk) => (stderrNull += chunk) }, env: {} });
+  const codeNull = await main([], { ask: async () => null, stdout: { write() {} }, stderr: { write: (chunk) => (stderrNull += chunk) }, env: { SUBQ_API_KEY: "test-key" } });
   assert.equal(codeNull, 130);
   assert.doesNotMatch(stderrNull, /unexpected error|at /);
 });

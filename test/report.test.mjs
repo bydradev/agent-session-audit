@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildReport, sessionBytesLine, sessionSummary, summaryLine } from "../src/report.mjs";
+import { buildReport, sessionBytesLine, sessionBytesLines, sessionSummary, summaryLine } from "../src/report.mjs";
 import { findingKey } from "../src/compare.mjs";
 
 const verified = {
@@ -307,4 +307,92 @@ test("unverified findings get unique keys too", () => {
   assert.equal(new Set(keys).size, 2);
   assert.equal(keys[1], `${keys[0]}#2`);
   assert.deepEqual(json.findings.unverified.map((finding) => finding.reasons), [["a"], ["b"]]);
+});
+
+const SAMPLE_READS = [
+  {
+    arm: "full", budget: null, label: "Whole session", reviewed: true,
+    attempts: [{ promptTokens: 16_000, completionTokens: 400, seconds: 60.2, findings: 1, answeredAtOnce: false, questionRepeated: false }],
+    repairCalls: 0, promptTokens: 16_000, completionTokens: 400, seconds: 60.2,
+  },
+  {
+    arm: "cut", budget: 200_000, label: "First 200K", reviewed: false,
+    attempts: [
+      { promptTokens: 9_000, completionTokens: 120, seconds: 3.1, findings: 0, answeredAtOnce: true, questionRepeated: false },
+      { promptTokens: 9_050, completionTokens: 130, seconds: 2.9, findings: 0, answeredAtOnce: true, questionRepeated: true },
+    ],
+    repairCalls: 2, promptTokens: 18_050, completionTokens: 250, seconds: 6,
+  },
+];
+
+test("the Markdown report has a per-read table when the report has reads, and none before", () => {
+  const { markdown, json } = buildReport(input({ reads: SAMPLE_READS, repair: true }));
+  assert.equal(json.repair, true);
+  assert.match(markdown, /## Reads\n\n\| Read \| Input tokens \| Output tokens \| Time \| Attempts \| Repair calls \|/);
+  assert.match(markdown, /\| Whole session \| 16,000 \| 400 \| 60\.2 s \| 1 \| none needed \|/);
+  assert.match(markdown, /\| First 200K \(not reviewed\) \| 18,050 \| 250 \| 6\.0 s \| 2 \(2 answered at once\) \| 2 \|/);
+  assert.match(markdown, /Not reviewed: Savant returned without reviewing the session on every attempt/);
+  assert.doesNotMatch(buildReport(input()).markdown, /## Reads/);
+  // Repair off, or not recorded: a plain "none".
+  assert.match(buildReport(input({ reads: SAMPLE_READS, repair: false })).markdown, /\| 60\.2 s \| 1 \| none \|/);
+  assert.equal(buildReport(input({ reads: SAMPLE_READS })).json.repair, null);
+  assert.match(buildReport(input({ reads: SAMPLE_READS })).markdown, /\| 60\.2 s \| 1 \| none \|/);
+});
+
+test("the Markdown report lists verified findings most severe first, in report order within a severity", () => {
+  const make = (severity, rule) => ({ ...verified, finding: { ...verified.finding, severity, rule } });
+  const { markdown, json } = buildReport(
+    input({ results: { verified: [make("minor", "m1"), make("blocking", "b1"), make("major", "j1"), make("blocking", "b2")], unverified: [] }, comparison: [] }),
+  );
+  const order = [...markdown.matchAll(/\*\*Rule or claim:\*\* (\w+)/g)].map((match) => match[1]);
+  assert.deepEqual(order, ["b1", "b2", "j1", "m1"]);
+  // The JSON keeps the model's order; the page sorts for display.
+  assert.deepEqual(json.findings.verified.map((finding) => finding.rule), ["m1", "b1", "j1", "b2"]);
+});
+
+test("the terminal gets the byte accounting as short lines, one fact each", () => {
+  const bytes = { total: 1000, kept: 400, structure: 150, metadata: 100, reasoning: 50, binary: 0, toolDetails: 200, providerCopy: 30, repeated: 70, narrowed: 0 };
+  const session = sessionSummary({ files: 2, records: 40, events: 321, references: 3 }, bytes);
+  assert.deepEqual(sessionBytesLines(session), [
+    "1,000 bytes read",
+    "400 bytes kept and sent",
+    "600 bytes not sent, by kind:",
+    "  150 record structure (ids, timestamps, usage, JSON syntax)",
+    "  200 tool result details for the CLI's display",
+    "  30 provider replay copies",
+    "  100 storage metadata",
+    "  50 private reasoning",
+    "  70 repeated outputs, referenced",
+  ]);
+  for (const line of sessionBytesLines(session)) assert.ok(line.length <= 72, line);
+  const all = sessionSummary({ files: 1, events: 1 }, { total: 10, kept: 10 });
+  assert.deepEqual(sessionBytesLines(all), ["10 bytes read", "10 bytes kept and sent"]);
+  assert.match(sessionBytesLines({ ...all, bytesOvercounted: 5 }).at(-1), /exceed the total by 5 bytes/);
+  assert.deepEqual(sessionBytesLines({}), []);
+});
+
+test("bySeverity puts blocking, major, minor, then unknown severities first to last, stably", async () => {
+  const { bySeverity } = await import("../src/schema.mjs");
+  const list = [{ severity: "minor", n: 1 }, { severity: "odd", n: 2 }, { severity: "blocking", n: 3 }, { finding: { severity: "major" }, n: 4 }, { severity: "minor", n: 5 }];
+  assert.deepEqual([...list].sort(bySeverity).map((entry) => entry.n), [3, 4, 1, 5, 2]);
+});
+
+test("each read's repair cell goes by that read's own skipped and failed repair calls", async () => {
+  const { repairCell } = await import("../src/report.mjs");
+  const read = (extra) => ({ repairCalls: 0, repairSkipped: 0, repairFailed: 0, ...extra });
+  // A cut whose repair was skipped is never "none needed", even when the whole session needed none.
+  assert.equal(repairCell(read({ repairSkipped: 1 }), { repair: true, unverified: [] }), "skipped");
+  assert.equal(repairCell(read({ repairCalls: 1, repairFailed: 1 }), { repair: true }), "1 (1 failed)");
+  assert.equal(repairCell(read({ repairCalls: 2 }), { repair: true }), "2");
+  assert.equal(repairCell(read(), { repair: true }), "none needed");
+  assert.equal(repairCell(read(), { repair: false }), "none");
+  // Reads from before the per-read fields fall back to the report-wide rule.
+  assert.equal(repairCell({ repairCalls: 0 }, { repair: true, unverified: [{ reasons: ["repair not run: x"] }] }), "none");
+  assert.equal(repairCell({ repairCalls: 0 }, { repair: true, unverified: [] }), "none needed");
+  const { markdown } = buildReport(input({ repair: true, results: { verified: [verified], unverified: [] }, reads: [
+    { ...SAMPLE_READS[0], repairSkipped: 0, repairFailed: 0 },
+    { ...SAMPLE_READS[1], repairCalls: 0, repairSkipped: 1, repairFailed: 0 },
+  ] }));
+  assert.match(markdown, /\| Whole session \|.*\| none needed \|/);
+  assert.match(markdown, /\| First 200K \(not reviewed\) \|.*\| skipped \|/);
 });
