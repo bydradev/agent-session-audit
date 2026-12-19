@@ -92,3 +92,5 @@ npx github:bydradev/agent-session-audit \
 From a clone, `node bin/agent-session-audit.mjs` takes the same arguments. Without a terminal and without arguments it prints how to run it instead of waiting for input. A scripted run writes `audit.md` and `audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error, or a session Savant never reviewed).
 
 Add `--compare` for the 1M/200K comparison (largest cut first), `--runs N` to repeat every arm and merge the findings, `--dry-run` to parse and pack without calling Savant, `--keep-demo` to keep the generated demo files, `--quiet` for the one-line summary only, and `--help` for every flag. Colour is used only on a terminal and never when `NO_COLOR` is set.
+
+`--effort <low|high|max>` sets the reasoning effort Savant is asked for (`reasoning_effort` in the request; default `high`). The published results in the README were measured at `high`, apart from two `max` calls on one real session, which both answered at once (see the README's [Savant often answers without reviewing](../README.md#savant-often-answers-without-reviewing)); `max` has not been measured on the recall fixtures.
