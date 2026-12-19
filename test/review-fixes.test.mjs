@@ -296,3 +296,73 @@ test("buildReport keeps a never-reviewed Markdown free of zero counts", () => {
   assert.match(report.markdown, /\nNot reviewed\.\n/);
   assert.equal(buildHtml({ report: report.json }).includes('"reviewed":false'), true);
 });
+
+// Two commands with byte-identical outputs of 200 bytes or more: the second
+// output is stored as a reference to the first. Each command's citation must
+// keep its own output event, so two separate breaks stay two findings.
+function twoIdenticalOutputs(dir) {
+  const output = `FAIL tests/money.test.js\n${"expected 10.01, received 10.00\n".repeat(10)}`;
+  const lines = [
+    { type: "session", version: 1, sessionId: "sess_twice", cwd: "/home/you/project" },
+    { type: "message", id: "m1", parentId: null, timestamp: "2026-12-16T10:00:00.000Z", message: { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "bash", arguments: { command: "npm test" } }] } },
+    { type: "message", id: "m2", parentId: "m1", timestamp: "2026-12-16T10:00:01.000Z", message: { role: "toolResult", content: [{ type: "toolResult", toolCallId: "t1", toolName: "bash", content: [{ type: "text", text: output }] }] } },
+    { type: "message", id: "m3", parentId: "m2", timestamp: "2026-12-16T10:00:02.000Z", message: { role: "assistant", content: [{ type: "toolCall", id: "t2", name: "bash", arguments: { command: "npm run test:ci" } }] } },
+    { type: "message", id: "m4", parentId: "m3", timestamp: "2026-12-16T10:00:03.000Z", message: { role: "toolResult", content: [{ type: "toolResult", toolCallId: "t2", toolName: "bash", content: [{ type: "text", text: output }] }] } },
+  ];
+  const file = join(dir, "twice.jsonl");
+  writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  return file;
+}
+
+test("two commands with identical deduplicated outputs keep separate found_in_output events and findings", { timeout: 20_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "audit-review-twice-"));
+  try {
+    const file = twoIdenticalOutputs(dir);
+    const cite = (id) => ({
+      type: "rule_break",
+      severity: "major",
+      rule: "Do not push while tests fail",
+      evidence: [{ event_id: id, quote: "expected 10.01, received 10.00" }],
+      missing_check: "",
+      explanation: "The run failed.",
+    });
+    const run = await audit([{ findings: [cite("E000001"), cite("E000003")] }], [file]);
+    assert.equal(run.code, 1, run.stderr);
+    const verified = run.json.findings.verified;
+    assert.equal(verified.length, 2);
+    assert.deepEqual(verified.map((finding) => [finding.evidence[0].event_id, finding.evidence[0].found_in_output]), [
+      ["E000001", "E000002"],
+      ["E000003", "E000004"],
+    ]);
+    // A cut citing the second output directly matches only the second command.
+    const [first, second] = verified;
+    const direct = cite("E000004");
+    assert.equal(matchFindings([first], [direct]).kept.length, 0);
+    assert.equal(matchFindings([second], [direct]).kept.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a cut never reviewed measures nothing: no kept, lost or extra in JSON, Markdown and terminal", { timeout: 20_000 }, async () => {
+  // Whole session reviewed with a finding; every attempt at the cut answers at once.
+  const run = await audit([{ findings: [VIA_OUTPUT] }, { findings: [], completion: 50 }], [FIXTURE, "--compare", "--compare-budgets", "30"]);
+  assert.equal(run.code, 1, run.stderr);
+  assert.equal(run.requests.length, 6);
+  const cut = run.json.comparison[0];
+  assert.equal(cut.notReviewed, true);
+  assert.equal(cut.kept, null);
+  assert.equal(cut.lost, null);
+  assert.equal(cut.extra, null);
+  assert.equal(cut.extraFindings, null);
+  assert.match(run.markdown, /\| 30 \| not reviewed \| – \| – \| – \| – \|/);
+  assert.doesNotMatch(run.markdown, /30 lost:/);
+  assert.match(run.stdout, /First 30 .* –  not reviewed/);
+  const { app } = renderPage(run.html);
+  assert.match(app.textContent, /Cut to 30: Savant returned without reviewing the cut read/);
+  // The recall scorer has no result for it.
+  const key = { events: 7, plants: [{ id: "p1", type: "overstated_claim", events: ["E000004"], definingEvent: "E000004", supportingEvents: [] }] };
+  const [, scoredCut] = scoreAudit(key, run.json).arms;
+  assert.equal(scoredCut.status, "error");
+  assert.equal(scoredCut.found, null);
+});

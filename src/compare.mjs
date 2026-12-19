@@ -128,6 +128,11 @@ export function matchFindings(fullFindings, cutFindings) {
  */
 export function compareRuns(fullFindings, cuts) {
   return cuts.map((cut) => {
+    // A cut never reviewed (or never sent) measured nothing: no kept, lost or
+    // extra findings, rather than every whole-session finding "lost".
+    if (cut.notReviewed || cut.notRun) {
+      return { ...cut, kept: null, lost: null, extra: null };
+    }
     if (cut.error) {
       return { ...cut, kept: [], lost: fullFindings, extra: [] };
     }

@@ -307,9 +307,11 @@ export function buildReport(input) {
     );
     lines.push("| Budget (tokens) | Estimated | Events kept | Findings kept | Lost | Extra |", "| ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const cut of input.comparison) {
-      const state = cut.error ? "error" : cut.skipped ? "skipped" : null;
+      const state = cut.notReviewed ? "not reviewed" : cut.notRun ? "not run" : cut.error ? "error" : cut.skipped ? "skipped" : null;
+      // Unavailable (null) for a cut that measured nothing.
+      const count = (list) => (list === null ? "–" : nf.format(list?.length ?? 0));
       lines.push(
-        `| ${nf.format(cut.budget)} | ${state ? state : nf.format(cut.estimate ?? 0)} | ${state ? "–" : nf.format(cut.includedEvents ?? 0)} | ${nf.format(cut.kept?.length ?? 0)} | ${nf.format(cut.lost?.length ?? 0)} | ${nf.format(cut.extra?.length ?? 0)} |`,
+        `| ${nf.format(cut.budget)} | ${state ? state : nf.format(cut.estimate ?? 0)} | ${state ? "–" : nf.format(cut.includedEvents ?? 0)} | ${count(cut.kept)} | ${count(cut.lost)} | ${count(cut.extra)} |`,
       );
     }
     lines.push("");
@@ -389,10 +391,11 @@ export function buildReport(input) {
         includedEvents: cut.includedEvents ?? null,
         droppedEvents: cut.droppedEvents ?? null,
         endOffset: cut.endOffset ?? null,
-        kept: (cut.kept ?? []).map(fullKey),
-        lost: (cut.lost ?? []).map(fullKey),
-        extra: extraFindings[index].map((finding) => finding.key),
-        extraFindings: extraFindings[index],
+        // null: a cut never reviewed or never sent measured nothing.
+        kept: cut.kept === null ? null : (cut.kept ?? []).map(fullKey),
+        lost: cut.lost === null ? null : (cut.lost ?? []).map(fullKey),
+        extra: cut.extra === null ? null : extraFindings[index].map((finding) => finding.key),
+        extraFindings: cut.extra === null ? null : extraFindings[index],
       })),
     },
     context,
