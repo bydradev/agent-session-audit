@@ -171,17 +171,22 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
 - JWTs (`eyJ…`, `jwt`), `Authorization: Bearer …` headers (`bearer`) and PEM
   private-key blocks (`private_key`);
 - Slack webhook URLs (`webhook`);
-- the password in `scheme://user:password@host` (`url_password`);
+- the password in `scheme://user:password@host`, the user possibly empty
+  (`url_password`);
 - the value assigned to a name ending in PASSWORD, PASSWD, PASSPHRASE, SECRET,
-  TOKEN, API_KEY, ACCESS_KEY or PRIVATE_KEY (`secret_value`), in three forms:
+  SECRET_KEY, SECRET_KEY_BASE, TOKEN, API_KEY, ACCESS_KEY or PRIVATE_KEY
+  (`secret_value`), in three forms:
   env `NAME=value` (upper-case name, no spaces), JSON `"name": "value"` (also
   escaped inside a JSON string) and YAML `name: value` at the start of a line,
   plus the AWS credentials file's `aws_secret_access_key = …`. A value is kept
-  when it is shorter than 6 characters, a reference (`$…`, `${{ … }}`,
-  `process.env…`), a placeholder (`<…>`, `***`, `password`, `changeme`), or
-  looks like code (a call, a dotted name, a trailing `,` or `;`, or an
-  unquoted bare word in YAML). `name = value` is not matched: in a transcript
-  it is mostly code;
+  when it is shorter than 6 characters, a reference (`$NAME`, `${…}`, `$(…)`,
+  `%NAME%`, `{{ … }}`, `process.env…`), a placeholder (`<…>`, `***`,
+  `password`, `changeme`), or looks like code (a whole call, a dotted name, a
+  trailing `,` or `;`, or an unquoted bare word in YAML). `name = value` is
+  not matched: in a transcript it is mostly code. A text that is a JSON object
+  or array (tool-call arguments are `JSON.stringify(args)`, where a newline is
+  `\n`) has each string value redacted as text of its own, recursively, and
+  is serialized again only when a value changed;
 - the user's home directory in paths, with `$HOME` (`home_dir`).
 
 The later rules (from `github_pat_` on) run after the earlier ones and skip

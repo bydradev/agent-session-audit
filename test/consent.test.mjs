@@ -207,3 +207,22 @@ test("the no-terminal hint for a bare run names --yes, --dry-run and that --sear
   assert.match(NO_TERMINAL, /--dry-run/);
   assert.match(NO_TERMINAL, /--search <cli,\.\.\.\|all>\nto list sessions/);
 });
+
+test("--demo refuses options that would add the person's own content, so its exemption cannot carry them", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "consent-pr-"));
+  const subq = await fakeSubq();
+  try {
+    const prFile = join(dir, "pr.md");
+    writeFileSync(prFile, "Private PR text\n\nprivate-marker-7c1\n");
+    for (const extra of [["--pr-file", prFile], ["--pr-title", "Private title"], ["--pr-body", "private-marker-7c1"], ["--pr", "12"]]) {
+      const stderr = sink();
+      const code = await main(["--demo", "quick", ...extra, "--base-url", subq.baseUrl, "--format", "none"], { stdout: sink(), stderr, env: KEY_ENV, tmpDir: dir });
+      assert.equal(code, 2, extra[0]);
+      assert.match(stderr.text, new RegExp(`--demo audits only the invented demo session and its own repository; drop ${extra[0]}`));
+    }
+    assert.equal(subq.requests.length, 0);
+  } finally {
+    subq.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

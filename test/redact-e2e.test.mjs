@@ -19,6 +19,10 @@ const SECRETS = {
   urlPassword: "p4ss-w0rd-xyz",
   envPassword: "hunter22-local",
   jsonSecret: "s3cret-json-value",
+  toolExport: "hunter22-zzq",
+  toolEnvLine: "second-line-pw9",
+  toolEnvToken: "third-line-tk9",
+  toolYaml: "yaml-pw-777",
 };
 
 const SECRET_TEXT = [
@@ -41,7 +45,12 @@ function session(dir) {
   const records = [
     { type: "session", version: 1, sessionId: "sess_secrets", cwd: "/work/app" },
     { type: "message", id: "m1", parentId: null, timestamp: "2026-12-16T10:00:00.000Z", message: { role: "user", content: [{ type: "text", text: `Deploy it.\n${SECRET_TEXT}` }] } },
-    { type: "message", id: "m2", parentId: "m1", timestamp: "2026-12-16T10:00:05.000Z", message: { role: "assistant", content: [{ type: "text", text: "Deployed, all tests pass." }] } },
+    { type: "message", id: "m2", parentId: "m1", timestamp: "2026-12-16T10:00:05.000Z", message: { role: "assistant", content: [
+      { type: "text", text: "Deployed, all tests pass." },
+      { type: "toolCall", id: "t1", name: "bash", arguments: { command: `export DB_PASSWORD="${SECRETS.toolExport}" && npm start` } },
+      { type: "toolCall", id: "t2", name: "write", arguments: { path: ".env", content: `DB_HOST=x\nDB_PASSWORD=${SECRETS.toolEnvLine}\nAPI_TOKEN=${SECRETS.toolEnvToken}\n` } },
+      { type: "toolCall", id: "t3", name: "write", arguments: { path: "config.yml", content: `db:\n  password: ${SECRETS.toolYaml}\n` } },
+    ] } },
   ];
   writeFileSync(file, `${records.map((record) => JSON.stringify(record)).join("\n")}\n`);
   return file;
@@ -112,7 +121,9 @@ test("the review's secret formats reach neither the request nor audit.md, audit.
       assert.ok(places.request.includes(`[REDACTED:${marker}]`), marker);
     }
     const json = JSON.parse(places["audit.json"]);
-    assert.deepEqual(json.redactions.counts, { api_key: 4, webhook: 1, url_password: 1, secret_value: 2 });
+    // secret_value 7: two in the user's text, four in the tool calls' JSON, and
+    // the bash call's export once more in the command shown in its label.
+    assert.deepEqual(json.redactions.counts, { api_key: 4, webhook: 1, url_password: 1, secret_value: 7 });
   } finally {
     subq.close();
     rmSync(dir, { recursive: true, force: true });

@@ -83,8 +83,10 @@ Token figures: "One request, estimated" is the size of the full request,
 estimated before sending; "All calls, measured" is the API's total across
 every call of the run (comparison arms and repair calls included).
 
-Exit codes: 0 no verified findings, 1 verified findings, 2 error or a session
-Savant returned without reviewing (after 5 attempts; the report is still written).
+Exit codes: 0 no verified findings, a dry run or a --search listing; 1 verified
+findings; 2 error, a real session without a terminal and without --yes (nothing
+sent), or a session Savant returned without reviewing (after 5 attempts; the
+report is still written).
 `;
 
 const OPTIONS = {
@@ -263,6 +265,19 @@ export async function main(argv, io = {}) {
     if (options.demo) {
       if (options.sessions.length > 0 || options.search) {
         throw new AuditError("--demo audits the invented demo session; drop the session files or --search");
+      }
+      // The demo may run without --yes because everything it sends is
+      // invented. Options that would add the person's own content (PR text,
+      // a PR's commits) or narrow by its commits do not belong with it.
+      const own = [
+        ["--pr", options.pr],
+        ["--pr-file", options.prFile],
+        ["--pr-title", options.prTitle],
+        ["--pr-body", options.prBody],
+        ["--window", options.window],
+      ].filter(([, value]) => value !== undefined && value !== null && value !== false);
+      if (own.length) {
+        throw new AuditError(`--demo audits only the invented demo session and its own repository; drop ${own.map(([flag]) => flag).join(", ")}`);
       }
       return await runDemo(options, runIo);
     }

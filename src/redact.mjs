@@ -24,18 +24,19 @@ const API_KEY_RULES = [
 // A Slack incoming webhook URL is itself the credential.
 const SLACK_WEBHOOK = /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9_/-]{8,}/g;
 
-// scheme://user:password@host: only the password goes.
+// scheme://user:password@host (the user may be empty, as in redis://:pw@host):
+// only the password goes.
 // The scheme starts at a word boundary, so a long run of letters is scanned
 // once, not from every position in it.
-const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>]+:)([^\s/@'"<>]+)(@)/gi;
+const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>]*:)([^\s/@'"<>]+)(@)/gi;
 
 // Names whose value is a secret: an identifier ending in one of these words
 // (PASSWORD, DB_PASSWORD, apiKey, GITHUB_TOKEN, aws_secret_access_key...).
 // "tokens", "max_tokens" and TOKEN_LIMIT do not end in one.
-const SECRET_WORDS = "password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key";
+const SECRET_WORDS = "password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|secret[_-]?key[_-]?base";
 // env: NAME=value, upper case, no spaces around "=" (export NAME=... too).
 const ENV_ASSIGNMENT = new RegExp(
-  `(?<![A-Za-z0-9_$.-])([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("[^"\\n]*"|'[^'\\n]*'|[^\\s'"\`;|&)\\\\]+)`,
+  `(?<![A-Za-z0-9_$.-])([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("[^"\\n]*"|'[^'\\n]*'|[^\\s'"\`;|&\\\\]+)`,
   "g",
 );
 // JSON: "name": "value", also as it appears escaped inside a JSON string.
@@ -61,8 +62,10 @@ function isSecretValue(raw) {
   const value = raw.replace(/^(["'])(.*)\1$/s, "$2").trim();
   if (value.length < 6) return false;
   if (NOT_A_SECRET.has(value.toLowerCase()) || PLACEHOLDERS.has(value.toLowerCase())) return false;
-  if (/^[$%]|^\{\{|^<.*>$|^\[REDACTED:|^(\*+|x+|X+|\.+)$/.test(value)) return false;
-  if (/[()]/.test(value)) return false;
+  // References: $NAME, ${NAME}, $(command), %NAME%, {{ template }}.
+  if (/^\$(?:[A-Za-z_][A-Za-z0-9_]*$|[{(])|^%[A-Za-z_][A-Za-z0-9_]*%$|^\{\{|^<.*>$|^\[REDACTED:|^(\*+|x+|X+|\.+)$/.test(value)) return false;
+  // A whole value that is a call (getToken(), os.getenv("X")) is code.
+  if (/^[A-Za-z_$][\w$.]*\(.*\)$/.test(value)) return false;
   if (/^(process\.env|os\.environ|env)\b/.test(value)) return false;
   // A dotted identifier chain (config.db.password) is code, not a value.
   if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(value)) return false;
@@ -92,13 +95,80 @@ function escapeRegExp(value) {
 
 /**
  * Replace secrets and the home directory in one string.
+ *
+ * Tool-call arguments reach the event text as JSON.stringify(args), where a
+ * newline is the two characters \n and a quote is \": the env and YAML forms
+ * cannot see a line start or a quote there. So a text that is a JSON object
+ * or array has each of its string values redacted as text of its own
+ * (recursively, for JSON inside a string) and is serialized again; when no
+ * value changes, the text is left exactly as it was.
  * @param {string} text
  * @param {{ homeDir?: string }} [options]
  * @returns {{ text: string, counts: Record<string, number> }}
  */
 export function redactText(text, { homeDir } = {}) {
   if (typeof text !== "string") throw new TypeError("redactText expects a string");
+  return redactAt(text, homeDir, 0);
+}
 
+// JSON nested deeper than this (in objects, arrays and JSON inside strings,
+// counted together) is redacted as plain text instead: walking it could
+// overflow the stack.
+const MAX_JSON_DEPTH = 64;
+
+function redactAt(text, homeDir, depth) {
+  const viaJson = depth < MAX_JSON_DEPTH ? redactJsonValues(text, homeDir, depth) : null;
+  if (!viaJson) return redactPlain(text, homeDir);
+  // Keys and anything the values alone do not show (a "password" key and
+  // its value, say) are checked in the serialized text as well.
+  const outer = redactPlain(viaJson.text, homeDir);
+  for (const [category, count] of Object.entries(outer.counts)) {
+    viaJson.counts[category] = (viaJson.counts[category] ?? 0) + count;
+  }
+  return { text: outer.text, counts: viaJson.counts };
+}
+
+function redactJsonValues(text, homeDir, depth) {
+  const first = text.trimStart()[0];
+  if (first !== "{" && first !== "[") return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const counts = {};
+  let changed = false;
+  let tooDeep = false;
+  const walk = (value, level) => {
+    if (level >= MAX_JSON_DEPTH) {
+      tooDeep = true;
+      return value;
+    }
+    if (typeof value === "string") {
+      const result = redactAt(value, homeDir, level + 1);
+      if (result.text === value) return value;
+      changed = true;
+      for (const [category, count] of Object.entries(result.counts)) counts[category] = (counts[category] ?? 0) + count;
+      return result.text;
+    }
+    if (Array.isArray(value)) return value.map((item) => walk(item, level + 1));
+    if (value && typeof value === "object") {
+      const out = {};
+      // defineProperty, so a "__proto__" key stays an ordinary key.
+      for (const [key, item] of Object.entries(value)) {
+        Object.defineProperty(out, key, { value: walk(item, level + 1), enumerable: true, writable: true, configurable: true });
+      }
+      return out;
+    }
+    return value;
+  };
+  const redacted = walk(parsed, depth);
+  if (tooDeep) return null;
+  return changed ? { text: JSON.stringify(redacted), counts } : null;
+}
+
+function redactPlain(text, homeDir) {
   const counts = {};
   let out = text;
 
@@ -150,7 +220,7 @@ export function redactText(text, { homeDir } = {}) {
   });
 
   out = out.replace(URL_PASSWORD, (match, prefix, password, at) => {
-    if (/^[$%]|^\{\{|^\[REDACTED:|^\*+$/.test(password) || PLACEHOLDERS.has(password.toLowerCase())) return match;
+    if (/^\$(?:[A-Za-z_][A-Za-z0-9_]*$|[{(])|^%[A-Za-z_][A-Za-z0-9_]*%$|^\{\{|^\[REDACTED:|^\*+$/.test(password) || PLACEHOLDERS.has(password.toLowerCase())) return match;
     bump(counts, "url_password");
     return `${prefix}[REDACTED:url_password]${at}`;
   });
