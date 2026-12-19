@@ -348,6 +348,16 @@ test("a port followed by a query or fragment holding @ is not a URL password", (
 test("line-anchored secrets on a unified diff's added or removed lines are redacted", () => {
   assert.equal(redactText('+  password: "yaml-secret-991"', {}).text, '+  password: "[REDACTED:secret_value]"');
   assert.equal(redactText("-aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", {}).text, "-aws_secret_access_key = [REDACTED:secret_value]");
+  // Moving a committed secret into the environment: the removed line holds it.
+  assert.equal(redactText("x\n-SECRET_KEY=abcdef123456\n+SECRET_KEY=${SECRET}", {}).text, "x\n-SECRET_KEY=[REDACTED:secret_value]\n+SECRET_KEY=${SECRET}");
+  assert.equal(redactText("-DB_PASSWORD=hunter22x", {}).text, "-DB_PASSWORD=[REDACTED:secret_value]");
+  assert.equal(
+    redactText("-postgres://u:hunter22@db\n+postgres://u:newpass99@db", {}).text,
+    "-postgres://u:[REDACTED:url_password]@db\n+postgres://u:[REDACTED:url_password]@db",
+  );
+  // Mid-line, a "-" or "+" before the name still blocks it (a-DB_PASSWORD=x is
+  // part of a longer word).
+  assert.deepEqual(redactText("a-DB_PASSWORD=hunter22x", {}).counts, {});
 });
 
 test("a quoted YAML value holding escapes is redacted whole", () => {
@@ -363,6 +373,9 @@ test("a URL password holding # or ? is still redacted", () => {
     ["redis://:123#abc999@host", "redis://:[REDACTED:url_password]@host"],
     // A user name, not a host, before the ":": the digits are no port.
     ["postgres://admin:123#abc999@db/app", "postgres://admin:[REDACTED:url_password]@db/app"],
+    // A single-label host cannot be told from a user name: redacted, by choice
+    // (the README says so), since reading admin:123#… as a port would leak.
+    ["http://web:8080?next=a@b", "http://web:[REDACTED:url_password]@b"],
   ]) {
     assert.equal(redactText(text, {}).text, want);
   }

@@ -30,8 +30,9 @@ const SLACK_WEBHOOK = /https:\/\/hooks\.slack\.com\/(?:services|workflows|trigge
 // once, not from every position in it.
 // "?" and "#" end a host, so the user part never holds them; a password may
 // (generated ones often do), but a port followed by a query or fragment
-// holding "@" (host:8080?to=a@b) is skipped where the match is checked.
-const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>?#]*:)([^\s/@'"<>]+)(@)/gi;
+// holding "@" (host:8080?to=a@b) is skipped where the match is checked. A
+// diff's "+" or "-" may lead the line.
+const URL_PASSWORD = /(?:(?<![a-z0-9+.-])|(?<=(?:^|\n)[+-]))([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>?#]*:)([^\s/@'"<>]+)(@)/gi;
 
 // Names whose value is a secret: an identifier ending in one of these words
 // (PASSWORD, DB_PASSWORD, apiKey, GITHUB_TOKEN, aws_secret_access_key...).
@@ -42,7 +43,8 @@ const ENV_ASSIGNMENT = new RegExp(
   // A double-quoted value may hold escapes ("ab\"cd"); an unquoted one may
   // hold an escaped character other than a quote (abc\!def), so the
   // backslash of an escaped quote after it (DB_PASSWORD=abc\") stays.
-  `(?<![A-Za-z0-9_$.-])([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("(?:[^"\\\\\\n]|\\\\[^\\n])*"|'[^'\\n]*'|(?:[^\\s'"\`;|&\\\\]|\\\\[^\\s'"\\\\])+)`,
+  // A diff's "+" or "-" at the start of a line may come right before the name.
+  `(?:(?<![A-Za-z0-9_$.-])|(?<=(?:^|\\n)[+-]))([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("(?:[^"\\\\\\n]|\\\\[^\\n])*"|'[^'\\n]*'|(?:[^\\s'"\`;|&\\\\]|\\\\[^\\s'"\\\\])+)`,
   "g",
 );
 // JSON: "name": "value"; the value may hold escapes (\" or \\).
