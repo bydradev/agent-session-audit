@@ -21,7 +21,7 @@
  * most the cut's includedEvents. A cut that errored has no result. A cut that
  * was skipped because the session already fits is the full run's result.
  *
- * It refuses an audit of another fixture (its event total differs from the
+ * It refuses an audit Savant never reviewed (reviewed: false), an audit of another fixture (its event total differs from the
  * answer key's) and an audit with --runs above 1 (its findings are the union
  * of several runs, not one run).
  *
@@ -45,10 +45,13 @@ function eventNumber(id) {
  * `includedEvents` (only for a cut).
  */
 export function matchFinding(finding, answerKey, { includedEvents = null } = {}) {
+  // A quote found in the cited command's output (found_in_output) cites that
+  // output event as well.
   const cited = new Set(
     (finding?.evidence ?? [])
-      .filter((item) => !item?.source && typeof item?.event_id === 'string')
-      .map((item) => item.event_id),
+      .filter((item) => !item?.source)
+      .flatMap((item) => [item.event_id, item.found_in_output])
+      .filter((id) => typeof id === 'string'),
   );
   const result = { matched: [], otherType: [], supportingOnly: [], outsideCut: [] };
   for (const plant of answerKey.plants) {
@@ -102,6 +105,9 @@ export function refusal(answerKey, audit) {
   if (!Number.isInteger(total)) return 'it has no event total (pack.totalEvents or session.events)';
   if (total !== answerKey.events) {
     return `it has ${total} events and the answer key ${answerKey.events}: it audited another fixture or size`;
+  }
+  if (audit.reviewed === false) {
+    return 'Savant returned without reviewing the session (not reviewed), so there is nothing to score; run the audit again';
   }
   if ((audit.runs ?? 1) > 1) {
     return `it merged ${audit.runs} runs (--runs ${audit.runs}); score single-run audits, one file per run`;

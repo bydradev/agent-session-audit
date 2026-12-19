@@ -19,9 +19,20 @@ function ruleOf(finding) {
   return normalizeForMatch(finding?.rule).slice(0, 200);
 }
 
-/** Session event ids a finding cites; quotes from the rules, diff or PR text name none. */
-function citedIds(finding) {
-  return new Set((finding?.evidence ?? []).filter((item) => !item?.source && item?.event_id).map((item) => item.event_id));
+/**
+ * Session event ids a finding cites; quotes from the rules, diff or PR text
+ * name none. A quote found in the cited command's output (`found_in_output`)
+ * cites that output event too, so it matches a finding that cites the output
+ * directly.
+ */
+export function citedIds(finding) {
+  const ids = new Set();
+  for (const item of finding?.evidence ?? []) {
+    if (item?.source) continue;
+    if (item?.event_id) ids.add(item.event_id);
+    if (item?.found_in_output) ids.add(item.found_in_output);
+  }
+  return ids;
 }
 
 /**

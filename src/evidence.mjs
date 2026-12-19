@@ -32,12 +32,16 @@ function eventText(event) {
  */
 function commandOutput(event, events, byId, quote) {
   if (event.kind !== "tool_call" || typeof event.callId !== "string") return null;
-  for (const candidate of events) {
-    if (candidate.kind !== "tool_result" || candidate.callId !== event.callId || candidate.file !== event.file) continue;
-    if (includes(eventText(candidate), quote)) return candidate.id;
-    const original = candidate.ref ? byId.get(candidate.ref) : null;
-    if (original && includes(eventText(original), quote)) return original.id;
-  }
+  // The call's own output is the first output after it with its id: ids can
+  // repeat in a long session, so a later output with the same id is not it.
+  const start = events.indexOf(event);
+  const candidate = events
+    .slice(start + 1)
+    .find((item) => item.kind === "tool_result" && item.callId === event.callId && item.file === event.file);
+  if (!candidate) return null;
+  if (includes(eventText(candidate), quote)) return candidate.id;
+  const original = candidate.ref ? byId.get(candidate.ref) : null;
+  if (original && includes(eventText(original), quote)) return original.id;
   return null;
 }
 
