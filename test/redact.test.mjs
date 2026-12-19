@@ -14,7 +14,7 @@ const apiKeySamples = {
 };
 
 test("CATEGORIES lists every redaction category", () => {
-  assert.deepEqual(CATEGORIES, ["api_key", "bearer", "private_key", "jwt", "home_dir"]);
+  assert.deepEqual(CATEGORIES, ["api_key", "bearer", "private_key", "jwt", "home_dir", "webhook", "url_password", "secret_value"]);
 });
 
 for (const [name, secret] of Object.entries(apiKeySamples)) {
@@ -138,4 +138,130 @@ test("redacts a JSON-escaped home directory", () => {
   assert.equal(result.text.includes("Users"), false);
   assert.equal(result.counts.home_dir, 1);
   assert.match(result.text, /\$HOME/);
+});
+
+// Each later pattern: one text it must redact (with the exact output and
+// category) and one near miss it must leave alone. Every value is invented.
+const LATER_PATTERNS = [
+  {
+    name: "GitHub fine-grained token",
+    match: [`push github_pat_11${"A".repeat(20)}_${"b1".repeat(30)} done`, "push [REDACTED:api_key] done", "api_key"],
+    miss: "the github_pat_ prefix, or github_pat_example in prose",
+  },
+  {
+    name: "Stripe live secret key",
+    match: [`STRIPE sk_live_${"a1B2".repeat(6)} end`, "STRIPE [REDACTED:api_key] end", "api_key"],
+    miss: "sk_live_short and task_live_events_handler",
+  },
+  {
+    name: "Stripe test secret key",
+    match: [`key sk_test_${"Z9y8".repeat(6)}`, "key [REDACTED:api_key]", "api_key"],
+    miss: "sk_test_ is the test-mode prefix",
+  },
+  {
+    name: "Stripe restricted key",
+    match: [`rk_live_${"q".repeat(24)}`, "[REDACTED:api_key]", "api_key"],
+    miss: "work_live_settings_and_more_words",
+  },
+  {
+    name: "Stripe publishable key",
+    match: [`pk_test_${"7".repeat(24)}`, "[REDACTED:api_key]", "api_key"],
+    miss: "pk_test_1 is too short",
+  },
+  {
+    name: "npm token",
+    match: [`//registry.npmjs.org/:_authToken=npm_${"aB3".repeat(12)}`, "//registry.npmjs.org/:_authToken=[REDACTED:api_key]", "api_key"],
+    miss: "npm_config_cache=/tmp/npm and npm_package_version",
+  },
+  {
+    name: "Google OAuth access token",
+    match: [`token ya29.${"a0AfH6SMB".repeat(3)}`, "token [REDACTED:api_key]", "api_key"],
+    miss: "ya29 alone, or ya29.short",
+  },
+  {
+    name: "Google OAuth refresh token",
+    match: [`refresh 1//0${"gAbC-dEf_".repeat(4)}`, "refresh [REDACTED:api_key]", "api_key"],
+    miss: "http://1//0gAbCdEfGhIjKlMnOpQrStUvWxYz0123 is part of a URL",
+  },
+  {
+    name: "Google OAuth client secret",
+    match: [`GOCSPX-${"x1Y2z3".repeat(5)}`, "[REDACTED:api_key]", "api_key"],
+    miss: "GOCSPX-short",
+  },
+  {
+    name: "Slack webhook URL",
+    match: ["curl -X POST https://hooks.slack.com/services/T0000/B0000/XXXXXXXXXXXXXXXXXXXXXXXX -d x", "curl -X POST [REDACTED:webhook] -d x", "webhook"],
+    miss: "see https://hooks.slack.com/ and https://api.slack.com/messaging/webhooks",
+  },
+  {
+    name: "credentials in a URL, password only",
+    match: ["DATABASE postgres://admin:p4ss-w0rd@db.internal:5432/app", "DATABASE postgres://admin:[REDACTED:url_password]@db.internal:5432/app", "url_password"],
+    miss: "https://user@example.com, http://localhost:8080/a@b, postgres://admin:${DB_PASSWORD}@db/app and scheme://user:password@host",
+  },
+  {
+    name: "env assignment",
+    match: ["export DB_PASSWORD=hunter22 && GITHUB_TOKEN='abc123def456' npm test", "export DB_PASSWORD=[REDACTED:secret_value] && GITHUB_TOKEN='[REDACTED:secret_value]' npm test", "secret_value"],
+    miss: "MAX_TOKENS=4000 TOKEN_LIMIT=5 GITHUB_TOKEN=$GITHUB_TOKEN PASSWORD= SECRET=*** API_KEY=<your-key> DB_PASSWORD=changeme",
+  },
+  {
+    name: "JSON assignment",
+    match: ['{"user": "ana", "password": "s3cret-pass", "apiKey": "abcdef123456"}', '{"user": "ana", "password": "[REDACTED:secret_value]", "apiKey": "[REDACTED:secret_value]"}', "secret_value"],
+    miss: '{"total_tokens": 9100, "max_tokens": 4000, "token": "<your token>", "password": null, "secret": ""}',
+  },
+  {
+    name: "JSON assignment escaped inside a JSON string",
+    match: ['{"input": "{\\"client_secret\\": \\"zyx987wvu654\\"}"}', '{"input": "{\\"client_secret\\": \\"[REDACTED:secret_value]\\"}"}', "secret_value"],
+    miss: '{"input": "{\\"tokens\\": \\"zyx987wvu654\\"}"}',
+  },
+  {
+    name: "YAML assignment",
+    match: ["db:\n  password: correct-horse-9\n  - api_key: \"plain words here\"\n", "db:\n  password: [REDACTED:secret_value]\n  - api_key: \"[REDACTED:secret_value]\"\n", "secret_value"],
+    miss: "token: response\npassword: ${{ secrets.DB_PASSWORD }}\nsecret: config.db.secret\napi_key: process.env.KEY,\n  token = fetchToken(user)",
+  },
+  {
+    name: "AWS secret access key, labelled",
+    match: ["[default]\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n", "[default]\naws_secret_access_key = [REDACTED:secret_value]\n", "secret_value"],
+    miss: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY on its own is 40 characters with no label",
+  },
+];
+
+for (const { name, match: [input, expected, category], miss } of LATER_PATTERNS) {
+  test(`redacts a ${name}`, () => {
+    const result = redactText(input, {});
+    assert.equal(result.text, expected);
+    assert.ok(result.counts[category] >= 1, JSON.stringify(result.counts));
+    assert.deepEqual(Object.keys(result.counts), [category]);
+  });
+  test(`leaves a near miss of a ${name} alone`, () => {
+    const result = redactText(miss, {});
+    assert.equal(result.text, miss);
+    assert.deepEqual(result.counts, {});
+  });
+}
+
+test("a key an earlier rule redacts keeps its category inside an assignment", () => {
+  const result = redactText(`API_KEY=sk-${"a1B2c3D4e5F6g7H8i9J0"}`, {});
+  assert.equal(result.text, "API_KEY=[REDACTED:api_key]");
+  assert.deepEqual(result.counts, { api_key: 1 });
+});
+
+test("counts stay by category when several kinds appear together", () => {
+  const text = [
+    `sk_live_${"a".repeat(20)}`,
+    "https://hooks.slack.com/services/T1/B2/abcdefghijkl",
+    "mysql://root:toor-123@localhost/db",
+    "SECRET=abcdefghij",
+  ].join("\n");
+  assert.deepEqual(redactText(text, {}).counts, { api_key: 1, webhook: 1, url_password: 1, secret_value: 1 });
+});
+
+test("redaction stays linear on long runs of letters, digits, quotes and URL-like text", () => {
+  // A scheme pattern without a word boundary rescanned every run of letters
+  // from each position: 20K letters took 200 ms and a 7M-byte transcript hung.
+  const size = 1_000_000;
+  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`]) {
+    const started = Date.now();
+    redactText(text, {});
+    assert.ok(Date.now() - started < 2_000, `${text.slice(0, 12)}… took ${Date.now() - started} ms`);
+  }
 });

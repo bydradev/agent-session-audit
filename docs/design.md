@@ -164,10 +164,30 @@ packed or reported: the request text is the same with or without it.
 
 Before anything leaves the machine, `src/redact.mjs` replaces:
 
-- API keys and tokens: `sk-…`, `oc_sk_…`, GitHub `gh[pousr]_…`, AWS `AKIA…`,
-  Slack `xox…-…`, Google `AIza…`, JWTs (`eyJ…`), `Authorization: Bearer …`
-  headers and PEM private-key blocks;
-- the user's home directory in paths, with `$HOME`.
+- API keys and tokens (`api_key`): `sk-…`, `oc_sk_…`, GitHub `gh[pousr]_…`
+  and `github_pat_…`, AWS `AKIA…`, Slack `xox[baprs]-…`, Google `AIza…`,
+  Stripe `(sk|rk|pk)_(live|test)_…`, npm `npm_` plus 36 characters, and
+  Google OAuth `ya29.…`, `1//0…` and `GOCSPX-…`;
+- JWTs (`eyJ…`, `jwt`), `Authorization: Bearer …` headers (`bearer`) and PEM
+  private-key blocks (`private_key`);
+- Slack webhook URLs (`webhook`);
+- the password in `scheme://user:password@host` (`url_password`);
+- the value assigned to a name ending in PASSWORD, PASSWD, PASSPHRASE, SECRET,
+  TOKEN, API_KEY, ACCESS_KEY or PRIVATE_KEY (`secret_value`), in three forms:
+  env `NAME=value` (upper-case name, no spaces), JSON `"name": "value"` (also
+  escaped inside a JSON string) and YAML `name: value` at the start of a line,
+  plus the AWS credentials file's `aws_secret_access_key = …`. A value is kept
+  when it is shorter than 6 characters, a reference (`$…`, `${{ … }}`,
+  `process.env…`), a placeholder (`<…>`, `***`, `password`, `changeme`), or
+  looks like code (a call, a dotted name, a trailing `,` or `;`, or an
+  unquoted bare word in YAML). `name = value` is not matched: in a transcript
+  it is mostly code;
+- the user's home directory in paths, with `$HOME` (`home_dir`).
+
+The later rules (from `github_pat_` on) run after the earlier ones and skip
+text already redacted, so what the earlier rules produced is unchanged. Every
+pattern is linear in the text length (the URL scheme starts at a word
+boundary).
 
 It returns the text and a count per category. Only counts are reported; the
 removed values are never logged, stored in the report or written to disk.

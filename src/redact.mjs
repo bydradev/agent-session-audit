@@ -1,4 +1,4 @@
-export const CATEGORIES = ["api_key", "bearer", "private_key", "jwt", "home_dir"];
+export const CATEGORIES = ["api_key", "bearer", "private_key", "jwt", "home_dir", "webhook", "url_password", "secret_value"];
 
 const API_KEY_RULES = [
   [/oc_sk_[A-Za-z0-9_-]{8,}/g, "[REDACTED:api_key]"],
@@ -7,7 +7,73 @@ const API_KEY_RULES = [
   [/AKIA[0-9A-Z]{16}/g, "[REDACTED:api_key]"],
   [/xox[baprs]-[A-Za-z0-9-]{10,}/g, "[REDACTED:api_key]"],
   [/AIza[0-9A-Za-z_-]{30,}/g, "[REDACTED:api_key]"],
+  // The rules below were added later. They run after the ones above, so text
+  // those already redacted is unchanged.
+  // GitHub fine-grained personal access tokens.
+  [/github_pat_[A-Za-z0-9_]{36,}/g, "[REDACTED:api_key]"],
+  // Stripe secret, restricted and publishable keys, live and test.
+  [/(?<![A-Za-z0-9])(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/g, "[REDACTED:api_key]"],
+  // npm access tokens: npm_ and 36 letters or digits.
+  [/(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9_])/g, "[REDACTED:api_key]"],
+  // Google OAuth: access tokens, refresh tokens and client secrets.
+  [/(?<![A-Za-z0-9])ya29\.[A-Za-z0-9_-]{20,}/g, "[REDACTED:api_key]"],
+  [/(?<![A-Za-z0-9/:.])1\/\/0[A-Za-z0-9_-]{30,}/g, "[REDACTED:api_key]"],
+  [/(?<![A-Za-z0-9])GOCSPX-[A-Za-z0-9_-]{20,}/g, "[REDACTED:api_key]"],
 ];
+
+// A Slack incoming webhook URL is itself the credential.
+const SLACK_WEBHOOK = /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9_/-]{8,}/g;
+
+// scheme://user:password@host: only the password goes.
+// The scheme starts at a word boundary, so a long run of letters is scanned
+// once, not from every position in it.
+const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>]+:)([^\s/@'"<>]+)(@)/gi;
+
+// Names whose value is a secret: an identifier ending in one of these words
+// (PASSWORD, DB_PASSWORD, apiKey, GITHUB_TOKEN, aws_secret_access_key...).
+// "tokens", "max_tokens" and TOKEN_LIMIT do not end in one.
+const SECRET_WORDS = "password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key";
+// env: NAME=value, upper case, no spaces around "=" (export NAME=... too).
+const ENV_ASSIGNMENT = new RegExp(
+  `(?<![A-Za-z0-9_$.-])([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("[^"\\n]*"|'[^'\\n]*'|[^\\s'"\`;|&)]+)`,
+  "g",
+);
+// JSON: "name": "value", also as it appears escaped inside a JSON string.
+const JSON_ASSIGNMENT = new RegExp(
+  `((?<![A-Za-z0-9_])(\\\\?)"[A-Za-z0-9_.-]*(?:${SECRET_WORDS})\\2"\\s*:\\s*\\2")([^"\\\\\\n]+)(\\2")`,
+  "gi",
+);
+// YAML: at the start of a line, name: value. "name = value" is left out: in a
+// transcript it is far more often a line of code than a config file.
+const YAML_ASSIGNMENT = new RegExp(
+  `(^[ \\t]*(?:-[ \\t]+)?[A-Za-z0-9_.-]*(?:${SECRET_WORDS})[ \\t]*:[ \\t]*)("[^"\\n]*"|'[^'\\n]*'|[^\\s#'"][^\\n#]*?)([ \\t]*)$`,
+  "gim",
+);
+// The AWS credentials file's labelled secret key (INI, spaces around "=").
+const AWS_SECRET_LINE = /(^[ \t]*aws_secret_access_key[ \t]*=[ \t]*)([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/gim;
+const NOT_A_SECRET = new Set(["null", "none", "nil", "true", "false", "undefined", "required", "optional", "string"]);
+// Words that stand in for a secret in docs and examples (user:password@host).
+const PLACEHOLDERS = new Set(["password", "passwd", "pass", "pwd", "secret", "token", "changeme", "example", "redacted", "xxxxxx"]);
+
+// A value that only names or points at a secret, or is code, is left as it is.
+function isSecretValue(raw) {
+  const value = raw.replace(/^(["'])(.*)\1$/s, "$2").trim();
+  if (value.length < 6) return false;
+  if (NOT_A_SECRET.has(value.toLowerCase()) || PLACEHOLDERS.has(value.toLowerCase())) return false;
+  if (/^[$%]|^\{\{|^<.*>$|^\[REDACTED:|^(\*+|x+|X+|\.+)$/.test(value)) return false;
+  if (/[()]/.test(value)) return false;
+  if (/^(process\.env|os\.environ|env)\b/.test(value)) return false;
+  // A dotted identifier chain (config.db.password) is code, not a value.
+  if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(value)) return false;
+  if (/[,;]$/.test(value)) return false;
+  return true;
+}
+
+// Replace the value, keeping any quotes around it.
+function redactValue(raw) {
+  const quote = /^["']/.test(raw) && raw.endsWith(raw[0]) && raw.length >= 2 ? raw[0] : "";
+  return `${quote}[REDACTED:secret_value]${quote}`;
+}
 
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
 // A bare "bearer 1" is prose, not a token: the standalone form needs a
@@ -76,6 +142,40 @@ export function redactText(text, { homeDir } = {}) {
       return replacement;
     });
   }
+
+  out = out.replace(SLACK_WEBHOOK, () => {
+    bump(counts, "webhook");
+    return "[REDACTED:webhook]";
+  });
+
+  out = out.replace(URL_PASSWORD, (match, prefix, password, at) => {
+    if (/^[$%]|^\{\{|^\[REDACTED:|^\*+$/.test(password) || PLACEHOLDERS.has(password.toLowerCase())) return match;
+    bump(counts, "url_password");
+    return `${prefix}[REDACTED:url_password]${at}`;
+  });
+
+  out = out.replace(ENV_ASSIGNMENT, (match, name, value) => {
+    if (!isSecretValue(value)) return match;
+    bump(counts, "secret_value");
+    return `${name}${redactValue(value)}`;
+  });
+  out = out.replace(JSON_ASSIGNMENT, (match, prefix, _slash, value, suffix) => {
+    if (!isSecretValue(value)) return match;
+    bump(counts, "secret_value");
+    return `${prefix}[REDACTED:secret_value]${suffix}`;
+  });
+  out = out.replace(AWS_SECRET_LINE, (_match, prefix) => {
+    bump(counts, "secret_value");
+    return `${prefix}[REDACTED:secret_value]`;
+  });
+  out = out.replace(YAML_ASSIGNMENT, (match, prefix, value, trailing) => {
+    if (!isSecretValue(value)) return match;
+    // Unquoted, a bare word (`token: response`) is more often code than a
+    // secret; a value with a digit or a symbol is kept as a secret.
+    if (!/^["']/.test(value) && /^[A-Za-z_]+$/.test(value.trim())) return match;
+    bump(counts, "secret_value");
+    return `${prefix}${redactValue(value)}${trailing}`;
+  });
 
   return { text: out, counts };
 }

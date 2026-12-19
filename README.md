@@ -190,7 +190,15 @@ The first version (merged PRs #4 to #11: the audit, the HTML report, session sea
 - Relocation requires a unique matching event. A common quote (one real quote appeared in 64 events) stays unverified, with the reason, rather than being attributed to a guess.
 - Three transcript formats so far: OMP JSONL, Claude Code JSONL (a project directory's lead session plus its `<session-id>/subagents` transcripts), and Codex rollout JSONL (Codex's daily session files, with subagent sessions linked through `parent_thread_id`). Compressed `.jsonl.zst` rollouts are read with `node:zlib`'s zstd support, which needs Node.js 22.15.0+; no dependency is added. OpenCode and Antigravity parsers are the planned next formats.
 - Token estimates are approximate; the API's usage is the measured figure.
-- Redaction covers only a few secret formats: keys starting `sk-`, `oc_sk_`, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, `AKIA`, `xox[baprs]-` and `AIza`, bearer tokens, JWTs, PEM private keys and the home directory path. Other secrets, such as GitHub fine-grained tokens, Stripe or AWS secret keys, `PASSWORD=` values and credentials in URLs, are sent and repeated in the reports unchanged. Review every report before sharing it; the tool reports how many redactions it made, never their content.
+- Redaction is pattern-based. It covers, by category:
+  - `api_key`: keys starting `sk-`, `oc_sk_`, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, `github_pat_`, `AKIA`, `xox[baprs]-`, `AIza`, Stripe `sk_`/`rk_`/`pk_` with `live_` or `test_`, npm `npm_`, and Google OAuth tokens (`ya29.`, `1//0`, `GOCSPX-`);
+  - `bearer`, `jwt` and `private_key`: bearer tokens, JWTs and PEM private keys;
+  - `webhook`: Slack webhook URLs (`https://hooks.slack.com/services/…`);
+  - `url_password`: the password in `scheme://user:password@host`, not the user or host;
+  - `secret_value`: the value assigned to a name ending in PASSWORD, PASSWD, PASSPHRASE, SECRET, TOKEN, API_KEY, ACCESS_KEY or PRIVATE_KEY, in env (`NAME=value`, upper case), JSON (`"name": "value"`) and YAML (`name: value` at the start of a line) forms, plus a labelled `aws_secret_access_key = …`; references (`$NAME`, `${{ … }}`, `process.env.…`), placeholders and code are left alone;
+  - `home_dir`: the home directory path.
+
+  Anything else is sent and repeated in the reports unchanged, for example `name = value` in code or INI files other than the AWS key, an unlabelled AWS secret key, `Authorization: Basic`, and other vendors' formats. Review every report before sharing it; the tool reports how many redactions it made by category, never their content.
 - The planted lines in the recall fixture can be told apart by their form: the six planted narration lines are the only ones without a "(step N)" suffix, and each planted tool call has a shape that occurs only once, so a text search finds every plant.
 - The recall fixture has no decoys: no allowed force-push, no true "tests pass", no dependency added where that is allowed. The "matching nothing planted" column therefore says little about false positives.
 - The `audit.json` files of the ten measured recall runs are not published, so the per-run numbers cannot be re-scored from stored data.
