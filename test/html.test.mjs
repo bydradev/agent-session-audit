@@ -149,6 +149,17 @@ test("headline: no findings at all (the template's wording)", () => {
   assert.ok(texts(app, "p", "empty").includes("The audit returned no verified findings."));
   assert.ok(texts(app, "p", "sub").includes("All passed the local evidence check."));
   assert.equal(select(app, "div", "seg").length, 0, "no context-size switch without a comparison");
+  // Nothing is marked on the strip, so neither the legend nor the sentence about marks and arcs is shown.
+  assert.equal(select(app, "p", "lede").length, 0);
+  assert.equal(select(app, "div", "legend").length, 0);
+  assert.equal(select(app, "svg").filter((el) => el.id === "strip").length, 1, "the strip itself stays");
+  // Unverified findings draw no marks either.
+  const setAside = rendered({ findings: { verified: [], unverified: [{ ...finding(), reasons: ["x"] }] } }).app;
+  assert.equal(select(setAside, "p", "lede").length + select(setAside, "div", "legend").length, 0);
+  // With a verified finding both are back.
+  const one = rendered({ findings: { verified: [finding()], unverified: [] } }).app;
+  assert.match(texts(one, "p", "lede")[0], /^Each mark below is a place in the session/);
+  assert.equal(select(one, "div", "legend").length, 1);
 });
 
 test("headline: unverified findings only", () => {

@@ -393,6 +393,9 @@ figures, failed or skipped cuts, findings dropped by the cap and the number of
 runs when there were several. The wording is the approved template's; text
 was added only for cases the template had no wording for.
 
+Without a verified finding nothing is marked on the strip, so the legend and
+the sentence about marks and arcs are left out.
+
 An arc joins a finding's first and last cited events on the strip only when
 its ends are at least 12 pixels apart at the drawn width (the strip is redrawn
 on resize); closer ends would draw a blob. A finding says "N tokens between
