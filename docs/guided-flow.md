@@ -62,15 +62,15 @@ With no session arguments on a terminal, choosing your own session asks, for eac
 
 Only those rows are read (a progress line appears when that takes more than a second); a session over 256 MiB is not read and gets a rough size from its file size, marked `~`. An invalid answer is asked again with the valid ones, `q` ends without auditing (exit 0), and finding no sessions ends with a message saying what to try instead.
 
-`--search <cli,...|all>` answers the per-CLI questions from the command line. `all` means OMP, Claude Code and Codex; naming `opencode` or `antigravity` prints the same one line and searches the supported CLIs named (none named: it ends as when no sessions are found). On a terminal the rest is the same as the guided start (pick a session, then confirm or change its repository, base and head); without a terminal it still prints how many sessions each CLI has, but shows no session table, reads no transcript for a size estimate, and audits the newest session, as before.
+`--search <cli,...|all>` answers the per-CLI questions from the command line. `all` means OMP, Claude Code and Codex; naming `opencode` or `antigravity` prints the same one line and searches the supported CLIs named (none named: it ends as when no sessions are found). On a terminal the rest is the same as the guided start (pick a session, then confirm or change its repository, base and head); without a terminal it never picks a session: it prints how many sessions each CLI has, then lists every session found, newest first, with its date, CLI, repository, lead file path (the home directory shown as `~`) and how many subagent files it has, reads no transcript for a size estimate, audits nothing and exits 0. To audit one, name its files (the lead file, then any subagent files) with `--yes`, or with `--dry-run` first to see what would be sent. Finding no sessions exits 2.
 
 ## The request preview and the token line
 
-Before anything is sent the CLI shows the request (files, events, the reasoning effort, how many calls, rules, diff) and asks to continue; `--yes` skips that. Without a terminal nothing is asked, so the request is sent without a confirmation even without `--yes`.
+Before anything is sent the CLI shows the request (files, events, the reasoning effort, how many calls, rules, diff) and asks to continue; `--yes` skips that. Without a terminal nothing can be asked, so a real session is sent only with `--yes`: without it the run sends nothing, says to re-run with `--yes` (or `--dry-run` to see what would be sent) and exits 2, before any file is read. The invented demo and `--dry-run` need no `--yes`.
 
 The token line leads with the expected total across the planned calls (the whole session and each comparison cut, times `--runs`), then a rough figure if every call needs a repair call (input only; a guide, not a maximum, since a repair prompt's size depends on the quotes it checks), then the size of one request against the limit, then the upper bound if Savant answers without reviewing: up to 5 attempts per read, so up to five times the audit requests and their input tokens.
 
-After the run it prints the summary, then asks whether to open the HTML report in your browser and what to save. `--open` opens it without asking; `--html` writes the file and still asks whether to open it; `--format <md|json|both|none>`, `--out` and `--json` answer both questions without a prompt (the report is not opened). Without a terminal nothing is asked: with `--search` it audits the newest session it finds (see [Finding a session](#finding-a-session)), and it writes both reports unless a flag says otherwise.
+After the run it prints the summary, then asks whether to open the HTML report in your browser and what to save. `--open` opens it without asking; `--html` writes the file and still asks whether to open it; `--format <md|json|both|none>`, `--out` and `--json` answer both questions without a prompt (the report is not opened). Without a terminal nothing is asked: a real session needs `--yes`, `--search` only lists sessions (see [Finding a session](#finding-a-session)), and it writes both reports unless a flag says otherwise.
 
 ## The HTML report
 
@@ -82,16 +82,16 @@ The HTML, `audit.json` and `audit.md` contain redacted excerpts of the cited eve
 
 ## Scripts
 
-Every flag works without the guided start, and without a terminal nothing is asked:
+Every flag works without the guided start. Without a terminal nothing is asked, so a real session needs `--yes` (the demo and `--dry-run` do not):
 
 ```sh
 npx github:bydradev/agent-session-audit --demo quick
 npx github:bydradev/agent-session-audit \
   "$HOME/.omp/agent/sessions/<project>/<session>.jsonl" \
-  --repo . --base main --head HEAD --out audit-report
+  --repo . --base main --head HEAD --yes --out audit-report
 ```
 
-From a clone, `node bin/agent-session-audit.mjs` takes the same arguments. Without a terminal and without arguments it prints how to run it instead of waiting for input. A scripted run writes `audit.md` and `audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error, or a session Savant never reviewed).
+From a clone, `node bin/agent-session-audit.mjs` takes the same arguments. Without a terminal and without arguments it prints how to run it instead of waiting for input. A scripted run writes `audit.md` and `audit.json` and exits 0 (no verified findings), 1 (findings) or 2 (error, a real session without `--yes`, or a session Savant never reviewed).
 
 Add `--compare` for the 1M/200K comparison (largest cut first), `--runs N` to repeat every arm and merge the findings, `--dry-run` to parse and pack without calling Savant, `--keep-demo` to keep the generated demo files, `--quiet` for the one-line summary only, and `--help` for every flag. Colour is used only on a terminal and never when `NO_COLOR` is set.
 

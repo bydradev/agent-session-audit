@@ -459,7 +459,10 @@ person's own sessions. It checks `SUBQ_API_KEY` first, before the first
 menu (unless `--dry-run`), and without it stops with exit 2 and says how to
 set it (`export SUBQ_API_KEY=<your key>`, then run again). Without a terminal
 and without arguments it prints how to run it and exits 2 instead of waiting
-for input.
+for input. Without a terminal a real session is sent only with `--yes`:
+`runAudit` checks this before reading any file and otherwise stops with exit 2
+and nothing sent (`NO_TERMINAL_CONSENT`); the invented demo
+(`inventedSession`) and `--dry-run` are exempt.
 
 - Demo (`--demo quick|large`; on a terminal it still asks "Continue?" unless `--yes` is given, and whether to keep the demo files): `generateFixture` from
   `fixtures/recall/generate.mjs` (shipped in the package) writes the session,
@@ -491,8 +494,9 @@ for input.
   request without rules or diff, with a fit state (`fits`; `may not fit` within
   5% of the limit or when the file is over 256 MiB and only a rough ratio of
   its size is shown; `over`) and a mark over 1M tokens. Without a terminal
-  (`--search`) the newest session is audited, with no listing and no
-  transcript read for one; on a terminal `--search` runs the same
+  `--search` picks nothing: it lists every session found, newest first, with
+  its lead file path and subagent count, reads no transcript for a size,
+  audits nothing and exits 0 (auditing needs the files named); on a terminal `--search` runs the same
   own-session flow (`runOwnSession`) as the guided start, revisions included.
   A repository with no commits yet (unborn HEAD) counts as no repository for
   inference, and its working-tree diff is taken against the empty tree.

@@ -111,15 +111,17 @@ test("--search all searches the CLIs with a parser and says once which are not s
     // Once, after the list of what was found and before the session chosen.
     assert.equal(text.split(line).length - 1, 1);
     assert.ok(text.indexOf(line) > text.indexOf("Codex\n  1 session(s)"));
-    assert.ok(text.indexOf(line) < text.indexOf("Auditing the newest session"));
+    assert.ok(text.indexOf(line) < text.indexOf("Sessions found, newest first"));
     assert.doesNotMatch(text, /not yet supported|opencode|antigravity|database/);
     assert.deepEqual(found.entries.map((entry) => entry.source.id), ["omp", "claude", "codex"]);
     assert.match(text, /proj/);
-    // Without a terminal nothing is listed or parsed: the newest run is audited.
-    assert.match(text, /Auditing the newest session: .*proj/);
-    assert.equal(found.selected.length, 1);
-    assert.equal(found.selected[0].repository, "proj");
-    assert.equal(found.selected[0].children.length, 1);
+    // Without a terminal nothing is picked: every session is listed with its
+    // lead file and subagent count, and none is audited.
+    assert.doesNotMatch(text, /Auditing the newest session/);
+    assert.equal(found.reason, "listed");
+    assert.deepEqual(found.selected, []);
+    assert.deepEqual(found.inputs, []);
+    assert.match(text, /^  \d{4}-\d{2}-\d{2}  OMP  proj  ~\/\S+\.jsonl  \(\+1 subagent file\)$/m);
     // A Codex parent selected from search carries its parent_thread_id child.
     const codex = found.entries.find((entry) => entry.source.id === "codex");
     assert.equal(codex.runs.length, 1);
@@ -141,7 +143,8 @@ test("--search naming an unsupported CLI says so once and searches the supported
     const found = await searchSessions({ search: "antigravity,omp", homeDir: home, stdout: mixed });
     assert.equal(mixed.text.split(line).length - 1, 1);
     assert.deepEqual(found.entries.filter((entry) => entry.searched).map((entry) => entry.source.id), ["omp"]);
-    assert.match(mixed.text, /Auditing the newest session: .*proj/);
+    assert.match(mixed.text, /Sessions found, newest first:\n.*proj/);
+    assert.equal(found.reason, "listed");
     assert.doesNotMatch(mixed.text, /^(OpenCode|Antigravity)$/m);
 
     // Only supported CLIs named: no line.
@@ -367,7 +370,7 @@ test("without a terminal a finished audit writes both reports, as before", async
   try {
     process.chdir(cwd);
     const stdout = sink();
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl], {
       stdout,
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -417,7 +420,8 @@ test("an unsafe session id taken from a file name is never scanned and does not 
     const { searchSessions } = await import("../src/search.mjs");
     const { sessionChildren } = await import("../src/transcripts/index.mjs");
     const found = await searchSessions({ search: "omp", homeDir: home, maxContext: 4_000_000, stdout: sink() });
-    assert.equal(found.inputs.length, 1);
+    assert.equal(found.reason, "listed");
+    assert.equal(found.entries[0].runs.length, 2);
     assert.deepEqual(sessionChildren(join(project, "2026-01-01T00-00-00-000Z_...jsonl")), []);
     assert.deepEqual(sessionChildren(join(project, "my run_abc.jsonl")), []);
   } finally {

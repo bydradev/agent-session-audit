@@ -63,7 +63,7 @@ test("the per-read table is in audit.md and the HTML page, with two attempts aft
   const subq = await fakeSubq();
   try {
     const stderr = sink();
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, `--html=${join(out, "audit.html")}`], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, `--html=${join(out, "audit.html")}`], {
       stdout: sink(),
       stderr,
       env: { SUBQ_API_KEY: "test-key" },

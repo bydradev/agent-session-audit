@@ -567,13 +567,13 @@ test("the audit writes the HTML file only when asked", async () => {
     const htmlPath = path.join(out, "report.html");
     const io = () => ({ stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "test-key" } });
 
-    const plain = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], io());
+    const plain = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out], io());
     assert.equal(plain, 0);
     assert.equal(existsSync(htmlPath), false);
 
     const stdout = sink();
     const asked = await main(
-      [FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--html", htmlPath],
+      [FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--html", htmlPath],
       { ...io(), stdout },
     );
     assert.equal(asked, 0);
@@ -700,7 +700,7 @@ test("a script-closing payload in a cited event stays data, end to end", async (
   try {
     const session = hostileSession(dir);
     const htmlPath = path.join(dir, "report.html");
-    const code = await main([session, "--base-url", subq.baseUrl, "--out", dir, "--format", "json", "--html", htmlPath], {
+    const code = await main([session, "--yes", "--base-url", subq.baseUrl, "--out", dir, "--format", "json", "--html", htmlPath], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -754,7 +754,7 @@ test("a cited event is redacted in the HTML report like everything else", async 
   try {
     const session = hostileSession(dir);
     const htmlPath = path.join(dir, "report.html");
-    const code = await main([session, "--base-url", subq.baseUrl, "--out", dir, "--format", "none", "--html", htmlPath], {
+    const code = await main([session, "--yes", "--base-url", subq.baseUrl, "--out", dir, "--format", "none", "--html", htmlPath], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },

@@ -82,7 +82,7 @@ for (const [args, level, label] of [
     try {
       const stdout = sink();
       const stderr = sink();
-      const code = await main([FIXTURE, ...args, "--base-url", subq.baseUrl, "--out", out, `--html=${join(out, "audit.html")}`], {
+      const code = await main([FIXTURE, ...args, "--yes", "--base-url", subq.baseUrl, "--out", out, `--html=${join(out, "audit.html")}`], {
         stdout,
         stderr,
         env: KEY_ENV,
