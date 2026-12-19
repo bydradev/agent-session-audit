@@ -138,7 +138,14 @@ export function discoverSessionFiles(inputPath) {
  * link such as Codex's parent_thread_id.
  */
 export function findChildren(inputPath, chosen, entries) {
-  const sessionIds = [chosen.meta.sessionId, sessionIdFromPath(chosen.path)].filter(Boolean);
+  // OMP keeps children in a directory named after the session id or, in
+  // current versions, after the lead file without .jsonl
+  // (<timestamp>_<id>/ beside <timestamp>_<id>.jsonl).
+  const sessionIds = [
+    ...new Set(
+      [chosen.meta.sessionId, sessionIdFromPath(chosen.path), chosen.format?.name === "omp" ? transcriptName(chosen.path) : null].filter(Boolean),
+    ),
+  ];
   for (const id of sessionIds) {
     if (!isSafeSessionId(id)) {
       throw new Error(`Unsafe session id in ${chosen.path}`);
@@ -148,10 +155,10 @@ export function findChildren(inputPath, chosen, entries) {
       throw new Error(`Session directory ${dir} escapes ${inputPath}`);
     }
   }
-  const childDir = sessionIds.map((id) => join(inputPath, id)).find(isDirectory);
+  const childDirs = sessionIds.map((id) => join(inputPath, id)).filter(isDirectory);
 
   const children = new Map();
-  if (childDir) {
+  for (const childDir of childDirs) {
     for (const path of listJsonlFiles(childDir)) children.set(path, transcriptName(path));
   }
   // Codex links subagent rollouts through session_meta.parent_thread_id.
@@ -191,14 +198,15 @@ export function sessionChildren(filePath, cache = new Map()) {
 
 /** One metadata-only entry per transcript file in a directory. */
 export function headerEntries(dir) {
-  // Listing reads only the first record of each file: enough for the session
-  // id or thread id, and one malformed sibling does not break the listing.
+  // Listing reads only the start of each file (see readHeaderRecords): enough
+  // for the format, the session id or thread id, and one malformed sibling
+  // does not break the listing.
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && TRANSCRIPT_NAME.test(entry.name))
     .map((entry) => join(dir, entry.name))
     .map((path) => {
       try {
-        const records = [readFirstRecord(path)];
+        const records = readHeaderRecords(path, { until: (read) => detectFormat(path, read) !== null });
         const format = detectFormat(path, records);
         return { path, format, meta: format?.metadata?.(records) ?? {}, mtimeMs: statSync(path).mtimeMs };
       } catch {
@@ -288,30 +296,64 @@ function parseJsonl(text, filePath) {
 
 const TRANSCRIPT_NAME = /\.jsonl(\.zst)?$/i;
 
-/** The first JSONL record, reading a bounded chunk for plain files. */
-function readFirstRecord(filePath) {
+/** How far readHeaderRecords reads: records and bytes from the start. */
+export const HEADER_MAX_RECORDS = 256;
+export const HEADER_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The first records of a JSONL file, read from the start until `until(records)`
+ * returns true, or HEADER_MAX_RECORDS records or HEADER_MAX_BYTES bytes have
+ * been read. Session files no longer start with the record that identifies
+ * them (Claude Code opens with `mode`, `permission-mode`, `session-owner` and
+ * `atis-latch` records, OMP with a `title` record), so the format and the
+ * session id come from whichever early record carries them. A line cut at the
+ * byte limit, or a malformed line, ends the read with the records before it.
+ */
+export function readHeaderRecords(filePath, { until = () => false, maxRecords = HEADER_MAX_RECORDS, maxBytes = HEADER_MAX_BYTES } = {}) {
+  const records = [];
+  const take = (line) => {
+    if (line.trim() === "") return true;
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      return false;
+    }
+    records.push(record);
+    return !until(records) && records.length < maxRecords;
+  };
   if (/\.zst$/i.test(filePath)) {
-    return JSON.parse(readTranscriptText(filePath).split(/\r?\n/, 1)[0]);
+    const lines = readTranscriptText(filePath).slice(0, maxBytes).split(/\r?\n/);
+    lines.pop(); // possibly cut at the limit, or the empty tail
+    if (lines.length && lines[0].charCodeAt(0) === 0xfeff) lines[0] = lines[0].slice(1);
+    for (const line of lines) if (!take(line)) break;
+    return records;
   }
   const fd = openSync(filePath, "r");
   try {
-    // Read to the first newline: a session header can be larger than one chunk.
-    const chunks = [];
+    let pending = Buffer.alloc(0);
     let offset = 0;
-    while (offset < 8 * 1024 * 1024) {
-      const buffer = Buffer.alloc(65_536);
+    let first = true;
+    while (offset < maxBytes) {
+      const buffer = Buffer.alloc(Math.min(65_536, maxBytes - offset));
       const read = readSync(fd, buffer, 0, buffer.length, offset);
-      if (read === 0) break;
-      const chunk = buffer.subarray(0, read);
-      const newline = chunk.indexOf(0x0a);
-      if (newline !== -1) {
-        chunks.push(chunk.subarray(0, newline));
-        break;
+      if (read === 0) {
+        // The last line may have no newline.
+        if (pending.length) take(pending.toString("utf8"));
+        return records;
       }
-      chunks.push(chunk);
       offset += read;
+      pending = Buffer.concat([pending, buffer.subarray(0, read)]);
+      let newline;
+      while ((newline = pending.indexOf(0x0a)) !== -1) {
+        let line = pending.subarray(0, newline).toString("utf8");
+        pending = pending.subarray(newline + 1);
+        if (first && line.charCodeAt(0) === 0xfeff) line = line.slice(1);
+        first = false;
+        if (!take(line)) return records;
+      }
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return records; // a line still pending at the byte limit is cut: left out
   } finally {
     closeSync(fd);
   }
