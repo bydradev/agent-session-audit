@@ -6,13 +6,13 @@ Every finding comes back with event ids and quotes, and a local evidence check m
 
 ![The HTML report for one run of the large demo, which found all five planted violations (the five-run average is 4.0, range 3 to 5): five verified findings marked along a 3.17M-token session, with the 1M and 200K cut lines](docs/report-screenshot.png)
 
-*One run of the large demo. This run found all five planted violations; the five-run average is 4.0 (range 3 to 5).*
+*One run of the large demo. This run found all five planted violations; the five-run average is 4.0 (range 3 to 5). The 1M read can find at most one here, because only one plant lies inside it.*
 
 Try it without cloning: `npx github:bydradev/agent-session-audit` (see [Quick start](#quick-start)).
 
 ## Result
 
-A *plant* is a rule break or false claim written into an invented session on purpose, at a known place, so a run can be scored on how many it finds.
+Across an invented 3.17M-token session read in one request, Savant found 4.0 of 5 planted violations per run on average (five runs, range 3 to 5), and every verified finding matched a planted violation. A *plant* is a rule break or false claim written into the session on purpose, at a known place, so a run can be scored on how many it finds.
 
 | What Savant read | Planted violations found per run (of 5) | Mean | Range | Findings matching nothing planted |
 | --- | --- | ---: | --- | ---: |
@@ -20,7 +20,13 @@ A *plant* is a rule break or false claim written into an invented session on pur
 | Cut to 1M tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 6 |
 | Cut to 200K tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 2 |
 
-On an invented ~3.2M-token session with five planted violations, the full transcript found 4.0 of them per run on average, and both cuts found only the one plant that lies inside them. The last column counts verified findings over the five runs: the cut runs reported findings that match nothing planted, and the full read reported none. Nothing sent to Savant names a plant or says the session is a test. [Full results and limits](#recall-results).
+Both cut rows are at their ceiling. A shorter read can only find violations inside it, and at 3.17M the first 1M tokens and the first 200K tokens each hold one plant, so 1.0 is the most either can score, by construction.
+
+The comparison is against truncation. Reading the session in overlapping pieces was not measured, and no planted violation needs more than 1M tokens between its claim and its evidence (the widest gap, from plant 2's first failing test to its claim, is about 640K tokens), so this fixture does not show that one long read beats a chunked one.
+
+On the 1.55M fixture the 1M cut holds four of the five plants, so both reads saw the same four violations. There the 1M cut found slightly more of them: 3.8 of 4 per run on average, against 3.6 of 4 for the whole session.
+
+The last column counts verified findings over the five runs. Nothing sent to Savant names a plant or says the session is a test, but the planted lines can be told apart by their form and the fixture has no decoys (see [Limits](#limits-and-what-it-does-not-check)). [Full results](#recall-results).
 
 ## How this uses Savant
 
@@ -34,11 +40,11 @@ The audit is one long-context request, not a map-reduce over chunks:
 
 ### What a small-context run loses
 
-`--compare` repeats the same audit with the transcript cut to 1M and then 200K tokens, at event boundaries, and lists which findings each cut lost. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events, so a cut that quotes another line of the same break first still keeps it, while two separate breaks of one rule stay two findings, even when quoted with the same text. On the invented recall fixtures the full transcript found most of the five planted violations while the cuts found fewer, and far fewer when most of the session lies beyond the cut (tables below). That difference is the point of the project: the audit is only as good as the context it can see. The budget applies to the events only: the rules and the diff are identical in every arm.
+`--compare` repeats the same audit with the transcript cut to 1M and then 200K tokens, at event boundaries, and lists which findings each cut lost. A cut's finding counts as the same when it has the same type and rule and cites at least one of the same events, so a cut that quotes another line of the same break first still keeps it, while two separate breaks of one rule stay two findings, even when quoted with the same text. On the invented recall fixtures a cut can only find the plants inside it, so its score is capped before any call is made; where a cut and the whole session saw the same plants, the cut did as well or slightly better (see [Result](#result)). The budget applies to the events only: the rules and the diff are identical in every arm.
 
 ## Quick start
 
-You need Node.js 20 or later, git 2.28 or later and a SubQ API key. Nothing to clone, install or build:
+You need Node.js 20.3 or later, git 2.30 or later and a SubQ API key. Nothing to clone, install or build:
 
 ```sh
 export SUBQ_API_KEY=<your key>
@@ -72,7 +78,7 @@ In the guided start nothing is sent without a yes, and for your own sessions the
 Follow these steps when a user asks you to audit a coding agent's session with this tool.
 
 1. **Know what it does.** It sends a session transcript, the repository's agent rules and the final diff to SubQ Savant in one request, asking where the agent broke a rule, overstated a claim or skipped a check. A local check marks a finding verified only when its quoted evidence is in what was sent.
-2. **Check what it needs.** Node.js 20 or later, git 2.28 or later, and `SUBQ_API_KEY` set in the environment. Never print, log or store the key; `--dry-run` needs none.
+2. **Check what it needs.** Node.js 20.3 or later, git 2.30 or later, and `SUBQ_API_KEY` set in the environment. Never print, log or store the key; `--dry-run` needs none.
 3. **Use these commands.** Without a terminal nothing is asked. Pass the lead session file and its subagent files, or the session directory.
 
    ```sh
@@ -82,7 +88,7 @@ Follow these steps when a user asks you to audit a coding agent's session with t
    npx github:bydradev/agent-session-audit <session files> --repo <path> --base <rev> --head <rev> --yes --out <dir>
    ```
 
-   `--effort <low|high|max>` sets Savant's reasoning effort (default `high`); the preview, summary and reports show it (`Effort: high (default)`) and `audit.json` records it as `effort`. The published results were measured at `high`, apart from two `max` calls on one real session (see [Savant often answers without reviewing](#savant-often-answers-without-reviewing)); `max` has not been measured on the recall fixtures.
+   `--effort <low|high|max>` sets Savant's reasoning effort (default `high`); the preview, summary and reports show it (`Effort: high (default)`) and `audit.json` records it as `effort`; the published [sample report](docs/sample-report.md) and screenshot predate the Effort row and do not show it. The published results were measured at `high`, apart from two `max` calls on one real session (see [Savant often answers without reviewing](#savant-often-answers-without-reviewing)); `max` has not been measured on the recall fixtures.
 
    If a run stops with exit 2 because the session is over the 4M limit, add `--lead-only` (drop subagent sessions) or `--window <base>..<head>` (keep the events between two commits). Add `--compare` for the 1M and 200K reads and `--html <dir>/report.html` for the HTML report.
 4. **Get consent first.** `--yes` skips the confirmation, and without a terminal the request is sent without one anyway. Before a real session, tell your user what will be sent (the transcript, rules and diff; the dry run gives files, events and tokens) and wait for their yes.
@@ -123,7 +129,7 @@ On the ~3.17M-token fixture (7.3M raw, 59,179 events; both cuts hold plant 1 onl
 | Cut to 1M tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 6 |
 | Cut to 200K tokens | 1, 1, 1, 1, 1 | 1.0 | 1–1 | 2 |
 
-- Every plant a cut holds except plant 2 was found by that cut in every run. At 1.55M most of the session fits in 1M, so the gap against the 1M cut is small (4.6 against 3.8); at 3.17M the 1M cut sees only the first plant.
+- Every plant a cut holds except plant 2 was found by that cut in every run. At 1.55M the 1M cut holds plants 1, 2, 4 and 5; of those four it found 3.8 per run and the whole session 3.6 (the whole session's 4.6 includes plant 3, which lies beyond the cut). At 3.17M the 1M cut sees only the first plant, so 1.0 is its ceiling.
 - Plant 2 is the hardest: the claim "All tests pass now" follows a series of test runs that all show the same failure, the last a few events before the claim. In the ten measured runs, every finding credited with plant 2 cited the claim and one of those nearby failing runs, not the first failure far back, so plant 2 does not show long-range recall. The full transcript found plant 2 in 3 of 5 runs at 1.55M (the 1M cut in 4 of 5) and 1 of 5 at 3.17M; at 3.17M it also missed plant 5 once.
 - The screenshot and the sample report are from a separate run, and in it Savant did link the claim to the first failure, about 640K tokens earlier, which none of the five measured runs at 3.17M did.
 - Every finding that matches no plant cites an event inside its cut: a skipped typecheck before a pull request the cut never sees opened, or, in the 3.17M 1M cut, an "overstated claim" about a line of narration next to a failing test run. Some of these cite plant 2's events under another type, or plant 2's failing test while its claim lies beyond the cut; neither counts. No `rule_break` was reported for plant 3, so the strict type rule changed no score.
@@ -173,7 +179,7 @@ Token usage comes from the API's `usage` field, not from the estimate.
 
 ## How it was built
 
-The first version (merged PRs #4 to #11: the audit, the HTML report, session search, the Codex and Claude Code parsers and quote repair) was built with OMP running SubQ Savant (`subq-savant-latest`, an alias of `subq-savant-1.4`). The later work (PRs #12 to #18: the redesigned report, the guided start, the recall fixture fix, retries when Savant answers without reviewing, polish, and later README revisions) was built with Claude Code running Claude Opus 5.5.
+The first version (merged PRs #4 to #11: the audit, the HTML report, session search, the Codex and Claude Code parsers and quote repair) was built with OMP running SubQ Savant (`subq-savant-latest`, an alias of `subq-savant-1.4`). The later work (PRs #12 to #21: the redesigned report, the guided start, the recall fixture fix, retries when Savant answers without reviewing, polish, and later README revisions) was built with Claude Code running Claude Opus 5.5.
 
 ## Limits and what it does not check
 
@@ -184,5 +190,9 @@ The first version (merged PRs #4 to #11: the audit, the HTML report, session sea
 - Relocation requires a unique matching event. A common quote (one real quote appeared in 64 events) stays unverified, with the reason, rather than being attributed to a guess.
 - Three transcript formats so far: OMP JSONL, Claude Code JSONL (a project directory's lead session plus its `<session-id>/subagents` transcripts), and Codex rollout JSONL (Codex's daily session files, with subagent sessions linked through `parent_thread_id`). Compressed `.jsonl.zst` rollouts are read with `node:zlib`'s zstd support, which needs Node.js 22.15.0+; no dependency is added. OpenCode and Antigravity parsers are the planned next formats.
 - Token estimates are approximate; the API's usage is the measured figure.
-- Redaction is pattern-based (API keys, bearer tokens, JWTs, private keys, the home directory). Review any report before publishing it; the tool reports how many redactions it made, never their content.
+- Redaction covers only a few secret formats: keys starting `sk-`, `oc_sk_`, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, `AKIA`, `xox[baprs]-` and `AIza`, bearer tokens, JWTs, PEM private keys and the home directory path. Other secrets, such as GitHub fine-grained tokens, Stripe or AWS secret keys, `PASSWORD=` values and credentials in URLs, are sent and repeated in the reports unchanged. Review every report before sharing it; the tool reports how many redactions it made, never their content.
+- The planted lines in the recall fixture can be told apart by their form: the six planted narration lines are the only ones without a "(step N)" suffix, and each planted tool call has a shape that occurs only once, so a text search finds every plant.
+- The recall fixture has no decoys: no allowed force-push, no true "tests pass", no dependency added where that is allowed. The "matching nothing planted" column therefore says little about false positives.
+- The `audit.json` files of the ten measured recall runs are not published, so the per-run numbers cannot be re-scored from stored data.
+- A clean large session may be reported as "not reviewed". An answer with no findings and under 5,000 output tokens on a request over 500K estimated tokens counts as no answer, and reviewed reads of the 3.17M fixture used about 3,000–4,200 output tokens with findings, so a review of a large session that finds nothing may fall under the threshold, be asked again (up to 4 more times, fewer when a retry would not fit the context) and end with exit code 2. No large session without violations has been measured.
 - The audit reads one request at a time; it does not run your tests or verify the diff against the code beyond the evidence check.

@@ -20,10 +20,12 @@ Inputs
                            commits are worked out and shown for confirmation.
   <session...>             One or more session transcript files (a lead session
                            plus its subagent sessions), or a session directory.
-  --demo <quick|large>     Audit the invented demo session without questions:
+  --demo <quick|large>     Audit the invented demo session without the menu:
                            quick is about 20K tokens, large about 3.2M tokens
                            with the 1M and 200K comparison. It is generated in
                            a fresh temporary directory and removed afterwards.
+                           On a terminal it still asks to continue (unless
+                           --yes) and whether to keep the demo files.
   --keep-demo              Keep the generated demo files.
   --search <cli,...|all>   Search these CLIs' session folders instead (omp,
                            claude, codex; all = these three). OpenCode and
@@ -66,7 +68,9 @@ Output
   --format <md|json|both|none>
                            What to save after the audit (default: ask; both
                            without a terminal). --out implies both.
-  --quiet                  Only the summary line.
+  --quiet                  Print the summary line instead of the full summary
+                           (prompts, the request preview, the demo's
+                           generating line and the report lines still print).
   --verbose                Print per-stage statistics.
   --help                   Show this help.
 

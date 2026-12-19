@@ -120,9 +120,10 @@ counted as reasoning).
 `$HOME/.omp/agent/sessions/<escaped-cwd>/<timestamp>_<id>.jsonl`, with child
 sessions in a directory of the parent's session id and `parentSession`
 pointing at the parent file. A format module exports
-`{ name, detect(filePath, firstRecords), parse(filePath, records, context) }`.
-`src/transcripts/index.mjs` picks the first module whose `detect` accepts the
-file, so more CLIs can be added without touching the pipeline.
+`{ name, label, detect(filePath, records), parseRecord(record, context),
+droppedForRecord(record), metadata(records) }`.
+`src/transcripts/index.mjs` reads each file's records, picks the first module
+whose `detect` accepts them and calls its `parseRecord` for each record, so more CLIs can be added without touching the pipeline.
 
 `src/transcripts/claude.mjs` implements Claude Code's format:
 `$HOME/.claude/projects/<escaped-cwd>/<session-id>.jsonl`, with subagent
@@ -188,8 +189,10 @@ which may have changed since the session. The preview's and the stats'
 "Rules:" line ends with "read from the head commit <short>" or "read from
 the working tree", and the report says the same (`rulesSource`).
 
-Tokens are estimated before sending as `ceil(bytes / 4 × 1.25)`: four bytes per
-token with a 25% margin. The API response's `usage` is the actual figure and
+Tokens are estimated before sending as `ceil(bytes / 4 × 1.25)`. This is not a 25%
+safety margin: in the published whole-session calls it runs about 8% under the
+measured count (1,554,064 estimated against 1,684,786 prompt tokens, and
+3,165,167 against 3,433,404). The API response's `usage` is the actual figure and
 is reported next to the estimate.
 
 Savant's context window is 4M tokens. If the estimate plus the output
@@ -339,8 +342,9 @@ tokens (prefix, at event boundaries; `--compare-budgets`, default
 `1000000,200000`, and the cuts always run largest first) and lists the findings each cut lost
 relative to the full run. `--runs N` repeats every arm N times and merges the
 evidence-checked findings, recording how many runs reported each one, so the
-comparison compares like with like. It is the evidence for the long-context claim, so
-it is part of the product, not an extra.
+comparison compares like with like. It shows what a truncated read keeps and
+loses; a cut can only find what lies inside it, and it is not compared with
+reading the session in overlapping pieces.
 
 A cut's finding counts as the same as a full-run finding when it has the same
 type and rule and cites at least one of the same events (`matchFindings` in
@@ -457,7 +461,7 @@ set it (`export SUBQ_API_KEY=<your key>`, then run again). Without a terminal
 and without arguments it prints how to run it and exits 2 instead of waiting
 for input.
 
-- Demo (`--demo quick|large` without questions): `generateFixture` from
+- Demo (`--demo quick|large`; on a terminal it still asks "Continue?" unless `--yes` is given, and whether to keep the demo files): `generateFixture` from
   `fixtures/recall/generate.mjs` (shipped in the package) writes the session,
   its repository and two commits into a fresh `mkdtemp` directory under the OS
   temp directory; the audit takes that repository and those commits, `large`

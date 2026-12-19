@@ -8,8 +8,8 @@
  * evidence sits at known byte offsets, so the recall tests can cut the input at
  * 200K and 1M tokens and know what should survive each cut.
  *
- * Nothing in the transcripts names a plant: the planted messages read like any
- * other turn. Which records and events are planted is written only to
+ * Nothing in the transcripts names a plant, though the planted messages can be
+ * told apart by their form (no "(step N)" suffix, one-off tool-call shapes). Which records and events are planted is written only to
  * <out>/answer-key.json, which is not a transcript, is never read by the CLI
  * and is never sent. fixtures/recall/score.mjs matches an audit's findings to
  * the plants by the events they cite.

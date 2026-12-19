@@ -16,7 +16,7 @@
     "fixtures/recall/generate.mjs"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.3"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
