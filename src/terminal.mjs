@@ -115,7 +115,10 @@ export function stepLabel(step) {
       : step.arm === null || step.arm === undefined
         ? "Reading the whole session"
         : `Reading the first ${shortTokens(step.arm)}`;
-  return step.runs > 1 ? `${base} (run ${step.run} of ${step.runs})` : base;
+  const notes = [];
+  if (step.runs > 1) notes.push(`run ${step.run} of ${step.runs}`);
+  if (step.kind !== "repair" && step.attempt > 1) notes.push(`attempt ${step.attempt} of ${step.attempts}`);
+  return notes.length ? `${base} (${notes.join(", ")})` : base;
 }
 
 function findingsText(event) {
@@ -153,8 +156,9 @@ export const PROGRESS_HEADER = "  Savant calls (sizes: one request, estimated)";
  * with no cursor movement, so logs stay readable.
  *
  * Returns a function taking the events audit.mjs emits:
- *   { phase: "start" | "done" | "fail" | "skip", kind, arm, run, runs,
- *     estimate, findings, unverified, toRepair, repaired, reason, error }
+ *   { phase: "start" | "done" | "fail" | "skip" | "retry" | "unreviewed" | "wait",
+ *     kind, arm, run, runs, attempt, attempts, estimate, findings, unverified,
+ *     toRepair, repaired, completionTokens, seconds, reason, error }
  */
 export function createProgress({
   stdout,
@@ -205,6 +209,14 @@ export function createProgress({
       }
       return;
     }
+    if (event.phase === "wait") {
+      // Pacing: the request waits so the run stays under SubQ's input tokens
+      // per minute. The call's line keeps ticking afterwards.
+      const replace = live && current ? `\r${ESC}2K` : "";
+      stdout.write(`${replace}${line(step, style.yellow(`waiting ${event.seconds}s`), style.dim("to stay under SubQ's 5M input tokens a minute"))}\n`);
+      if (live && current) render();
+      return;
+    }
     if (event.phase === "skip") {
       // A call can be skipped after its start was shown (the repair prompt
       // turned out too large): replace the ticking line.
@@ -219,6 +231,15 @@ export function createProgress({
     stopTimer();
     current = null;
     const prefix = live ? `\r${ESC}2K` : "";
+    if (event.phase === "retry" || event.phase === "unreviewed") {
+      const tokens = typeof event.completionTokens === "number" ? `${formatNumber(event.completionTokens)} output tokens` : "few output tokens";
+      const tail =
+        event.phase === "retry"
+          ? `attempt ${event.attempt} of ${event.attempts} answered at once (empty, ${tokens}); asking again, attempt ${event.attempt + 1} of ${event.attempts}`
+          : `attempt ${event.attempt} of ${event.attempts} answered at once too (${tokens}); not reviewed`;
+      stdout.write(`${prefix}${line(step, style.yellow(`answered in ${elapsed}`), tail)}\n`);
+      return;
+    }
     if (event.phase === "done") {
       stdout.write(`${prefix}${line(step, style.green(`done in ${elapsed}`), findingsText(event))}\n`);
     } else if (event.phase === "fail") {

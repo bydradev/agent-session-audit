@@ -128,6 +128,42 @@ export function collectRules(repoPath) {
 }
 
 /**
+ * Collect the agent rule files as they were at a commit: the same filter as
+ * `collectRules`, listed with `git ls-tree` and read with `git show`. Paths
+ * are relative to `repoPath` (a subdirectory lists only its own part of the
+ * tree). Symlinks and submodules are left out, as the working-tree walk
+ * leaves out anything that is not a regular file.
+ *
+ * @param {string} repoPath
+ * @param {string} rev the head commit
+ * @returns {Promise<{ files: { path: string, text: string }[], bytes: number,
+ *   source: { kind: "commit", rev: string, short: string } }>}
+ */
+export async function collectRulesAtCommit(repoPath, rev) {
+  const sha = (await runGit(repoPath, ['rev-parse', '--verify', '--end-of-options', `${rev}^{commit}`])).trim();
+  const listing = await runGit(repoPath, ['ls-tree', '-r', '-z', sha]);
+  const paths = [];
+  for (const entry of listing.split('\0')) {
+    if (!entry) continue;
+    const tab = entry.indexOf('\t');
+    const [mode, type] = entry.slice(0, tab).split(' ');
+    const relativePath = entry.slice(tab + 1);
+    if (type !== 'blob' || mode === '120000') continue;
+    if (relativePath.split('/').some((segment) => SKIPPED_DIRS.has(segment))) continue;
+    if (isRuleFile(relativePath)) paths.push(relativePath);
+  }
+  paths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  let bytes = 0;
+  const files = [];
+  for (const relativePath of paths) {
+    const text = await runGit(repoPath, ['show', `${sha}:./${relativePath}`]);
+    bytes += Buffer.byteLength(text, 'utf8');
+    files.push({ path: relativePath, text });
+  }
+  return { files, bytes, source: { kind: 'commit', rev: sha, short: sha.slice(0, 7) } };
+}
+
+/**
  * Collect the final diff, the changed file paths and the commit log.
  *
  * With `base` and `head`: three-dot semantics (`git diff base...head`), files

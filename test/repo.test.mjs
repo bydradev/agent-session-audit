@@ -4,10 +4,12 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { main } from '../src/cli.mjs';
 
 import {
   collectDiff,
   collectRules,
+  collectRulesAtCommit,
   commitTimes,
   filterEventsByWindow,
   readPrText,
@@ -277,5 +279,60 @@ test('resolveWindow throws naming the gh command when gh fails', async () => {
       resolveWindow({ repoPath: binDir, pr: 7 }),
       /gh pr view 7 --json baseRefOid,headRefOid,title,body failed: no pull requests found/,
     );
+  });
+});
+
+test('collectRulesAtCommit reads the rules as they were at head, not as edited since', async () => {
+  await withRepo(async (repo) => {
+    writeFile(repo, 'AGENTS.md', '# rules at head\n');
+    writeFile(repo, '.agents/skills/review/SKILL.md', '# skill at head\n');
+    writeFile(repo, 'node_modules/pkg/AGENTS.md', '# ignored\n');
+    writeFile(repo, 'docs/notes.md', 'not a rule\n');
+    const head = commit(repo, 'head');
+    // Changed, added and removed after head: none of it counts.
+    writeFile(repo, 'AGENTS.md', '# rules edited later\n');
+    writeFile(repo, 'packages/app/CLAUDE.md', '# added later\n');
+    rmSync(join(repo, '.agents'), { recursive: true });
+    commit(repo, 'later');
+
+    const atHead = await collectRulesAtCommit(repo, head);
+    assert.deepEqual(atHead.files, [
+      { path: '.agents/skills/review/SKILL.md', text: '# skill at head\n' },
+      { path: 'AGENTS.md', text: '# rules at head\n' },
+    ]);
+    assert.equal(atHead.bytes, Buffer.byteLength('# skill at head\n# rules at head\n'));
+    assert.equal(atHead.source.kind, 'commit');
+    assert.match(atHead.source.rev, /^[0-9a-f]{40}$/);
+    assert.equal(atHead.source.short, atHead.source.rev.slice(0, 7));
+    assert.ok(atHead.source.rev.startsWith(head));
+
+    // A subdirectory reads its own part of the tree, paths relative to it.
+    writeFile(repo, 'packages/app/AGENTS.md', '# app rules\n');
+    const appHead = commit(repo, 'app');
+    const sub = await collectRulesAtCommit(join(repo, 'packages/app'), appHead);
+    assert.deepEqual(sub.files.map((file) => file.path), ['AGENTS.md', 'CLAUDE.md']);
+  });
+});
+
+test('the audit reads rules at --head and says so; without a head, the working tree', { timeout: 30_000 }, async () => {
+  await withRepo(async (repo) => {
+    writeFile(repo, 'AGENTS.md', '# rule at head: run the tests\n');
+    writeFile(repo, 'src/a.js', 'one\n');
+    const base = commit(repo, 'base');
+    writeFile(repo, 'src/a.js', 'two\n');
+    const head = commit(repo, 'head');
+    writeFile(repo, 'AGENTS.md', '# rule edited after the session\n');
+
+    const session = new URL('./fixtures/omp/normal.jsonl', import.meta.url).pathname;
+    const out = [];
+    const write = (chunk) => out.push(chunk);
+    const dry = (extra) => main([session, '--repo', repo, '--dry-run', ...extra], {
+      stdout: { write }, stderr: { write }, env: {},
+    });
+    assert.equal(await dry(['--base', base, '--head', head]), 0);
+    assert.match(out.join(''), new RegExp(`Rules: [\\d,]+ bytes from 1 file, read from the head commit ${head.slice(0, 7)}`));
+    out.length = 0;
+    assert.equal(await dry([]), 0);
+    assert.match(out.join(''), /Rules: [\d,]+ bytes from 1 file, read from the working tree/);
   });
 });

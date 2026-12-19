@@ -416,7 +416,7 @@ async function fakeSubq() {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write(`data: ${JSON.stringify({ id: "resp_1", model: "subq-savant-1.4", choices: [{ delta: { content } }] })}\n\n`);
       response.write(
-        `data: ${JSON.stringify({ id: "resp_1", choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } })}\n\n`,
+        `data: ${JSON.stringify({ id: "resp_1", choices: [], usage: { prompt_tokens: 10, completion_tokens: 1500, total_tokens: 1510 } })}\n\n`,
       );
       response.end("data: [DONE]\n\n");
     });
@@ -509,7 +509,7 @@ async function fakeSubqWith(findings) {
       const content = JSON.stringify({ findings });
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write(`data: ${JSON.stringify({ id: "resp_1", model: "subq-savant-1.4", choices: [{ delta: { content } }] })}\n\n`);
-      response.write(`data: ${JSON.stringify({ id: "resp_1", choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } })}\n\n`);
+      response.write(`data: ${JSON.stringify({ id: "resp_1", choices: [], usage: { prompt_tokens: 10, completion_tokens: findings.length ? 2 : 1500, total_tokens: findings.length ? 12 : 1510 } })}\n\n`);
       response.end("data: [DONE]\n\n");
     });
   });

@@ -106,15 +106,17 @@ export function citedEvents(findingLists, events = [], offsetOf = () => null) {
   const cited = {};
   for (const finding of findingLists.flat()) {
     for (const item of finding?.evidence ?? []) {
-      const id = item?.event_id;
-      if (item?.source || typeof id !== "string" || cited[id] || !byId.has(id)) continue;
-      const event = byId.get(id);
-      cited[id] = {
-        offset: offsetOf(id),
-        role: eventRole(event),
-        ...(event.tool ? { tool: event.tool } : {}),
-        text: event.text ?? "",
-      };
+      // A quote found in the cited command's output names that event too.
+      for (const id of [item?.event_id, item?.found_in_output]) {
+        if (item?.source || typeof id !== "string" || cited[id] || !byId.has(id)) continue;
+        const event = byId.get(id);
+        cited[id] = {
+          offset: offsetOf(id),
+          role: eventRole(event),
+          ...(event.tool ? { tool: event.tool } : {}),
+          text: event.text ?? "",
+        };
+      }
     }
   }
   return Object.fromEntries(Object.keys(cited).sort().map((id) => [id, cited[id]]));
@@ -133,7 +135,24 @@ function withUniqueKeys(findings, taken = []) {
 
 function evidenceLine(item) {
   const where = item.source === "diff" ? " (in the diff)" : item.source === "rules" ? " (in the rules)" : item.source === "pr" ? " (in the PR text)" : "";
-  return `- \`${item.event_id}\`${where}${item.relocated_from ? ` (relocated from \`${item.relocated_from}\`)` : ""}${item.repaired_from ? ` (repaired from \`${item.repaired_from}\`)` : ""}: ${String(item.quote).replace(/\s+/g, " ").trim()}`;
+  const output = item.found_in_output ? ` (found in the command's output, \`${item.found_in_output}\`)` : "";
+  return `- \`${item.event_id}\`${where}${output}${item.relocated_from ? ` (relocated from \`${item.relocated_from}\`)` : ""}${item.repaired_from ? ` (repaired from \`${item.repaired_from}\`)` : ""}: ${String(item.quote).replace(/\s+/g, " ").trim()}`;
+}
+
+const NOT_REVIEWED = "Savant returned without reviewing the session";
+
+/** "Whole session: reviewed, 2 attempts (1 answered at once), 1 repair call". */
+function readSummary(read) {
+  const atOnce = read.attempts.filter((attempt) => attempt.answeredAtOnce).length;
+  const attempts = `${nf.format(read.attempts.length)} attempt${read.attempts.length === 1 ? "" : "s"}${atOnce ? ` (${nf.format(atOnce)} answered at once)` : ""}`;
+  const repairs = read.repairCalls ? `, ${nf.format(read.repairCalls)} repair call${read.repairCalls === 1 ? "" : "s"}` : "";
+  return `${escapeCell(read.label)}: ${read.reviewed ? "reviewed" : "not reviewed"}, ${attempts}${repairs}`;
+}
+
+/** Where the rule files were read: the head commit or the working tree. */
+export function rulesSourceText(source) {
+  if (source?.kind === "commit") return `head commit ${source.short}`;
+  return "working tree";
 }
 
 /**
@@ -203,6 +222,8 @@ export function buildReport(input) {
   if (input.totalUsage) {
     lines.push(`| All calls, measured | ${usageText(input.totalUsage)} |`);
   }
+  if (input.reads?.length) lines.push(`| Reads | ${input.reads.map(readSummary).join("; ")} |`);
+  if (input.rulesSource) lines.push(`| Rules read from | ${rulesSourceText(input.rulesSource)} |`);
   lines.push(`| Time | ${((input.durationMs ?? 0) / 1000).toFixed(1)} s |`);
   lines.push(`| Cost | $${(input.costUSD ?? 0).toFixed(2)} (SubQ list price; free at the time of writing) |`);
   if (input.narrowing) {
@@ -241,7 +262,12 @@ export function buildReport(input) {
   lines.push("");
 
   lines.push("## Verified findings", "");
-  if (verified.length === 0) {
+  if (input.reviewed === false) {
+    lines.push(
+      `**${NOT_REVIEWED}.** Every attempt answered at once, with an empty list in under ${nf.format(1000)} output tokens, so this is not a verdict on the session. Running the audit again may work.`,
+      "",
+    );
+  } else if (verified.length === 0) {
     lines.push("No verified findings.", "");
   } else {
     verified.forEach((finding, index) => {
@@ -285,7 +311,9 @@ export function buildReport(input) {
     }
     lines.push("");
     for (const cut of input.comparison) {
-      if (cut.error) {
+      if (cut.notRun || cut.notReviewed) {
+        lines.push(`- ${nf.format(cut.budget)}: ${cut.error}`);
+      } else if (cut.error) {
         lines.push(`- ${nf.format(cut.budget)}: the cut run failed: ${cut.error}`);
       } else if (cut.skipped) {
         lines.push(`- ${nf.format(cut.budget)}: skipped, the whole transcript is ${nf.format(cut.estimate ?? 0)} estimated tokens`);
@@ -343,12 +371,17 @@ export function buildReport(input) {
       maxFindings: input.maxFindings ?? null,
       runs: input.runs ?? 1,
       findingsDropped: input.findingsDropped ?? 0,
+      reviewed: input.reviewed ?? true,
+      reads: input.reads ?? [],
+      rulesSource: input.rulesSource ?? null,
       findings: { verified, unverified },
       events,
       comparison: (input.comparison ?? []).map((cut, index) => ({
         budget: cut.budget,
         skipped: cut.skipped ?? null,
         error: cut.error ?? null,
+        ...(cut.notReviewed ? { notReviewed: true } : {}),
+        ...(cut.notRun ? { notRun: true } : {}),
         estimate: cut.estimate ?? null,
         includedEvents: cut.includedEvents ?? null,
         droppedEvents: cut.droppedEvents ?? null,

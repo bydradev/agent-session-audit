@@ -19,6 +19,9 @@ const TYPE_ORDER = ["rule_break", "overstated_claim", "skipped_check"];
 const SEVERITY_ORDER = ["blocking", "major", "minor"];
 const MAX_LISTED = 10;
 
+/** Said instead of any findings count when no attempt was reviewed. */
+export const NOT_REVIEWED = "Savant returned without reviewing the session";
+
 // Mirrors formatEvent in src/pack.mjs: "[E000123] role/tool: text".
 function eventLine(event) {
   const label = event.tool ? `${event.role ?? "event"}/${event.tool}` : (event.role ?? "event");
@@ -115,12 +118,13 @@ function orderedTypes(counts) {
 }
 
 /** The one-line summary (--quiet prints only this). Both token figures labelled. */
-export function oneLineSummary({ verified, unverified, estimate, usage, costUSD = 0, durationMs = 0 }) {
+export function oneLineSummary({ verified, unverified, estimate, usage, costUSD = 0, durationMs = 0, reviewed = true }) {
   const counts = typeCounts(verified);
   const parts = orderedTypes(counts).map((type) => `${counts[type]} ${type}`);
   const measured = measuredTokens(usage);
+  const result = !reviewed ? NOT_REVIEWED : parts.length ? parts.join(", ") : "no verified findings";
   return (
-    `${parts.length ? parts.join(", ") : "no verified findings"}` +
+    result +
     `; ${TOKEN_LABELS.request}: ${formatNumber(estimate)} tokens` +
     `; ${TOKEN_LABELS.measured}: ${measured ? `${formatNumber(measured)} tokens` : "not reported"}` +
     `; $${costUSD.toFixed(2)}; ${(durationMs / 1000).toFixed(1)} s; ${unverified.length} unverified`
@@ -149,6 +153,8 @@ export function summaryText({
   durationMs = 0,
   stream,
   env = process.env,
+  reviewed = true,
+  attempts,
 }) {
   const style = createStyle(stream, env);
   const out = [];
@@ -158,7 +164,12 @@ export function summaryText({
     ? `${verified.length} verified finding${verified.length === 1 ? "" : "s"} (${types.map((type) => `${counts[type]} ${type}`).join(", ")})`
     : "no verified findings";
   out.push("");
-  out.push(`  ${style.bold("Result")}   ${headline}, ${unverified.length} unverified`);
+  if (!reviewed) {
+    const tried = attempts ? ` (${attempts} attempt${attempts === 1 ? "" : "s"}, each answered at once)` : "";
+    out.push(`  ${style.bold("Result")}   ${style.yellow(NOT_REVIEWED)}${tried}`);
+  } else {
+    out.push(`  ${style.bold("Result")}   ${headline}, ${unverified.length} unverified`);
+  }
 
   if (types.length) {
     out.push("");
@@ -179,11 +190,13 @@ export function summaryText({
 
   if (comparison.length) {
     const rows = [
-      { label: "Whole session", tokens: packed?.estimate, count: verified.length, note: "" },
+      { label: "Whole session", tokens: packed?.estimate, count: verified.length, note: reviewed ? "" : "not reviewed" },
       ...[...comparison]
         .sort((a, b) => b.budget - a.budget)
         .map((cut) => {
           const label = `First ${shortTokens(cut.budget)}`;
+          if (cut.notRun) return { label, tokens: cut.budget, count: 0, note: "not run" };
+          if (cut.notReviewed) return { label, tokens: cut.estimate ?? cut.budget, count: 0, note: "not reviewed: every attempt answered at once" };
           if (cut.error) return { label, tokens: cut.budget, count: 0, note: "call failed" };
           // A skipped cut would have sent the whole request: its size is the
           // whole session's request, not the transcript-only estimate.

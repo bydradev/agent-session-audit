@@ -230,7 +230,7 @@ async function fakeSubq(findings) {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write(`data: ${JSON.stringify({ id, choices: [{ delta: { content } }] })}\n\n`);
       response.write(
-        `data: ${JSON.stringify({ id, choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\n`,
+        `data: ${JSON.stringify({ id, choices: [], usage: findings.length ? { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } : { prompt_tokens: 100, completion_tokens: 1500, total_tokens: 1600 } })}\n\n`,
       );
       response.end("data: [DONE]\n\n");
     });

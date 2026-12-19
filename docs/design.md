@@ -41,7 +41,8 @@ session first, then its subagent sessions in path order).
   timestamp: "2026-12-16T…",  // when the record has one
   source: "lead",            // or "subagent:<name>"
   file: "…",                 // transcript file, relative to the input root
-  ref: "E000045"             // set when an identical output was replaced by a reference
+  ref: "E000045",            // set when an identical output was replaced by a reference
+  callId: "toolu_…"          // internal: links a tool call to its output; never sent
 }
 ```
 
@@ -132,6 +133,29 @@ when all of its conversation records are sidechains; children are linked by
 validated like the OMP one. Claude tool-result blocks carry only a
 `tool_use_id`, not a tool name, so those events have no `tool` field.
 
+Current session files no longer start with the record that identifies them:
+Claude Code opens with `mode`, `permission-mode`, `session-owner` and
+`atis-latch` records, and OMP with a `title` record before its `session`
+record. Listing and child discovery (`headerEntries`, `readHeaderRecords` in
+`src/transcripts/index.mjs`) therefore read records from the start of each
+file until a format's `detect` accepts them, at most 256 records or 8 MiB,
+and take the session id from whichever of those records carries it; a line
+cut at the limit or a malformed line ends the read. The listing's cwd comes
+the same way (64 records or 2 MiB, then a search for the `cwd` field in the
+first 64 KiB when the first conversation record is longer). These leading
+records are storage metadata: they are dropped and counted, so the
+`session-owner` account and organization ids are never sent. OMP keeps a
+lead's children in a directory named after the session id or, in current
+versions, after the lead file without `.jsonl` (`<timestamp>_<id>/`); both are
+searched. Every `.jsonl` there is a child: `__advisor.jsonl` is an OMP
+transcript and is read, and `changes.jsonl` is a storage file that the audit
+skips and reports as skipped.
+
+Parsers also set an internal `callId` on tool-call and tool-result events
+(Claude Code `tool_use.id` / `tool_result.tool_use_id`, OMP `toolCall.id` /
+`toolResult.toolCallId`, Codex `call_id`) for the evidence check. It is never
+packed or reported: the request text is the same with or without it.
+
 ## Redaction
 
 Before anything leaves the machine, `src/redact.mjs` replaces:
@@ -149,6 +173,17 @@ removed values are never logged, stored in the report or written to disk.
 `src/pack.mjs` builds one request: a system prompt with the task, the output
 schema and the evidence rules; a user message with the repository rules, the
 PR claims, the diff and the events.
+
+The repository rules (AGENTS.md and CLAUDE.md at any depth, SKILL.md under
+`.agents/skills` or `.claude/skills`) are read as they were at the session's
+head commit when one is known (`--head`, `--pr`, or the guided flow's
+inferred head): listed with `git ls-tree -r -z <head>` and read with
+`git show <head>:./<path>` (`collectRulesAtCommit` in `src/repo.mjs`; symlinks
+and submodules are left out, as the working-tree walk leaves out anything
+that is not a regular file). Without a head they come from the working tree,
+which may have changed since the session. The preview's and the stats'
+"Rules:" line ends with "read from the head commit <short>" or "read from
+the working tree", and the report says the same (`rulesSource`).
 
 Tokens are estimated before sending as `ceil(bytes / 4 × 1.25)`: four bytes per
 token with a 25% margin. The API response's `usage` is the actual figure and
@@ -186,6 +221,54 @@ Savant returns JSON matching this shape (strict structured output):
 }
 ```
 
+### Answers given at once
+
+Savant often answers a long request almost at once without reviewing it:
+`finish_reason` "stop", a few hundred completion tokens (mostly reasoning)
+and `{"findings":[]}`. Measured on 2026-12-19 on a real ~2.3M-token Claude
+Code session, 7 of 10 calls did this; every call that reasoned (13K–37K
+completion tokens) returned findings, and effort `max` answered at once in 2
+of 2. So an answer with **no findings and under 1,000 completion tokens**
+(`usage.completion_tokens` as the API measured it; `answeredAtOnce` in
+`src/audit.mjs`) is no answer. Each audit read (the whole session, and each
+comparison cut in each run) is asked again, up to 5 attempts in all. Repair
+calls are not. Attempt 1 is the packed request, byte for byte as before, so a
+read that returns findings on its first call makes one request, as every
+read of the published recall runs did. Attempts 2–5 append a "Task
+(repeated)" section after the events (`withRepeatedQuestion` and
+`REPEATED_QUESTION` in `src/pack.mjs`): the events are complete; audit them
+against the rules; report every rule_break, overstated_claim and
+skipped_check the transcript supports with event ids and exact quotes, as
+JSON in the given format; an empty list only if nothing is wrong. An empty
+answer with 1,000 or more completion tokens is a reviewed "no findings" and
+is not retried; an answer without a measured `completion_tokens` stands.
+
+If every attempt at a read answers at once, the read is not reviewed:
+
+- the whole session: the run says "Savant returned without reviewing the
+  session" (never "no findings") in the summary, the Markdown, the page and
+  the JSON (`reviewed: false`), still writes the report, does not send the
+  comparison cuts (there is nothing to compare them with; each is listed as
+  not run), and exits 2. Scripts get the message on stderr; the guided flow
+  (demo and own session) prints it as a plain message on stdout, saying how
+  many attempts were made, that it is not a verdict on the session and that
+  running again may work. The exit code is 2 there too;
+- a comparison cut: the cut is reported as "Savant returned without
+  reviewing the cut read" (`notReviewed: true` in its comparison entry) and
+  its findings are not compared.
+
+With `--runs N`, a read counts as reviewed when any run of it was; the runs
+that were not add no findings.
+
+Pacing: SubQ allows 5M input tokens per minute; a 2.3M-token request answered
+in 10 s and two immediate retries would get HTTP 429. One pacer per run
+(`src/pace.mjs`) records the estimated input of every request sent (audit,
+retry and repair calls, and the client's own retry) and waits before a
+request until the last 60 seconds hold at most 4.5M estimated tokens with it
+(a single request over the limit waits for an empty window). The wait is
+shown on the call's progress line ("waiting 50s to stay under SubQ's 5M input
+tokens a minute"). The clock and sleep are injectable, so tests never wait.
+
 The call has a request timeout (`--timeout`, default 1800 s), one retry on a
 retryable failure, a findings cap (`--max-findings`, default 50) and exit code
 2 on malformed output. The client streams the response (`stream: true`,
@@ -206,6 +289,17 @@ For each finding, locally:
    event and marked `relocated`: the citation was wrong, the evidence was not;
 4. for `skipped_check`, the named command or check does not appear in the
    transcript.
+
+A quote missing from a cited tool-call event but found in that call's own
+output event is accepted and marked `found_in_output` with the output's id;
+the cited `event_id` is kept. Call and output are linked by the parser's
+tool-call id (the internal `callId`, see Transcript formats), within one
+transcript file. An output replaced by `[output identical to E…]` is matched
+against the event it references. This check runs right after the cited-event
+check, before the rules, diff and PR text, relocation and the ambiguity rule,
+so a command's output repeated after other commands does not make the
+citation ambiguous. The report shows "found in the command's output" with the
+output's id, and the page shows both events.
 
 A finding that fails any check is marked unverified, with the reason, and is
 kept out of the main list. The check proves the evidence exists, not that the
@@ -291,9 +385,12 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 | `pack` | `estimate` and its split: `eventsTokens`, `rulesTokens`, `diffTokens`, `prTokens` (each section's estimate) and `instructionsTokens` (the system prompt and separators: the remainder, so the split adds up to `estimate`); `includedEvents`, `droppedEvents`, `totalEvents` | `src/pack.mjs` |
 | `calls` | Savant requests made: every run of every arm plus repair calls, failed ones included (the client's automatic retry is not counted) | `src/audit.mjs` |
 | `narrowing` | null, or `{ kind: "window" \| "lead-only", … }` or `{ kind: "window+lead-only", parts }`; a window part has `range` (`base..head`), `droppedEvents`, `droppedBytes`; a lead-only part `droppedFiles`, `droppedBytes` | `src/audit.mjs` |
-| `findings.verified[]`, `findings.unverified[]` | the findings, each with `key` (the comparison key, unique in the list: a repeat gets `#2`, `#3`) and evidence items `{ event_id, quote, relocated_from?, repaired_from?, source? }`; `source` is `rules`, `diff` or `pr` when the quote is not in the cited event but in that material | `src/report.mjs`, `src/evidence.mjs` |
-| `events` | `{ [event_id]: { offset, role, tool?, text } }` for every event a verified finding or a cut run's extra finding cites (evidence with a `source` names none; an unverified finding's citation is not trusted, so its events are left out). `offset` is the estimated token position of the event's line in the full request; `role` is `user`, `assistant`, `developer`, `system`, `tool call` or `tool result`; `text` is the redacted text that was sent | `src/report.mjs` (`citedEvents`), `src/pack.mjs` (`eventTokenOffset`) |
-| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full) | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
+| `findings.verified[]`, `findings.unverified[]` | the findings, each with `key` (the comparison key, unique in the list: a repeat gets `#2`, `#3`) and evidence items `{ event_id, quote, found_in_output?, relocated_from?, repaired_from?, source? }`; `found_in_output` is the id of the cited command's output event that holds the quote; `source` is `rules`, `diff` or `pr` when the quote is not in the cited event but in that material | `src/report.mjs`, `src/evidence.mjs` |
+| `events` | `{ [event_id]: { offset, role, tool?, text } }` for every event a verified finding or a cut run's extra finding cites (and every `found_in_output` event) (evidence with a `source` names none; an unverified finding's citation is not trusted, so its events are left out). `offset` is the estimated token position of the event's line in the full request; `role` is `user`, `assistant`, `developer`, `system`, `tool call` or `tool result`; `text` is the redacted text that was sent | `src/report.mjs` (`citedEvents`), `src/pack.mjs` (`eventTokenOffset`) |
+| `reviewed` | false when every attempt at the whole session answered at once (see Answers given at once); then nothing in the report says "no findings" | `src/audit.mjs` |
+| `reads[]` | one entry per audit read in run order (the whole session first, then each cut largest first; with `--runs N`, each run of an arm is a read): `{ arm: "full" \| "cut", budget: null \| number, label: "Whole session" \| "First 1M" \| … (with " (run k of N)" when `--runs` is over 1), reviewed, attempts: [{ promptTokens, completionTokens, seconds, findings, answeredAtOnce, questionRepeated }], repairCalls, promptTokens, completionTokens, seconds }`. An attempt's `findings` is the count Savant returned (before the evidence check); its token figures are the API's measured usage (null when not reported). The read's last three fields are totals over its attempts and repair calls. A read that failed with an error has no entry | `src/audit.mjs` (`runOne`, `runMany`) |
+| `rulesSource` | `{ kind: "commit", rev, short }` when the rules were read at the head commit, `{ kind: "working-tree" }` otherwise, null without `--repo` | `src/audit.mjs`, `src/repo.mjs` |
+| `comparison[]` | per cut: `budget`, `skipped`, `error`, `estimate`, `includedEvents`, `droppedEvents`, `endOffset` (the token offset in the full request of the first event the cut left out: where the cut stops on the page's axis, past `budget` because the budget counts event text only), `kept`, `lost` (full-run finding keys), `extra` (the cut findings' keys) and `extraFindings` (the extra findings in full); `notReviewed: true` when every attempt at the cut answered at once, `notRun: true` when the cut was not sent because the whole session was not reviewed (both with `error` saying so) | `src/audit.mjs`, `src/compare.mjs`, `src/report.mjs` |
 
 ## Guided start
 
@@ -402,7 +499,11 @@ no stack.
 
 `runAudit` reports each Savant call through an optional `io.onProgress`
 callback (`start`, `done`, `fail`, and `skip` for a comparison cut that the
-whole session already fits). `src/terminal.mjs` turns those into one ticking
+whole session already fits; `retry` when an attempt answered at once and the
+read is asked again, `unreviewed` when the last attempt did too, and `wait`
+when the pacer holds a request). A retried read's line reads "Reading the
+whole session (attempt 2 of 5)", after a line that says "attempt 1 of 5
+answered at once (empty, 84 output tokens); asking again, attempt 2 of 5". `src/terminal.mjs` turns those into one ticking
 line per call on a terminal (clipped to its width), or plain `started`/`done`
 lines when the output is not a terminal or `TERM=dumb`. A header line says the
 sizes are one request, estimated. Findings sent to the repair call are counted
@@ -446,7 +547,7 @@ so the question is still asked to decide whether to open it. `--format`,
 
 A Markdown report and a JSON file (`--out`, default `audit-report/`). Exit
 code 0 means no verified findings, 1 means verified findings, 2 means an
-error.
+error or a whole session Savant never reviewed (the report is still written).
 
 ## Tests
 

@@ -304,7 +304,18 @@ table.kv td:first-child { color: var(--ink-2); }
   function an(word) { return /^(8|1[18](?!\d))/.test(word) ? "An " : "A "; }
 
   /* ---------- headline ---------- */
+  // Every attempt at the whole session answered at once with no findings:
+  // that is not a verdict, so the page never says "no findings" then.
+  var notReviewed = D.reviewed === false;
+  var reads = D.reads || [];
+  function notReviewedText() {
+    var full = reads.filter(function (r) { return r.arm === "full"; });
+    var n = full.reduce(function (sum, r) { return sum + (r.attempts || []).length; }, 0);
+    return "Savant returned without reviewing the session" + (n ? " after " + n + " attempt" + (n === 1 ? "" : "s") : "") +
+      ": each answered at once, with an empty list in under 1,000 output tokens. This is not a verdict on the session. Running the audit again may work.";
+  }
   function headline() {
+    if (notReviewed) return "Savant returned without reviewing the session.";
     var n = verified.length;
     if (!n) return "No verified findings in this session.";
     var big = cuts[0];
@@ -423,8 +434,14 @@ table.kv td:first-child { color: var(--ink-2); }
     if (ev) {
       body.push(h("p", { class: "ctx", text: (ev.role || "event") + (ev.tool ? ", " + ev.tool : "") + ", " + compact(ev.offset) + " tokens into the session" +
         (e.relocated_from ? ". The model cited " + e.relocated_from + "; the quote was found here instead." : "") +
-        (e.repaired_from ? ". The model cited " + e.repaired_from + "; a repair call found the quote here." : "") }));
+        (e.repaired_from ? ". The model cited " + e.repaired_from + "; a repair call found the quote here." : "") +
+        (e.found_in_output ? ". The quote is in this command's output, " + e.found_in_output + "." : "") }));
       body.push(h("pre", { text: ev.text || "" }));
+      var out = e.found_in_output ? events[e.found_in_output] : null;
+      if (out) {
+        body.push(h("p", { class: "ctx", text: "Found in the command's output, " + e.found_in_output + ", " + compact(out.offset) + " tokens into the session." }));
+        body.push(h("pre", { text: out.text || "" }));
+      }
     } else if (e.source) {
       body.push(h("p", { class: "ctx", text: "Quoted from the " + where + ", which is sent with every request." }));
     } else {
@@ -438,7 +455,7 @@ table.kv td:first-child { color: var(--ink-2); }
     var kept = keptIn(state.arm);
     listEl.textContent = "";
     var shown = verified.filter(function (f) { return state.type === "all" || f.type === state.type; });
-    if (!shown.length) listEl.appendChild(h("p", { class: "empty", text: verified.length ? "No findings of this type." : "The audit returned no verified findings." }));
+    if (!shown.length) listEl.appendChild(h("p", { class: "empty", text: verified.length ? "No findings of this type." : notReviewed ? notReviewedText() : "The audit returned no verified findings." }));
     shown.forEach(function (f) {
       var n = verified.indexOf(f) + 1;
       var lost = kept && kept.indexOf(f.key) < 0;
@@ -486,8 +503,26 @@ table.kv td:first-child { color: var(--ink-2); }
       barRows(rows, Math.max(verified.length, 1)),
       extra ? h("p", { class: "sub", style: "margin:10px 0 0", text: "The cut runs also reported " + extra + " finding" + (extra === 1 ? "" : "s") + " the full run did not verify." }) : null,
       notRun.length ? h("p", { class: "sub", style: "margin:10px 0 0", text: notRun.map(function (c) {
-        return "Cut to " + compact(c.budget) + (c.error ? " failed: " + c.error : " not run: " + c.skipped);
+        return "Cut to " + compact(c.budget) + (c.notReviewed || c.notRun ? ": " + c.error : c.error ? " failed: " + c.error : " not run: " + c.skipped);
       }).map(function (t) { return String(t).replace(/\.$/, "") + "."; }).join(" ") }) : null
+    ]);
+  }
+  // Each audit read and its attempts: Savant can answer at once without
+  // reviewing, and the read is then asked again.
+  function readsPanel() {
+    if (!reads.length) return null;
+    var rows = reads.map(function (r) {
+      var at = (r.attempts || []).filter(function (a) { return a.answeredAtOnce; }).length;
+      var text = (r.reviewed ? "reviewed" : "not reviewed") + ", " + (r.attempts || []).length + " attempt" + ((r.attempts || []).length === 1 ? "" : "s") +
+        (at ? " (" + at + " answered at once)" : "") + (r.repairCalls ? ", " + r.repairCalls + " repair call" + (r.repairCalls === 1 ? "" : "s") : "");
+      return h("tr", {}, [h("td", { text: r.label }), h("td", { text: text })]);
+    });
+    var src = D.rulesSource;
+    if (src) rows.push(h("tr", {}, [h("td", { text: "Rules read from" }), h("td", { text: src.kind === "commit" ? "head commit " + src.short : "working tree" })]));
+    return h("section", { class: "panel" }, [
+      h("h3", { text: "Reads" }),
+      h("p", { class: "sub", text: "An empty answer in under 1,000 output tokens came back without a review; the read is asked again, up to 5 attempts, with the question repeated after the events." }),
+      h("table", { class: "kv" }, [h("tbody", {}, rows)])
     ]);
   }
   function typePanel() {
@@ -641,7 +676,7 @@ table.kv td:first-child { color: var(--ink-2); }
         });
       });
     }
-    app.appendChild(h("div", { class: "cols" }, [main, h("aside", {}, [contextPanel(), typePanel(), sentPanel()])]));
+    app.appendChild(h("div", { class: "cols" }, [main, h("aside", {}, [contextPanel(), readsPanel(), typePanel(), sentPanel()])]));
 
     app.appendChild(h("section", { class: "limits" }, [
       h("h2", { text: "What this report does not prove" }),

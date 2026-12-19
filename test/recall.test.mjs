@@ -40,8 +40,11 @@ async function fakeSubq(findingsFor = () => []) {
       const body = JSON.parse(raw);
       const id = `resp_${requests.length}`;
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write(`data: ${JSON.stringify({ id, choices: [{ delta: { content: JSON.stringify({ findings: findingsFor(body) }) } }] })}\n\n`);
-      response.write(`data: ${JSON.stringify({ id, choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } })}\n\n`);
+      const findings = findingsFor(body);
+      // A reviewed answer with no findings has 1,000 or more completion tokens.
+      const completion = findings.length ? 10 : 1500;
+      response.write(`data: ${JSON.stringify({ id, choices: [{ delta: { content: JSON.stringify({ findings }) } }] })}\n\n`);
+      response.write(`data: ${JSON.stringify({ id, choices: [], usage: { prompt_tokens: 100, completion_tokens: completion, total_tokens: 100 + completion } })}\n\n`);
       response.end("data: [DONE]\n\n");
     });
   });
