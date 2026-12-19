@@ -2,9 +2,9 @@
 
 `agent-session-audit` audits a coding agent's work session with SubQ Savant: it puts the whole session transcript, the repository's agent rules and the final diff in one request and asks where the agent broke a rule or claimed something the transcript does not support. Every finding comes back with event ids and quotes, and a local evidence check marks a finding unverified when its evidence is not in the material that was sent. It is a Node.js CLI with no runtime dependencies, built for sessions far past a small context window.
 
-![The HTML report for one run of the large demo: four verified findings marked along a 3.17M-token session, with the 1M and 200K cut lines](docs/report-screenshot.png)
+![The HTML report for one run of the large demo, which found all five planted violations (the five-run average is 4.0, range 3 to 5): five verified findings marked along a 3.17M-token session, with the 1M and 200K cut lines](docs/report-screenshot.png)
 
-*One run of the large demo.*
+*One run of the large demo. This run found all five planted violations; the five-run average is 4.0 (range 3 to 5).*
 
 Try it without cloning: `npx github:bydradev/agent-session-audit` (see [Quick start](#quick-start)).
 
@@ -155,7 +155,7 @@ What the tool does about it: an answer with no findings and few output tokens (t
 
 ## Sample report
 
-`docs/sample-report.md` is the Markdown report of the same large-demo run as the screenshot, a separate run after the five above (it made one repair call, so 4 calls and about 5.05M tokens): the invented ~3.17M-token session with four verified findings and none unverified (it missed plant 2), and the 1M and 200K cuts keeping one each. The session is invented and public-safe. A real session from a public repository is preferred when one can be made public-safe.
+`docs/sample-report.md` is the Markdown report of the same large-demo run as the screenshot, a separate run after the five above (3 calls, no repair calls, about 4.95M tokens): the invented ~3.17M-token session with five verified findings and none unverified, and the 1M and 200K cuts keeping one each. This run found all five planted violations; the five-run average is 4.0 (range 3 to 5). The session is invented and public-safe. A real session from a public repository is preferred when one can be made public-safe.
 
 ## Measured cost and time
 
