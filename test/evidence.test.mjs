@@ -271,14 +271,16 @@ test("found_in_output links only within one transcript file", () => {
   assert.equal(result.finding.evidence[0].relocated_from, "E000001");
 });
 
-test("an output replaced by a reference is matched against the event it references", () => {
+test("an output replaced by a reference is matched against the event it references, and names the command's own output", () => {
   const long = `${OUTPUT}\n${"x".repeat(300)}`;
   const raw = shaped.Codex().map((event) => (event.kind === "tool_result" ? { ...event, text: long } : event));
   const { events: deduped } = dedupeOutputs(raw);
   assert.equal(deduped[3].ref, "E000002");
   const result = checkEvidence(finding({ evidence: [{ event_id: "E000003", quote: "3 tests failed" }] }), { events: deduped });
   assert.equal(result.verified, true, result.reasons.join("; "));
-  assert.equal(result.finding.evidence[0].found_in_output, "E000002");
+  // The quote is checked in E000002's text, but the mark names E000004, the
+  // output of E000003 itself, so identical outputs stay separate occurrences.
+  assert.equal(result.finding.evidence[0].found_in_output, "E000004");
   assert.equal(result.finding.evidence[0].event_id, "E000003");
 });
 

@@ -40,8 +40,11 @@ function commandOutput(event, events, byId, quote) {
     .find((item) => item.kind === "tool_result" && item.callId === event.callId && item.file === event.file);
   if (!candidate) return null;
   if (includes(eventText(candidate), quote)) return candidate.id;
+  // A deduplicated output is matched against the text it references, but the
+  // mark names the command's own output event: two commands with identical
+  // output stay two occurrences, not one shared id.
   const original = candidate.ref ? byId.get(candidate.ref) : null;
-  if (original && includes(eventText(original), quote)) return original.id;
+  if (original && includes(eventText(original), quote)) return candidate.id;
   return null;
 }
 
