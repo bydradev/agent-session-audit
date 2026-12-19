@@ -28,7 +28,9 @@ const SLACK_WEBHOOK = /https:\/\/hooks\.slack\.com\/(?:services|workflows|trigge
 // only the password goes.
 // The scheme starts at a word boundary, so a long run of letters is scanned
 // once, not from every position in it.
-const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>]*:)([^\s/@'"<>]+)(@)/gi;
+// "?" and "#" end the authority, so a port followed by a query or fragment
+// holding "@" (host:8080?to=a@b) is not read as a password.
+const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>?#]*:)([^\s/@'"<>?#]+)(@)/gi;
 
 // Names whose value is a secret: an identifier ending in one of these words
 // (PASSWORD, DB_PASSWORD, apiKey, GITHUB_TOKEN, aws_secret_access_key...).
@@ -36,7 +38,10 @@ const URL_PASSWORD = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>]*:)([^\
 const SECRET_WORDS = "password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|secret[_-]?key[_-]?base";
 // env: NAME=value, upper case, no spaces around "=" (export NAME=... too).
 const ENV_ASSIGNMENT = new RegExp(
-  `(?<![A-Za-z0-9_$.-])([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("[^"\\n]*"|'[^'\\n]*'|[^\\s'"\`;|&\\\\]+)`,
+  // A double-quoted value may hold escapes ("ab\"cd"); an unquoted one may
+  // hold an escaped character other than a quote (abc\!def), so the
+  // backslash of an escaped quote after it (DB_PASSWORD=abc\") stays.
+  `(?<![A-Za-z0-9_$.-])([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("(?:[^"\\\\\\n]|\\\\[^\\n])*"|'[^'\\n]*'|(?:[^\\s'"\`;|&\\\\]|\\\\[^\\s'"\\\\])+)`,
   "g",
 );
 // JSON: "name": "value"; the value may hold escapes (\" or \\).
@@ -87,7 +92,9 @@ function redactValue(raw) {
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
 // A bare "bearer 1" is prose, not a token: the standalone form needs a
 // token-shaped value. After an Authorization header, any value is a secret.
-const BEARER = /(authorization:\s*bearer\s+)\S+|\bbearer\s+([A-Za-z0-9._~+/=-]{16,})/gi;
+// The header's value stops at a quote or backslash (it sits inside quoted or
+// escaped text) and is never a marker an earlier pass left.
+const BEARER = /(authorization:\s*bearer\s+)(?!\[REDACTED:)[^\s"'\\]+|\bbearer\s+([A-Za-z0-9._~+/=-]{16,})/gi;
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
 function bump(counts, category) {

@@ -281,7 +281,7 @@ test("redaction stays linear on long runs of letters, digits, quotes and URL-lik
   // A literal regex retried from every escaped quote of a JSON line cut
   // mid-string took 100 s for 760K characters.
   const size = 1_000_000;
-  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`]) {
+  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`, `PASSWORD="${"\\a".repeat(size / 2)}`, `PASSWORD=${"\\!".repeat(size / 2)}`]) {
     const started = Date.now();
     redactText(text, {});
     assert.ok(Date.now() - started < 2_000, `${text.slice(0, 12)}… took ${Date.now() - started} ms`);
@@ -332,6 +332,24 @@ test("a JSON value holding escapes is redacted whole", () => {
 test("a JSON line cut mid-string skips only the rest of its own line", () => {
   const text = '{"c":"cut {\\"a\\":\\"b\n{"cmd":"x\\nSECRET=abcdefgh\\n"}';
   assert.equal(redactText(text, {}).text, '{"c":"cut {\\"a\\":\\"b\n{"cmd":"x\\nSECRET=[REDACTED:secret_value]\\n"}');
+});
+
+test("an env value holding escapes is redacted whole", () => {
+  assert.equal(redactText('export PASSWORD="ab\\"cd123456"', {}).text, 'export PASSWORD="[REDACTED:secret_value]"');
+  assert.equal(redactText("PASSWORD=abc\\!def123456", {}).text, "PASSWORD=[REDACTED:secret_value]");
+});
+
+test("a port followed by a query or fragment holding @ is not a URL password", () => {
+  for (const text of ["https://example.com:8080?email=a@b.com", "https://example.com:8080#a@b"]) {
+    assert.deepEqual(redactText(text, {}), { text, counts: {} });
+  }
+});
+
+test("a bearer header in an escaped JSON string is counted once and keeps its closing quote", () => {
+  const text = JSON.stringify({ command: 'curl -H "Authorization: Bearer abcdef1234567890"' });
+  const result = redactText(text, {});
+  assert.equal(result.text, '{"command":"curl -H \\"Authorization: Bearer [REDACTED:bearer]\\""}');
+  assert.deepEqual(result.counts, { bearer: 1 });
 });
 
 test("a subshell's closing bracket stays outside the redacted value", () => {

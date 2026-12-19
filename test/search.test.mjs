@@ -135,6 +135,17 @@ test("--search all searches the CLIs with a parser and says once which are not s
   }
 });
 
+test("the listing shortens paths under a home given with trailing slashes", async () => {
+  const home = fakeHome();
+  const stdout = sink();
+  try {
+    await (await import("../src/search.mjs")).searchSessions({ search: "omp", homeDir: `${home}///`, maxContext: 4_000_000, stdout });
+    assert.match(stdout.text, /^  \d{4}-\d{2}-\d{2}  OMP  proj  ~\/\S+\.jsonl/m);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("--search naming an unsupported CLI says so once and searches the supported ones it names", async () => {
   const home = fakeHome();
   try {

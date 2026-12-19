@@ -569,7 +569,9 @@ function printPaths(stdout, runs, { homeDir }) {
 }
 
 function tildePath(file, homeDir) {
-  const home = String(homeDir ?? "").replace(/[/\\]+$/, "");
+  let home = String(homeDir ?? "");
+  // A loop, not /[/\\]+$/, which is quadratic on a long run of slashes.
+  while (home.endsWith("/") || home.endsWith("\\")) home = home.slice(0, -1);
   return home && (file === home || file.startsWith(`${home}/`) || file.startsWith(`${home}\\`)) ? `~${file.slice(home.length)}` : file;
 }
 
