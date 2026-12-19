@@ -340,9 +340,19 @@ test("an env value holding escapes is redacted whole", () => {
 });
 
 test("a port followed by a query or fragment holding @ is not a URL password", () => {
-  for (const text of ["https://example.com:8080?email=a@b.com", "https://example.com:8080#a@b"]) {
+  for (const text of ["https://example.com:8080?email=a@b.com", "https://example.com:8080#a@b", "http://localhost:3000#x@y"]) {
     assert.deepEqual(redactText(text, {}), { text, counts: {} });
   }
+});
+
+test("line-anchored secrets on a unified diff's added or removed lines are redacted", () => {
+  assert.equal(redactText('+  password: "yaml-secret-991"', {}).text, '+  password: "[REDACTED:secret_value]"');
+  assert.equal(redactText("-aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", {}).text, "-aws_secret_access_key = [REDACTED:secret_value]");
+});
+
+test("a quoted YAML value holding escapes is redacted whole", () => {
+  assert.equal(redactText('password: "ab\\"cd123456"', {}).text, 'password: "[REDACTED:secret_value]"');
+  assert.equal(redactText("password: 'it''s-a-secret'", {}).text, "password: '[REDACTED:secret_value]'");
 });
 
 test("a URL password holding # or ? is still redacted", () => {
@@ -351,6 +361,8 @@ test("a URL password holding # or ? is still redacted", () => {
     ["postgres://admin:Pa?ss9word@db/app", "postgres://admin:[REDACTED:url_password]@db/app"],
     // No host before the ":", so the digits cannot be a port.
     ["redis://:123#abc999@host", "redis://:[REDACTED:url_password]@host"],
+    // A user name, not a host, before the ":": the digits are no port.
+    ["postgres://admin:123#abc999@db/app", "postgres://admin:[REDACTED:url_password]@db/app"],
   ]) {
     assert.equal(redactText(text, {}).text, want);
   }

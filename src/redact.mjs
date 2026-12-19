@@ -57,13 +57,15 @@ const JSON_ESCAPED_ASSIGNMENT = new RegExp(
 );
 // YAML: at the start of a line, name: value. "name = value" is left out: in a
 // transcript it is far more often a line of code than a config file. A "#"
-// starts a comment only after a space, so p@ss#word stays one value.
+// starts a comment only after a space, so p@ss#word stays one value. A
+// unified diff's "+" or "-" may lead the line (the diff is sent too). A
+// double-quoted value may hold escapes ("ab\"cd"), a single-quoted one ''.
 const YAML_ASSIGNMENT = new RegExp(
-  `(^[ \\t]*(?:-[ \\t]+)?[A-Za-z0-9_.-]*(?:${SECRET_WORDS})[ \\t]*:[ \\t]*)("[^"\\n]*"|'[^'\\n]*'|[^\\s#'"](?:[^\\n]*?[^\\s])?)((?:[ \\t]+#[^\\n]*)?[ \\t]*)$`,
+  `(^[+-]?[ \\t]*(?:-[ \\t]+)?[A-Za-z0-9_.-]*(?:${SECRET_WORDS})[ \\t]*:[ \\t]*)("(?:[^"\\\\\\n]|\\\\[^\\n])*"|'(?:[^'\\n]|'')*'|[^\\s#'"](?:[^\\n]*?[^\\s])?)((?:[ \\t]+#[^\\n]*)?[ \\t]*)$`,
   "gim",
 );
 // The AWS credentials file's labelled secret key (INI, spaces around "=").
-const AWS_SECRET_LINE = /(^[ \t]*aws_secret_access_key[ \t]*=[ \t]*)([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/gim;
+const AWS_SECRET_LINE = /(^[+-]?[ \t]*aws_secret_access_key[ \t]*=[ \t]*)([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/gim;
 const NOT_A_SECRET = new Set(["null", "none", "nil", "true", "false", "undefined", "required", "optional", "string"]);
 // Words that stand in for a secret in docs and examples (user:password@host).
 const PLACEHOLDERS = new Set(["password", "passwd", "pass", "pwd", "secret", "token", "changeme", "example", "redacted", "xxxxxx"]);
@@ -257,9 +259,12 @@ function redactPlain(text, homeDir) {
 
   out = out.replace(URL_PASSWORD, (match, prefix, password, at) => {
     if (/^\$(?:[A-Za-z_][A-Za-z0-9_]*$|[{(])|^%[A-Za-z_][A-Za-z0-9_]*%$|^\{\{|^\[REDACTED:|^\*+$/.test(password) || PLACEHOLDERS.has(password.toLowerCase())) return match;
-    // A port after a host, then a query or fragment: not a password. With
-    // nothing before the ":" (redis://:123#x@h) there is no host to have a port.
-    if (/^\d+[?#]/.test(password) && !prefix.endsWith("://:")) return match;
+    // A port after a host, then a query or fragment: not a password. Only a
+    // host-like name (example.com, localhost, 10.0.0.1) before the ":" has a
+    // port; redis://:123#x@h and postgres://admin:123#x@db are passwords.
+    const port = /^(\d+)[?#]/.exec(password);
+    const user = prefix.slice(prefix.indexOf("://") + 3, -1);
+    if (port && Number(port[1]) <= 65535 && /^(?:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$/i.test(user)) return match;
     bump(counts, "url_password");
     return `${prefix}[REDACTED:url_password]${at}`;
   });
