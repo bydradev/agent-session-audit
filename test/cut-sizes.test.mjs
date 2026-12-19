@@ -274,13 +274,13 @@ test("the page's close ratio is in step with CLOSE_RATIO", () => {
   assert.ok(template.includes(`est > c.budget * ${CLOSE_RATIO}`));
 });
 
-test("on an 80-column terminal a long cut label is shortened, never the running time", () => {
-  const out = { isTTY: true, columns: 80, text: "", write(chunk) { this.text += chunk; } };
+for (const columns of [80, 50]) test(`on a ${columns}-column terminal a long cut label is shortened, never the running time`, () => {
+  const out = { isTTY: true, columns, text: "", write(chunk) { this.text += chunk; } };
   const progress = createProgress({ stdout: out, env: { NO_COLOR: "1" }, now: () => 12_000, setTimer: () => null, clearTimer: () => {} });
   const cut = { kind: "audit", arm: 200_000, run: 1, runs: 1, estimate: 676_000, attempts: 5, labelWidth: 54 };
   progress({ phase: "start", ...cut, attempt: 2 });
   const last = out.text.split("\r").at(-1).replace(/\x1b\[2K/, "");
-  assert.ok(last.length <= 79, last);
+  assert.ok(last.length <= columns - 1, last);
   assert.match(last, /676K tokens +running 0m 00s/);
   assert.match(last, /…/);
   progress({ phase: "done", ...cut, attempt: 2, findings: 1 });
