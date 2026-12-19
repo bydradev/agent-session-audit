@@ -190,8 +190,9 @@ which may have changed since the session. The preview's and the stats'
 the working tree", and the report says the same (`rulesSource`).
 
 Tokens are estimated before sending as `ceil(bytes / 4 × 1.25)`. This is not a 25%
-safety margin: on both recall fixtures and both live demos it runs about 8%
-under the measured count. The API response's `usage` is the actual figure and
+safety margin: in the published whole-session calls it runs about 8% under the
+measured count (1,554,064 estimated against 1,684,786 prompt tokens, and
+3,165,167 against 3,433,404). The API response's `usage` is the actual figure and
 is reported next to the estimate.
 
 Savant's context window is 4M tokens. If the estimate plus the output
