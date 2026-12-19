@@ -575,8 +575,15 @@ line summary with the same labels. Colour is used only when the output stream
 is a terminal and `NO_COLOR` is unset or empty; anything else gets plain text
 with no escape codes.
 
+The comparison bars say what they count: the whole-session row is "N
+verified" and each cut's row "K of the N above" (the whole-session findings
+the cut also found).
+
 Below the summary come the Session, Redactions, Pack, Rules and Diff lines,
-dimmed (plain without colour). `--dry-run` prints the same lines, undimmed,
+dimmed (plain without colour). The Session block is short lines, one fact
+each: files, events and repeated outputs; bytes read; bytes kept and sent;
+then the bytes not sent, one kind per line (`sessionBytesLines` in
+`src/report.mjs`; the Markdown report keeps the one-line form). `--dry-run` prints the same lines, undimmed,
 as its output.
 
 Before sending, the preview counts the planned calls in words ("3 (the whole

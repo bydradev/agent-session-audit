@@ -87,6 +87,25 @@ export function sessionBytesLine(session) {
   return `${nf.format(session.bytesTotal)} bytes read: ${parts.join(", ")}${over}`;
 }
 
+/**
+ * The byte accounting as short lines for the terminal, one fact each: bytes
+ * read, kept and sent, then what was not sent, by kind.
+ */
+export function sessionBytesLines(session) {
+  if (session?.bytesTotal === undefined) return [];
+  const lines = [`${nf.format(session.bytesTotal)} bytes read`, `${nf.format(session.bytesKept ?? 0)} bytes kept and sent`];
+  const parts = BYTE_PARTS.filter(([key]) => key !== "bytesKept" && session[key]);
+  if (parts.length) {
+    const notSent = parts.reduce((sum, [key]) => sum + session[key], 0);
+    lines.push(`${nf.format(notSent)} bytes not sent, by kind:`);
+    for (const [key, label] of parts) lines.push(`  ${nf.format(session[key])} ${label}`);
+  }
+  if (session.bytesOvercounted) {
+    lines.push(`the parts exceed the total by ${nf.format(session.bytesOvercounted)} bytes (a counting bug, please report it)`);
+  }
+  return lines;
+}
+
 /** How the page and the report describe an event's role. */
 function eventRole(event) {
   if (event.kind === "tool_call") return "tool call";

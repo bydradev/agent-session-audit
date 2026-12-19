@@ -889,6 +889,10 @@ test("after a run the session, pack and rules lines follow the summary, dimmed o
       const tail = stdout.text.slice(session - 4, stdout.text.indexOf("Report not saved"));
       const lines = tail.split("\n").filter(Boolean);
       assert.ok(lines.some((line) => line.includes("Pack: ")) && lines.some((line) => line.includes("Redactions: ")));
+      // The session facts are short lines, not one long line.
+      assert.ok(lines.some((line) => /^(\x1b\[2m)?  [\d,]+ bytes read(\x1b\[22m)?$/.test(line)), tail);
+      assert.ok(lines.some((line) => /^(\x1b\[2m)?  [\d,]+ bytes kept and sent(\x1b\[22m)?$/.test(line)), tail);
+      assert.ok(lines.every((line) => line.replace(/\x1b\[\d+m/g, "").length <= 80), tail);
       if (env.NO_COLOR) {
         assert.doesNotMatch(stdout.text.slice(cost), /\x1b\[/);
       } else {

@@ -22,7 +22,7 @@ import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkEvidence, checkFindings } from "./evidence.mjs";
 import { repairAmbiguous } from "./repair.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
-import { buildReport, rulesSourceText, sessionBytesLine, sessionSummary } from "./report.mjs";
+import { buildReport, rulesSourceText, sessionBytesLines, sessionSummary } from "./report.mjs";
 import { askChoice, askYesNo } from "./interactive.mjs";
 import { buildHtml, defaultHtmlPath } from "./html.mjs";
 import { oneLineSummary, summaryText, TOKEN_LABELS } from "./summary.mjs";
@@ -175,10 +175,9 @@ export function assertDiffComplete(diff) {
 function printStats(io, { stats, session, redactions, packed, context, skipped = [], dim = false }) {
   const style = createStyle(io.stdout, io.env);
   const out = { write: (text) => io.stdout.write(dim ? `${style.dim(text.replace(/\n$/, ""))}\n` : text) };
-  out.write(
-    `Session: ${plural(stats.files, "file")}, ${plural(stats.events, "event")}, ` +
-      `${plural(stats.references, "repeated output")} referenced; ${sessionBytesLine(session)}\n`,
-  );
+  // Short lines, one fact each, rather than one line the width of the screen.
+  out.write(`Session: ${plural(stats.files, "file")}, ${plural(stats.events, "event")}, ${plural(stats.references, "repeated output")} referenced\n`);
+  for (const line of sessionBytesLines(session)) out.write(`  ${line}\n`);
   out.write(
     `Redactions: ${nf.format(redactions.total)}` +
       (redactions.total

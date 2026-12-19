@@ -219,12 +219,14 @@ export function summaryText({
     const max = Math.max(1, ...rows.map((row) => row.count ?? 0));
     out.push("");
     out.push(`  ${style.bold("Found at each context size")}  ${style.dim("(sizes: one request, estimated)")}`);
-    for (const row of rows) {
+    rows.forEach((row, index) => {
       const size = row.tokens ? `${shortTokens(row.tokens)} tokens` : "";
+      // Each cut's count is out of the whole session's verified findings.
+      const outOf = index === 0 ? " verified" : ` of the ${verified.length} above`;
       out.push(
-        `    ${row.label.padEnd(15)} ${size.padEnd(14)} ${bar(style, row.count ?? 0, max)} ${(row.count === null ? "–" : String(row.count)).padStart(2)}${row.note ? `  ${style.dim(row.note)}` : ""}`,
+        `    ${row.label.padEnd(15)} ${size.padEnd(14)} ${bar(style, row.count ?? 0, max)} ${(row.count === null ? "–" : String(row.count)).padStart(2)}${row.count === null || !reviewed ? "" : outOf}${row.note ? `  ${style.dim(row.note)}` : ""}`,
       );
-    }
+    });
   }
 
   if (verified.length) {

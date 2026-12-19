@@ -176,9 +176,9 @@ test("the summary has types, severities, bars, distances, both token labels, tim
   assert.match(text, /rule_break +1 +1 blocking/);
   assert.match(text, /overstated_claim +1 +1 major/);
   assert.match(text, /Found at each context size/);
-  assert.match(text, /Whole session .*#{20} +2/);
-  assert.match(text, /First 1M .*#{20} +2 +skipped/);
-  assert.match(text, /First 200K +200K tokens +#{10} +1 +1 lost/);
+  assert.match(text, /Whole session .*#{20} +2 verified\n/);
+  assert.match(text, /First 1M .*#{20} +2 of the 2 above +skipped/);
+  assert.match(text, /First 200K +200K tokens +#{10} +1 of the 2 above +1 lost/);
   assert.match(text, /1\. major +overstated_claim: All tests pass now\n +2 events cited, [\d.]+K tokens apart \(at \d+ and [\d.]+K\)/);
   assert.match(text, /2\. blocking rule_break: Never force-push\n +1 event cited, \d+ tokens into the request/);
   assert.match(text, new RegExp(`Tokens +${packed.estimate.toLocaleString("en-US")} +${TOKEN_LABELS.request}`));
@@ -286,9 +286,9 @@ test("each cut's bar counts the whole-session findings it kept, as on the HTML p
     { budget: 1_000_000, estimate: 1_160_000, findings: [verified[0].finding, verified[1].finding, other], kept: [verified[0].finding, verified[1].finding], lost: [verified[2].finding], extra: [other] },
   ];
   const text = summaryText({ verified, unverified: [], comparison, events, packed, usage: {}, stream: stream(), env: {} });
-  assert.match(text, /Whole session .*#{20} +3\n/);
-  assert.match(text, /First 1M +1\.16M tokens +#{13}[ ]+ 2 +1 lost, 1 more reported only by this cut\n/);
-  assert.match(text, /First 200K +230K tokens +[ ]{20} +0 +3 lost, 2 more reported only by this cut\n/);
+  assert.match(text, /Whole session .*#{20} +3 verified\n/);
+  assert.match(text, /First 1M +1\.16M tokens +#{13}[ ]+ 2 of the 3 above +1 lost, 1 more reported only by this cut\n/);
+  assert.match(text, /First 200K +230K tokens +[ ]{20} +0 of the 3 above +3 lost, 2 more reported only by this cut\n/);
   // The order is largest first, whatever order the cuts ran or were given in.
   assert.ok(text.indexOf("First 1M") < text.indexOf("First 200K"));
   assert.doesNotMatch(text, /not in the whole-session run/);

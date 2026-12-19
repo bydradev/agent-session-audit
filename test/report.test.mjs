@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildReport, sessionBytesLine, sessionSummary, summaryLine } from "../src/report.mjs";
+import { buildReport, sessionBytesLine, sessionBytesLines, sessionSummary, summaryLine } from "../src/report.mjs";
 import { findingKey } from "../src/compare.mjs";
 
 const verified = {
@@ -343,4 +343,25 @@ test("the Markdown report lists verified findings most severe first, in report o
   assert.deepEqual(order, ["b1", "b2", "j1", "m1"]);
   // The JSON keeps the model's order; the page sorts for display.
   assert.deepEqual(json.findings.verified.map((finding) => finding.rule), ["m1", "b1", "j1", "b2"]);
+});
+
+test("the terminal gets the byte accounting as short lines, one fact each", () => {
+  const bytes = { total: 1000, kept: 400, structure: 150, metadata: 100, reasoning: 50, binary: 0, toolDetails: 200, providerCopy: 30, repeated: 70, narrowed: 0 };
+  const session = sessionSummary({ files: 2, records: 40, events: 321, references: 3 }, bytes);
+  assert.deepEqual(sessionBytesLines(session), [
+    "1,000 bytes read",
+    "400 bytes kept and sent",
+    "600 bytes not sent, by kind:",
+    "  150 record structure (ids, timestamps, usage, JSON syntax)",
+    "  200 tool result details for the CLI's display",
+    "  30 provider replay copies",
+    "  100 storage metadata",
+    "  50 private reasoning",
+    "  70 repeated outputs, referenced",
+  ]);
+  for (const line of sessionBytesLines(session)) assert.ok(line.length <= 72, line);
+  const all = sessionSummary({ files: 1, events: 1 }, { total: 10, kept: 10 });
+  assert.deepEqual(sessionBytesLines(all), ["10 bytes read", "10 bytes kept and sent"]);
+  assert.match(sessionBytesLines({ ...all, bytesOvercounted: 5 }).at(-1), /exceed the total by 5 bytes/);
+  assert.deepEqual(sessionBytesLines({}), []);
 });
