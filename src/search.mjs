@@ -16,7 +16,7 @@ import { AuditError } from "./errors.mjs";
 import { askNumber, askYesNo } from "./interactive.mjs";
 import { OUTPUT_RESERVE } from "./subq.mjs";
 import { estimateTokens } from "./tokens.mjs";
-import { safeLine, shortTokens } from "./terminal.mjs";
+import { createStyle, safeLine, shortTokens } from "./terminal.mjs";
 import { buildEvents } from "./events.mjs";
 import { packRequest } from "./pack.mjs";
 import { sessionClues } from "./repo.mjs";
@@ -104,6 +104,7 @@ export async function searchSessions({
   homeDir,
   maxContext = 4_000_000,
   stdout = process.stdout,
+  env = process.env,
   now = Date.now,
 } = {}) {
   const interactive = prompter !== null;
@@ -144,7 +145,8 @@ export async function searchSessions({
     const page = ordered.slice(shown.length, shown.length + DISPLAY_LIMIT);
     estimateRuns(page, { maxContext, stdout, now });
     const sorted = largestFirst(page, "tokens");
-    stdout.write(`${formatRuns(sorted, { maxContext, offset: shown.length, hidden: ordered.length - shown.length - sorted.length, header: shown.length === 0, homeDir })}\n`);
+    const style = createStyle(stdout, env);
+    stdout.write(`${formatRuns(sorted, { maxContext, offset: shown.length, hidden: ordered.length - shown.length - sorted.length, header: shown.length === 0, homeDir, style })}\n`);
     shown.push(...sorted);
   };
   showPage();
@@ -455,34 +457,40 @@ function printListing(stdout, entries) {
 }
 
 /**
- * A numbered table of sessions: date, CLI, repository (display name),
- * estimated tokens of one request, whether it fits the limit, and a mark for
- * sessions over 1M tokens. `offset` continues the numbering on later pages.
+ * A numbered table of sessions under a header row: date, CLI, repository
+ * (display name), size (estimated tokens of one request), whether it fits
+ * the limit, and a mark for sessions over 1M tokens, whose size is coloured
+ * when `style` has colour. The footnotes are dimmed. `offset` continues the
+ * numbering on later pages; `header` (the first page) adds the note on the
+ * size column.
  */
-export function formatRuns(runs, { maxContext = 4_000_000, hidden = 0, offset = 0, header = true, homeDir } = {}) {
+export function formatRuns(runs, { maxContext = 4_000_000, hidden = 0, offset = 0, header = true, homeDir, style = createStyle(null, {}) } = {}) {
   const lines = [];
   const limit = maxContext % 1_000_000 === 0 ? `${maxContext / 1_000_000}M` : nf.format(maxContext);
   lines.push("");
-  if (header) {
-    lines.push(`  ${"#".padStart(3)}  ${"date".padEnd(10)}  ${"CLI".padEnd(11)}  ${"repository".padEnd(24)}  ${"est. tokens".padStart(11)}  ${limit} limit`);
-  }
+  lines.push(style.bold(`  ${"#".padStart(3)}  ${"date".padEnd(10)}  ${"CLI".padEnd(11)}  ${"repository".padEnd(24)}  ${"size".padStart(11)}  fits the ${limit} limit?`));
   runs.forEach((run, index) => {
     const size = `${run.estimated === "rough" ? "~" : ""}${shortTokens(run.tokens)}`;
     const tokens = `${size}${run.long ? " *" : "  "}`;
+    // Pad first, then colour, so the escape codes do not shift the columns.
+    const padded = tokens.padStart(11);
+    const sizeCell = run.long ? `${padded.slice(0, padded.length - tokens.length)}${style.yellow(tokens)}` : padded;
     lines.push(
-      `  ${`${offset + index + 1}.`.padStart(3)}  ${formatDate(run)}  ${clip(safeLine(run.label, { homeDir }), 11).padEnd(11)}  ${clip(safeLine(run.repository, { homeDir }), 24).padEnd(24)}  ${tokens.padStart(11)}  ${run.fit ?? (run.fits ? "fits" : "may not fit")}`,
+      `  ${`${offset + index + 1}.`.padStart(3)}  ${formatDate(run)}  ${clip(safeLine(run.label, { homeDir }), 11).padEnd(11)}  ${clip(safeLine(run.repository, { homeDir }), 24).padEnd(24)}  ${sizeCell}  ${run.fit ?? (run.fits ? "fits" : "may not fit")}`,
     );
   });
   if (hidden > 0) lines.push(`  … ${nf.format(hidden)} smaller session(s) not shown yet`);
   // Only the footnotes that apply to the rows on this page; the general one
-  // about the column goes with the column header.
-  if (runs.some((run) => run.long)) lines.push("  * over 1M tokens: a long session, where reading all of it at once matters");
-  if (header) lines.push("  est. tokens: one request, estimated from the transcript before rules and the diff are added.");
+  // about the size column goes with the first page.
+  const notes = [];
+  if (runs.some((run) => run.long)) notes.push("  * over 1M tokens: a long session, where reading all of it at once matters");
+  if (header) notes.push("  size: estimated tokens of one request, from the transcript before rules and the diff are added.");
   if (runs.some((run) => (run.fit ?? (run.fits ? "fits" : "may not fit")) === "may not fit")) {
-    lines.push("  may not fit: close to the limit (or too large to estimate here); the exact figure is shown");
-    lines.push("  before anything is sent.");
+    notes.push("  may not fit: close to the limit (or too large to estimate here); the exact figure is shown");
+    notes.push("  before anything is sent.");
   }
-  if (runs.some((run) => run.estimated === "rough")) lines.push("  ~: a rough estimate from the file size.");
+  if (runs.some((run) => run.estimated === "rough")) notes.push("  ~: a rough estimate from the file size.");
+  lines.push(...notes.map((note) => style.dim(note)));
   lines.push("");
   return lines.join("\n");
 }

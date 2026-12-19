@@ -462,9 +462,12 @@ for input.
   then asks "57 sessions found, showing the 20 largest. Type a number (1-20)
   to audit that session, m to show the next 20, or q to quit:" (the session
   question; the `m` part only while more remain, `q` audits nothing). Each
-  page prints only the footnotes that apply to its rows (the over-1M mark,
-  `may not fit`, the rough `~` size); the note on the size column goes with
-  the first page.
+  page has a header row (`#`, date, CLI, repository, size, "fits the 4M
+  limit?") and prints only the footnotes that apply to its rows (the over-1M
+  mark, `may not fit`, the rough `~` size), dimmed; the note on the size
+  column goes with the first page. The size of a session over 1M tokens is
+  coloured. Colour follows the rest of the output (a terminal, `NO_COLOR`
+  unset or empty, `TERM` not `dumb`).
   Pages are cut by file size; the rows of a page are then read with the
   transcript parsers (`estimateRuns`) and ordered by the estimated size of one
   request without rules or diff, with a fit state (`fits`; `may not fit` within

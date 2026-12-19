@@ -152,6 +152,7 @@ export async function runOwnSession(options, io) {
     homeDir: io.homeDir ?? os.homedir(),
     maxContext: options.maxContext,
     stdout: io.stdout,
+    env: io.env,
   });
   if (found.inputs.length === 0) {
     if (found.reason === "none-chosen") {

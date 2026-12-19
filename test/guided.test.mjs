@@ -285,8 +285,8 @@ test("listed sizes come from the parsers: large first, with fits, may not fit, o
     // the over-1M mark; parsed, it is about 1.5K tokens and fits.
     assert.match(rows[2], /^ +3\. +2026-01-03  OMP +padded +1\.\dK +fits$/);
     assert.match(rows[3], /^ +4\. .* small +\d+ +fits$/);
-    assert.match(stdout.text, /est\. tokens +1,050,000 limit/);
-    assert.match(stdout.text, /est\. tokens: one request, estimated from the transcript/);
+    assert.match(stdout.text, /^ +# +date +CLI +repository +size +fits the 1,050,000 limit\?$/m);
+    assert.match(stdout.text, /size: estimated tokens of one request, from the transcript/);
     assert.match(stdout.text, /\* over 1M tokens/);
     assert.match(stdout.text, /4 session\(s\)/);
     // The chosen line has no token figure that could contradict the request preview.
@@ -355,10 +355,30 @@ test("the session question says how many were found and shown, and offers m only
   assert.equal(sessionQuestion({ total: 1, shown: 1 }), "1 session found. Type 1 to audit it, or q to quit: ");
 });
 
+test("the session list has a header row, colours sizes over 1M and dims the footnotes, only with colour", async () => {
+  const { createStyle } = await import("../src/terminal.mjs");
+  const run = (extra) => ({ tokens: 10, fit: "fits", estimated: "parsed", long: false, label: "OMP", repository: "r", mtimeMs: 0, ...extra });
+  const rows = [run({ tokens: 2_500_000, long: true }), run({ fit: "may not fit" })];
+  const colour = formatRuns(rows, { style: createStyle({ isTTY: true }, {}) });
+  assert.match(colour, /^\x1b\[1m +# +date +CLI +repository +size +fits the 4M limit\?\x1b\[22m$/m);
+  assert.match(colour, /^ +1\. .* \x1b\[33m2\.5M \*\x1b\[39m  fits$/m);
+  assert.doesNotMatch(colour.split("\n").find((line) => / 2\. /.test(line)), /\x1b/, "sizes up to 1M are not coloured");
+  for (const line of colour.split("\n").filter((text) => /over 1M tokens:|size:|may not fit:|before anything/.test(text))) {
+    assert.match(line, /^\x1b\[2m.*\x1b\[22m$/, line);
+  }
+  // Without colour the columns line up exactly as with it, and there are no escape codes.
+  const strip = (text) => text.replace(/\x1b\[\d+m/g, "");
+  for (const env of [{ NO_COLOR: "1" }, { TERM: "dumb" }]) {
+    assert.equal(formatRuns(rows, { style: createStyle({ isTTY: true }, env) }), strip(colour));
+  }
+  assert.equal(formatRuns(rows, { style: createStyle({ isTTY: false }, {}) }), strip(colour));
+  assert.equal(formatRuns(rows), strip(colour));
+});
+
 test("formatRuns prints only the footnotes that apply to the rows on the page", () => {
   const run = (extra) => ({ tokens: 10, fit: "fits", estimated: "parsed", long: false, label: "OMP", repository: "r", mtimeMs: 0, ...extra });
   const plain = formatRuns([run()]);
-  assert.match(plain, /est\. tokens: one request/);
+  assert.match(plain, /size: estimated tokens of one request/);
   assert.doesNotMatch(plain, /^  \* over 1M/m);
   assert.doesNotMatch(plain, /may not fit:/);
   assert.doesNotMatch(plain, /~: a rough estimate/);
@@ -368,7 +388,8 @@ test("formatRuns prints only the footnotes that apply to the rows on the page", 
   assert.match(mixed, /~: a rough estimate from the file size\./);
   // A later page has no column note, but its own rows' footnotes.
   const later = formatRuns([run({ estimated: "rough" })], { header: false, offset: 20 });
-  assert.doesNotMatch(later, /est\. tokens: one request/);
+  assert.doesNotMatch(later, /size: estimated tokens/);
+  assert.match(later, /^ +# +date +CLI +repository +size +fits the 4M limit\?$/m, "every page has the header row");
   assert.match(later, /~: a rough estimate/);
   assert.doesNotMatch(later, /may not fit:/);
 });
