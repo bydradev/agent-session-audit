@@ -18,7 +18,7 @@ import { redactEvents, redactText } from "./redact.mjs";
 import { buildNarrowingError, eventTokenOffset, packRequest, withRepeatedQuestion } from "./pack.mjs";
 import { createPacer } from "./pace.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
-import { callSavant, costOf, effortLabel, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
+import { callSavant, costOf, DEFAULT_EFFORT, effortLabel, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkEvidence, checkFindings } from "./evidence.mjs";
 import { repairAmbiguous } from "./repair.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
@@ -661,6 +661,8 @@ async function runOne({
 }
 
 export async function runAudit(options, io) {
+  // A programmatic caller may leave effort out: record and show the level the request uses.
+  options = { ...options, effort: options.effort ?? DEFAULT_EFFORT };
   if ((options.base || options.head) && !options.repo) {
     throw new AuditError("--base/--head need --repo: the diff is read from the repository");
   }

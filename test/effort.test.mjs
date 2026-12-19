@@ -91,7 +91,8 @@ for (const [args, level, label] of [
       assert.equal(subq.requests.length, 1);
       assert.equal(subq.requests[0].reasoning_effort, level);
       // The summary: on its own line with Time and Cost.
-      assert.match(stdout.text, new RegExp(`  Time     .*\\n  Cost     \\$0\\.00\\n  Effort   ${label.replace(/[()]/g, "\\$&")}\\n`));
+      assert.match(stdout.text, /  Time     .*\n  Cost     \$0\.00\n/);
+      assert.ok(stdout.text.includes(`  Cost     $0.00\n  Effort   ${label}\n`), stdout.text);
       const json = JSON.parse(readFileSync(join(out, "audit.json"), "utf8"));
       assert.equal(json.effort, level);
       assert.equal(Object.keys(json).indexOf("effort"), Object.keys(json).indexOf("model") + 1);
@@ -167,4 +168,19 @@ test("--effort max given at the start carries into the guided start's request", 
     subq.close();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("the HTML page's inline effort rule is in step with DEFAULT_EFFORT", () => {
+  const template = readFileSync(new URL("../src/report-template.html", import.meta.url), "utf8");
+  assert.ok(template.includes(`D.effort === ${JSON.stringify(DEFAULT_EFFORT)} ? ${JSON.stringify(effortLabel(DEFAULT_EFFORT))}`));
+});
+
+test("runAudit called without an effort records and shows the default", async () => {
+  const { runAudit } = await import("../src/audit.mjs");
+  const stdout = sink();
+  const { createPrompter } = await import("../src/interactive.mjs");
+  const { ask } = scripted("n");
+  const prompter = createPrompter({ isTTY: true, ask, stdout });
+  await runAudit({ sessions: [FIXTURE], baseUrl: "http://127.0.0.1:1/v1" }, { stdout, stderr: sink(), env: KEY_ENV, prompter });
+  assert.ok(stdout.text.includes("  Effort: high (default)\n"), stdout.text);
 });

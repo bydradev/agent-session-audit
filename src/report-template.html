@@ -649,6 +649,7 @@ table.kv td:first-child { color: var(--ink-2); }
       h("dl", {}, [
         ["Session", (src.cli || "") + (src.repository ? ", " + src.repository : "")],
         ["Model", D.model || ""]
+      // DEFAULT_EFFORT and effortLabel in src/subq.mjs (the page cannot import); keep them in step.
       ].concat(D.effort ? [["Effort", D.effort === "high" ? "high (default)" : String(D.effort)]] : []).concat(narrowings().length ? [["Narrowed", narrowings().map(function (n) { return n.flag; }).join(", ")]] : [])
        .concat((D.runs || 1) > 1 ? [["Runs", D.runs + " per context size, merged"]] : []).concat([
         ["Generated", (D.generatedAt || "").replace("T", " ").replace(/:\d\d(\.\d+)?Z$/, " UTC")]
