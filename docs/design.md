@@ -431,6 +431,7 @@ in it is redacted again before it is written. Fields beyond the obvious ones
 
 | Field | Meaning | Computed in |
 | --- | --- | --- |
+| `effort` | the reasoning effort asked for (`--effort`): `"low"`, `"high"` (the default) or `"max"`; null in reports made before it was recorded. The preview, summary, Markdown facts table and HTML header show it with `effortLabel` in `src/subq.mjs`: `high (default)` for the default, else the level alone | `src/audit.mjs`, `src/report.mjs` |
 | `contextLimit` | the model's context limit, from `--max-context` (default 4,000,000) | `src/audit.mjs` |
 | `source` | `cli` (the lead file's format label: OMP, Claude Code, Codex), `repository` (the `--repo` directory's basename, never a path; null without `--repo`) and `files` (transcript files read, as `session.files`; skipped non-transcript files are not counted) | `src/audit.mjs`, format `label` in `src/transcripts/*` |
 | `session` | `files`, `records`, `events`, `repeatedOutputs` and the byte accounting above; the first version's fields keep their names; their values follow the refined categories (base64 markers are no longer counted as binary, Claude `redacted_thinking` is reasoning, Codex tool display records are tool details): `inputBytes` (re-serialized record bytes), `keptBytes` (event text plus 64 bytes per event), `droppedBytes` and `dropped.{metadata,reasoning,binary}`, `references`, `referencedBytes` | `src/events.mjs` (`buildEvents`, `narrowBytes`), `src/report.mjs` (`sessionSummary`) |
@@ -647,7 +648,9 @@ count is a maximum (at most one per audit call). Then the one request against
 the limit, then a "Retries:" line with the upper bound if Savant answers
 without reviewing: up to 5 attempts per read, so up to five times the audit
 requests and their input tokens. `planCalls` and `planLines` in `src/audit.mjs` build it;
-the cut packs made for it are the ones the run sends.
+the cut packs made for it are the ones the run sends. An "Effort:" line
+shows the reasoning effort (`high (default)`, or the level given); the
+summary shows it again below Time and Cost.
 
 On a terminal it then asks "Open the report in your browser?" and what to
 save. `--open` opens the report without asking. `--html` only writes the file,

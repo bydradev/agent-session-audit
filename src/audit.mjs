@@ -18,7 +18,7 @@ import { redactEvents, redactText } from "./redact.mjs";
 import { buildNarrowingError, eventTokenOffset, packRequest, withRepeatedQuestion } from "./pack.mjs";
 import { createPacer } from "./pace.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
-import { callSavant, costOf, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
+import { callSavant, costOf, effortLabel, OUTPUT_RESERVE, PRICING } from "./subq.mjs";
 import { capFindings, checkEvidence, checkFindings } from "./evidence.mjs";
 import { repairAmbiguous } from "./repair.mjs";
 import { compareRuns, findingKey } from "./compare.mjs";
@@ -301,6 +301,7 @@ async function confirmAudit({ options, io, packed, files, context, plan }) {
   out.write(`\nAbout to send to ${options.model} at ${options.baseUrl}:\n`);
   out.write(`  Files:  ${plural(files.length, "transcript file")}\n`);
   out.write(`  Events: ${nf.format(packed.includedEvents)} of ${nf.format(packed.totalEvents)} included\n`);
+  out.write(`  Effort: ${effortLabel(options.effort)}\n`);
   out.write(`  ${lines.requests}\n`);
   for (const line of lines.tokens) out.write(`  ${line}\n`);
   out.write(`  ${lines.retries}\n`);
@@ -891,6 +892,7 @@ export async function runAudit(options, io) {
   const jsonPath = options.jsonPath ?? path.join(outDir, "audit.json");
   const report = buildReport({
     model: full.model,
+    effort: options.effort,
     baseUrl: options.baseUrl,
     contextLimit: options.maxContext,
     source: {
@@ -948,6 +950,7 @@ export async function runAudit(options, io) {
     usage: totalUsage,
     costUSD,
     durationMs,
+    effort: options.effort,
     reviewed: full.reviewed,
     attempts: full.attempts,
   };

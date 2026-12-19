@@ -13,6 +13,16 @@ export const DEFAULT_BASE_URL = "https://api.subq.ai/v1";
 export const DEFAULT_MODEL = "subq-savant-1.4";
 export const MAX_CONTEXT = 4_000_000;
 export const OUTPUT_RESERVE = 65_536;
+/** --effort's default, and the effort the published recall results were measured at. */
+export const DEFAULT_EFFORT = "high";
+
+/**
+ * The effort as the preview, summary and reports show it: "high (default)"
+ * when it is the default (given or not), else the level alone ("max").
+ */
+export function effortLabel(effort) {
+  return effort === DEFAULT_EFFORT ? `${effort} (default)` : String(effort);
+}
 
 // docs.subq.ai/using-the-api/models, read 2026-12-18: Savant 1.4 lists every
 // rate as Free, and rates are the same at any prompt length.
@@ -95,7 +105,7 @@ export async function callSavant({
   validate = (parsed) => malformedReason(parsed),
   timeoutMs = 1_800_000,
   maxTokens = OUTPUT_RESERVE,
-  effort = "high",
+  effort = DEFAULT_EFFORT,
   fetchImpl = globalThis.fetch,
   retryDelayMs = 2_000,
   stream = true,

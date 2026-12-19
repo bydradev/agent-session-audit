@@ -7,6 +7,7 @@ import { createPrompter } from "./interactive.mjs";
 import { searchSessions } from "./search.mjs";
 import { runDemo, runGuided, runOwnSession } from "./guided.mjs";
 import { createProgress } from "./terminal.mjs";
+import { DEFAULT_EFFORT } from "./subq.mjs";
 
 export const USAGE = `Usage: agent-session-audit [options] [<session-file-or-dir>...]
 
@@ -94,7 +95,7 @@ const OPTIONS = {
   runs: { type: "string", default: "1" },
   "no-repair": { type: "boolean", default: false },
   timeout: { type: "string", default: "1800" },
-  effort: { type: "string", default: "high" },
+  effort: { type: "string", default: DEFAULT_EFFORT },
   search: { type: "string" },
   demo: { type: "string" },
   "keep-demo": { type: "boolean", default: false },

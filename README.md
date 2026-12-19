@@ -82,7 +82,7 @@ Follow these steps when a user asks you to audit a coding agent's session with t
    npx github:bydradev/agent-session-audit <session files> --repo <path> --base <rev> --head <rev> --yes --out <dir>
    ```
 
-   `--effort <low|high|max>` sets Savant's reasoning effort (default `high`). The published results were measured at `high`, apart from two `max` calls on one real session (see [Savant often answers without reviewing](#savant-often-answers-without-reviewing)); `max` has not been measured on the recall fixtures.
+   `--effort <low|high|max>` sets Savant's reasoning effort (default `high`); the preview, summary and reports show it (`Effort: high (default)`) and `audit.json` records it as `effort`. The published results were measured at `high`, apart from two `max` calls on one real session (see [Savant often answers without reviewing](#savant-often-answers-without-reviewing)); `max` has not been measured on the recall fixtures.
 
    If a run stops with exit 2 because the session is over the 4M limit, add `--lead-only` (drop subagent sessions) or `--window <base>..<head>` (keep the events between two commits). Add `--compare` for the 1M and 200K reads and `--html <dir>/report.html` for the HTML report.
 4. **Get consent first.** `--yes` skips the confirmation, and without a terminal the request is sent without one anyway. Before a real session, tell your user what will be sent (the transcript, rules and diff; the dry run gives files, events and tokens) and wait for their yes.
