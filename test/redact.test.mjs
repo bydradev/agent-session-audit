@@ -349,6 +349,8 @@ test("a URL password holding # or ? is still redacted", () => {
   for (const [text, want] of [
     ["redis://:my#secret99@localhost:6379", "redis://:[REDACTED:url_password]@localhost:6379"],
     ["postgres://admin:Pa?ss9word@db/app", "postgres://admin:[REDACTED:url_password]@db/app"],
+    // No host before the ":", so the digits cannot be a port.
+    ["redis://:123#abc999@host", "redis://:[REDACTED:url_password]@host"],
   ]) {
     assert.equal(redactText(text, {}).text, want);
   }

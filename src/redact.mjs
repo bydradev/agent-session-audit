@@ -256,7 +256,10 @@ function redactPlain(text, homeDir) {
   });
 
   out = out.replace(URL_PASSWORD, (match, prefix, password, at) => {
-    if (/^\$(?:[A-Za-z_][A-Za-z0-9_]*$|[{(])|^%[A-Za-z_][A-Za-z0-9_]*%$|^\{\{|^\[REDACTED:|^\*+$|^\d+[?#]/.test(password) || PLACEHOLDERS.has(password.toLowerCase())) return match;
+    if (/^\$(?:[A-Za-z_][A-Za-z0-9_]*$|[{(])|^%[A-Za-z_][A-Za-z0-9_]*%$|^\{\{|^\[REDACTED:|^\*+$/.test(password) || PLACEHOLDERS.has(password.toLowerCase())) return match;
+    // A port after a host, then a query or fragment: not a password. With
+    // nothing before the ":" (redis://:123#x@h) there is no host to have a port.
+    if (/^\d+[?#]/.test(password) && !prefix.endsWith("://:")) return match;
     bump(counts, "url_password");
     return `${prefix}[REDACTED:url_password]${at}`;
   });
