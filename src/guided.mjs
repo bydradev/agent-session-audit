@@ -13,6 +13,7 @@ import { loadEvents, runAudit } from "./audit.mjs";
 import { askNumber, askYesNo } from "./interactive.mjs";
 import { describeRevision, inferRevisions, sessionClues } from "./repo.mjs";
 import { leadOnlyRun, searchSessions } from "./search.mjs";
+import { OUTPUT_RESERVE } from "./subq.mjs";
 import { createStyle, safeLine, shortTokens } from "./terminal.mjs";
 import { DEMO_SIZES, generateFixture } from "../fixtures/recall/generate.mjs";
 
@@ -203,7 +204,8 @@ export async function runOwnSession(options, io) {
 // The stop after "n" at the lead-only offer: the packer's flags, exit 2.
 function overLimitStop(run, options) {
   return new AuditError(
-    `the session is about ${shortTokens(run.tokens)} tokens (one request, estimated before rules and the diff), over the ` +
+    `the session is about ${shortTokens(run.tokens)} tokens (one request, estimated before rules and the diff), which with ` +
+      `${OUTPUT_RESERVE.toLocaleString("en-US")} reserved for the response is over the ` +
       `${(options.maxContext ?? 4_000_000).toLocaleString("en-US")} token context limit. Narrow the session and retry:\n` +
       "  --window <base>..<head>  keep the events between two commits\n" +
       "  --lead-only             keep the lead session and drop its subagents",

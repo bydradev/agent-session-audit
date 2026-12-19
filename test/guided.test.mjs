@@ -564,7 +564,7 @@ test("own session over the limit: it offers the lead session alone with its size
       homeDir: home, stdout: sink(), stderr, env: KEY_ENV,
     });
     assert.equal(quitCode, 2);
-    assert.match(stderr.text, /over the 200,000 token context limit\. Narrow the session and retry:\n  --window <base>\.\.<head>.*\n  --lead-only/);
+    assert.match(stderr.text, /with 65,536 reserved for the response is over the 200,000 token context limit\. Narrow the session and retry:\n  --window <base>\.\.<head>.*\n  --lead-only/);
     assert.ok(!quit.some((question) => /Continue\?/.test(question)));
     assert.equal(subq.requests.length, 0);
   } finally {
