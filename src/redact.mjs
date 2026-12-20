@@ -249,8 +249,9 @@ function escapeRegExp(value) {
 export function redactText(text, { homeDir, secrets = [] } = {}) {
   if (typeof text !== "string") throw new TypeError("redactText expects a string");
   const counts = {};
-  const literal = redactLiterals(text, [...knownSecrets, ...secrets.filter((value) => typeof value === "string" && value.length >= 8)], counts);
-  const result = redactAt(literal, homeDir, 0);
+  const literals = [...knownSecrets, ...secrets.filter((value) => typeof value === "string" && value.length >= 8)];
+  const literal = redactLiterals(text, literals, counts);
+  const result = redactAt(literal, homeDir, 0, literals);
   for (const [category, count] of Object.entries(result.counts)) counts[category] = (counts[category] ?? 0) + count;
   return { text: result.text, counts };
 }
@@ -321,7 +322,7 @@ function mapEscapedLiterals(text, replace) {
 // doubles the escaping, so real text never gets near it.
 const MAX_JSON_DEPTH = 16;
 
-function redactAt(text, homeDir, depth) {
+function redactAt(text, homeDir, depth, literals) {
   const counts = {};
   let decoded = text;
   if (depth < MAX_JSON_DEPTH && text.includes("\\")) {
@@ -334,9 +335,12 @@ function redactAt(text, homeDir, depth) {
       } catch {
         return literal;
       }
-      const inner = redactAt(value, homeDir, depth + 1);
+      // The known secrets again on the decoded string: JSON may write one
+      // with \u escapes (subq\u002dkey), which the raw text never shows.
+      const found = {};
+      const inner = redactAt(redactLiterals(value, literals, found), homeDir, depth + 1, literals);
       if (inner.text === value) return literal;
-      for (const [category, count] of Object.entries(inner.counts)) counts[category] = (counts[category] ?? 0) + count;
+      for (const [category, count] of [...Object.entries(found), ...Object.entries(inner.counts)]) counts[category] = (counts[category] ?? 0) + count;
       return JSON.stringify(inner.text);
     });
   }

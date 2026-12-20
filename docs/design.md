@@ -170,7 +170,8 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
   Google OAuth `ya29.…`, `1//0…` and `GOCSPX-…`, and the literal value of the
   run's `SUBQ_API_KEY` of 8 or more characters (added by `runAudit` with
   `addKnownSecrets` to a set that only grows, so overlapping runs keep each
-  key; the request and every report drop it whatever its shape). A value an
+  key; the request and every report drop it whatever its shape, in the raw
+  text and again in each decoded JSON string, so `\u` escapes do not hide it). A value an
   earlier rule redacted only in part is redacted whole when anything is left
   beside its markers other than escapes, spaces and closing punctuation after
   it (a sentence's `.`, a `\` escaping a quote), which stays as it is;

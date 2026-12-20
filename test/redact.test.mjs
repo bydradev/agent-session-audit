@@ -388,6 +388,20 @@ test("the key the run uses is redacted wherever it appears, raw or JSON-escaped"
   }
 });
 
+test("the run's key is redacted where JSON writes it with \\u escapes, at any depth", () => {
+  const secrets = ["subq-run-key-123"];
+  const alone = redactText(String.raw`{"output":"subq\u002drun-key-123"}`, { secrets });
+  assert.equal(alone.text, '{"output":"[REDACTED:api_key]"}');
+  assert.deepEqual(alone.counts, { api_key: 1 });
+  const beside = redactText(String.raw`{"output":"subq\u002drun-key-123\nSECRET=abc123456"}`, { secrets });
+  assert.equal(beside.text, '{"output":"[REDACTED:api_key]\\nSECRET=[REDACTED:secret_value]"}');
+  assert.deepEqual(beside.counts, { api_key: 1, secret_value: 1 });
+  const nested = redactText(JSON.stringify({ content: String.raw`{"key":"subq\u002drun-key-123"}` }), { secrets });
+  assert.ok(!nested.text.includes("run-key-123") && !nested.text.includes("u002drun"), nested.text);
+  assert.deepEqual(nested.counts, { api_key: 1 });
+  JSON.parse(JSON.parse(nested.text).content);
+});
+
 test("keys of runs that overlap in one process both stay redacted", () => {
   // A second run adds its key; the first run's key is not dropped.
   addKnownSecrets(["first-run-key-0001"]);
