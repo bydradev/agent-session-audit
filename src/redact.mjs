@@ -147,6 +147,13 @@ const SECRET_FLAG = new RegExp(
 const CURL_USER = /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))["']?[^\s:'"@]*:)([^\s'"]+)/g;
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
+// Not inside a word; a diff's "+" or "-" at a line start counts as none.
+function isWordStart(whole, i) {
+  const before = whole[i - 1] ?? "";
+  if (!/[A-Za-z0-9_-]/.test(before)) return true;
+  return (before === "+" || before === "-") && (i === 1 || whole[i - 2] === "\n");
+}
+
 // Advances the curl state over whole[state.pos, end).
 function scanCurl(state, whole, end) {
   for (let i = state.pos; i < end; i += 1) {
@@ -158,14 +165,16 @@ function scanCurl(state, whole, end) {
     } else if (c === "\n") {
       state.active = false;
       state.quote = "";
+    } else if (c === "c" && whole.startsWith("curl", i) && /[ \t]/.test(whole[i + 4] ?? "") && isWordStart(whole, i)) {
+      // In any quote state: a tool call's {"command":"curl …"}, bash -c
+      // 'curl …', or prose with an apostrophe earlier on the line.
+      state.active = true;
     } else if (state.quote) {
       if (c === state.quote) state.quote = "";
     } else if (c === '"' || c === "'") {
       state.quote = c;
     } else if (c === "|" || c === ";" || c === "&") {
       state.active = false;
-    } else if (c === "c" && whole.startsWith("curl", i) && /[ \t]/.test(whole[i + 4] ?? "") && !/[A-Za-z0-9_-]/.test(whole[i - 1] ?? "")) {
-      state.active = true;
     }
   }
   state.pos = Math.max(state.pos, end);

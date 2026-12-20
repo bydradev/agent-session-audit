@@ -338,6 +338,25 @@ const LATER_PATTERNS = [
     match: ["sent apiToken: tk_9988776655 in the log", "sent apiToken: [REDACTED:header] in the log", "header"],
     miss: "struct C { apiToken: Option<String>, }",
   },
+  {
+    name: "curl -u inside a plain JSON tool call",
+    match: ['{"command":"curl -u admin:hunter22x https://x"}', '{"command":"curl -u admin:[REDACTED:secret_value] https://x"}', "secret_value"],
+    miss: '{"command":"docker run -u 1000:1000 img"}',
+  },
+  {
+    name: "curl -u inside quotes or after an apostrophe",
+    match: [
+      "bash -c 'curl -u admin:hunter22x x'; ssh box \"curl -u admin:hunter22x x\"; Here's how: curl -u admin:hunter22x x",
+      "bash -c 'curl -u admin:[REDACTED:secret_value] x'; ssh box \"curl -u admin:[REDACTED:secret_value] x\"; Here's how: curl -u admin:[REDACTED:secret_value] x",
+      "secret_value",
+    ],
+    miss: "echo curl; tar -u a:bcdefghij",
+  },
+  {
+    name: "curl -u on a removed diff line",
+    match: ["-curl -u admin:hunter22x x", "-curl -u admin:[REDACTED:secret_value] x", "secret_value"],
+    miss: "a-curl -u admin:hunter22x x",
+  },
 ];
 
 for (const { name, match: [input, expected, category], miss } of LATER_PATTERNS) {
