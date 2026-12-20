@@ -185,12 +185,17 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
   plus the AWS credentials file's `aws_secret_access_key = …`, the value of a
   secret flag (`--password=VALUE`, `--password VALUE`, `--token`, `--api-key`,
   `--client-secret`…; with a space, an unquoted letters-only value is prose)
-  and the password of `curl -u user:password` inside a curl command (one
-  forward scan tracks whether the current command began with `curl`). A value is kept
+  and the password of `curl -u user:password` (or `-uuser:password`) inside a
+  curl command (one forward scan, each character once, tracks whether the
+  current command began with `curl`; a command ends at an unescaped newline
+  or at `|`, `;` or `&` outside quotes). A diff's `+` or `-` may lead any of
+  these. A value is kept
   when it is shorter than 6 characters, a reference (`$NAME`, `${…}`, `$(…)`,
   `%NAME%`, `{{ … }}`, `process.env…`), a placeholder (`<…>`, `***`,
-  `password`, `changeme`), or looks like code (a whole call, a dotted name, a
-  trailing `,` or `;`, or an unquoted bare word in YAML). `name = value` is
+  `password`, `changeme`), or looks like code (a whole call or one cut short
+  by a quote, a dotted name, a trailing `,` or `;`, a comparison, `{name}`, a
+  type such as `Option<String>`, an unquoted bare word in YAML, or a bare
+  identifier after a lower- or mixed-case name, read as a keyword argument). `name = value` is
   not matched: in a transcript it is mostly code. Inside a JSON string a
   newline is `\n` and a quote `\"` (tool-call arguments are
   `JSON.stringify(args)`, and tool output is often JSON or JSON lines), so

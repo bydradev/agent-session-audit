@@ -308,6 +308,36 @@ const LATER_PATTERNS = [
     match: ["dbPassword=hunter22x ./run", "dbPassword=[REDACTED:secret_value] ./run", "secret_value"],
     miss: "dbPassword=config.db.password ./run",
   },
+  {
+    name: "curl -u after a quoted URL holding &",
+    match: ['curl "https://x/?a=1&b=2" -u admin:hunter22x', 'curl "https://x/?a=1&b=2" -u admin:[REDACTED:secret_value]', "secret_value"],
+    miss: "curl https://x/?a=1 && tool -u admin:hunter22x",
+  },
+  {
+    name: "curl -u on a continued line",
+    match: ["curl https://x \\\n  -u admin:hunter22x", "curl https://x \\\n  -u admin:[REDACTED:secret_value]", "secret_value"],
+    miss: "curl https://x\n  tool -u admin:hunter22x",
+  },
+  {
+    name: "curl -u with the value attached",
+    match: ["curl -uadmin:hunter22x https://x", "curl -uadmin:[REDACTED:secret_value] https://x", "secret_value"],
+    miss: "docker run -u 1000:1000 img; ls -uv a:b",
+  },
+  {
+    name: "Authorization header on a removed diff line",
+    match: ["-Authorization: Basic dXNlcjpwYXNz", "-Authorization: Basic [REDACTED:header]", "header"],
+    miss: "a-Authorization: Basic dXNlcjpwYXNz",
+  },
+  {
+    name: "lower-case assignment beside keyword arguments and other code",
+    match: ["db_password=hunter22x", "db_password=[REDACTED:secret_value]", "secret_value"],
+    miss: "OpenAI(api_key=api_key); connect(password=db_password); f'?token={token}'; token=request.args.get('t'); password==hunter22x",
+  },
+  {
+    name: "header value beside a field type",
+    match: ["sent apiToken: tk_9988776655 in the log", "sent apiToken: [REDACTED:header] in the log", "header"],
+    miss: "struct C { apiToken: Option<String>, }",
+  },
 ];
 
 for (const { name, match: [input, expected, category], miss } of LATER_PATTERNS) {
@@ -366,7 +396,7 @@ test("redaction stays linear on long runs of letters, digits, quotes and URL-lik
   // A literal regex retried from every escaped quote of a JSON line cut
   // mid-string took 100 s for 760K characters.
   const size = 1_000_000;
-  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`, `PASSWORD="${"\\a".repeat(size / 2)}`, `PASSWORD=${"\\!".repeat(size / 2)}`, "curl -u a:".repeat(size / 10), `curl ${"-u a:bcdefgh1 ".repeat(size / 14)}`, "curl | -u a:bcdefgh1 ".repeat(size / 21), "Authorization: ".repeat(size / 15), `x-${"a-".repeat(size / 2)}`, "--password ".repeat(size / 11), "a-api-key-".repeat(size / 10)]) {
+  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`, `PASSWORD="${"\\a".repeat(size / 2)}`, `PASSWORD=${"\\!".repeat(size / 2)}`, "curl -u a:".repeat(size / 10), `curl ${"-u a:bcdefgh1 ".repeat(size / 14)}`, "curl | -u a:bcdefgh1 ".repeat(size / 21), "Authorization: ".repeat(size / 15), `x-${"a-".repeat(size / 2)}`, "--password ".repeat(size / 11), "a-api-key-".repeat(size / 10), `curl ${'"-u a:bcdefgh1 '.repeat(size / 15)}`, `curl ${"\\".repeat(size)} -u a:bcdefgh1`, "-uadmin:".repeat(size / 8)]) {
     const started = Date.now();
     redactText(text, {});
     assert.ok(Date.now() - started < 2_000, `${text.slice(0, 12)}… took ${Date.now() - started} ms`);

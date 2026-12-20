@@ -98,6 +98,10 @@ function isSecretValue(raw) {
   if (NOT_A_SECRET.has(value.toLowerCase()) || PLACEHOLDERS.has(value.toLowerCase())) return false;
   // References: $NAME, ${NAME}, $(command), %NAME%, {{ template }}.
   if (/^\$(?:[A-Za-z_][A-Za-z0-9_]*$|[{(])|^%[A-Za-z_][A-Za-z0-9_]*%$|^\{\{|^<.*>$|^\[REDACTED:|^(\*+|x+|X+|\.+)$/.test(value)) return false;
+  // Code: a comparison (password==x), a template placeholder ({token}), a
+  // type (Option<String>), or a call whose quoted argument cut the value
+  // short (token=request.args.get('t') leaves "request.args.get(").
+  if (/^=|^\{[A-Za-z_][\w.]*\}$|^[A-Za-z_][\w:]*<.*>$|^[A-Za-z_$][\w$.]*\($/.test(value)) return false;
   // A whole value that is a call (getToken(), os.getenv("X")) is code.
   if (/^[A-Za-z_$][\w$.]*\(.*\)$/.test(value)) return false;
   if (/^(process\.env|os\.environ|env)\b/.test(value)) return false;
@@ -125,24 +129,47 @@ const BEARER = /(authorization:\s*bearer\s+["']?)(?!\[REDACTED:)[^\s"'\\]+|\bbea
 // (a JavaScript template literal); it stops at a space, quote, backtick,
 // backslash, comma or semicolon.
 const HEADER_SECRET =
-  /(?<![A-Za-z0-9_-])((?:x-[a-z0-9-]*?(?:key|token|secret|password)|[a-z0-9-]*?(?:api-?key|api-?token|api-?secret|auth-?token|access-?token|session-?token|private-?token|client-?secret))["']?[ \t]*:[ \t]*["'`]?)(?!\[REDACTED:)([^\s"'`\\,;]+)/gi;
+  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:x-[a-z0-9-]*?(?:key|token|secret|password)|[a-z0-9-]*?(?:api-?key|api-?token|api-?secret|auth-?token|access-?token|session-?token|private-?token|client-?secret))["']?[ \t]*:[ \t]*["'`]?)(?!\[REDACTED:)([^\s"'`\\,;]+)/gi;
 // Authorization (or Proxy-Authorization) with any scheme but Bearer, which
 // has its own rule above: the scheme word stays, the credential goes. Without
 // a scheme the whole value goes.
 const AUTHORIZATION =
-  /(?<![A-Za-z0-9_-])((?:proxy-)?authorization["']?[ \t]*:[ \t]*["'`]?(?:(?!bearer\b)[A-Za-z][A-Za-z0-9_-]*[ \t]+)?)(?!bearer\b|\[REDACTED:)([^\s"'`\\,;]+)/gi;
+  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:proxy-)?authorization["']?[ \t]*:[ \t]*["'`]?(?:(?!bearer\b)[A-Za-z][A-Za-z0-9_-]*[ \t]+)?)(?!bearer\b|\[REDACTED:)([^\s"'`\\,;]+)/gi;
 // Command-line flags whose value is a secret: --password=VALUE,
 // --password VALUE, --token, --api-key, --db-password, --client-secret...
 const SECRET_FLAG = new RegExp(
-  `(?<![A-Za-z0-9_-])(--(?:[a-z0-9]+-)*(?:password|passwd|passphrase|token|secret|api-?key|access-?key|secret-?key|auth-?token|client-?secret)(=|[ \\t]+))(?!-)(${ASSIGNED_VALUE})`,
+  `(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\\n)[+-]))(--(?:[a-z0-9]+-)*(?:password|passwd|passphrase|token|secret|api-?key|access-?key|secret-?key|auth-?token|client-?secret)(=|[ \\t]+))(?!-)(${ASSIGNED_VALUE})`,
   "gi",
 );
 // curl -u user:password (also --user, -U/--proxy-user): only the password.
-// A curl command starting, or a shell operator ending a command (newlines are
-// handled by the line start).
-const CURL_CONTEXT = /(?<![A-Za-z0-9_-])curl[ \t]|[|;&]/g;
-const CURL_USER = /(?<![A-Za-z0-9_-])((?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)["']?[^\s:'"@]*:)([^\s'"]+)/g;
+// -u user:pass, -uuser:pass (attached, as curl accepts), --user=…, -U and
+// --proxy-user likewise.
+const CURL_USER = /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))["']?[^\s:'"@]*:)([^\s'"]+)/g;
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
+
+// Advances the curl state over whole[state.pos, end).
+function scanCurl(state, whole, end) {
+  for (let i = state.pos; i < end; i += 1) {
+    const c = whole[i];
+    if (c === "\\" && whole[i + 1] === "\n") {
+      i += 1; // a continued line: the same command
+    } else if (c === "\\" && state.quote !== "'") {
+      i += 1; // an escaped character
+    } else if (c === "\n") {
+      state.active = false;
+      state.quote = "";
+    } else if (state.quote) {
+      if (c === state.quote) state.quote = "";
+    } else if (c === '"' || c === "'") {
+      state.quote = c;
+    } else if (c === "|" || c === ";" || c === "&") {
+      state.active = false;
+    } else if (c === "c" && whole.startsWith("curl", i) && /[ \t]/.test(whole[i + 4] ?? "") && !/[A-Za-z0-9_-]/.test(whole[i - 1] ?? "")) {
+      state.active = true;
+    }
+  }
+  state.pos = Math.max(state.pos, end);
+}
 
 function bump(counts, category) {
   counts[category] = (counts[category] ?? 0) + 1;
@@ -343,6 +370,9 @@ function redactPlain(text, homeDir) {
       tail = `)${tail}`;
     }
     if (!isSecretValue(secret)) return match;
+    // A lower- or mixed-case name with a bare identifier (api_key=api_key,
+    // connect(password=db_password)) is a keyword argument, not a secret.
+    if (name !== name.toUpperCase() && /^[A-Za-z_]+$/.test(secret)) return match;
     bump(counts, "secret_value");
     return `${name}${redactValue(secret)}${tail}`;
   });
@@ -389,22 +419,13 @@ function redactPlain(text, homeDir) {
     return `${prefix}${redactValue(value)}`;
   });
   // Only inside a curl command: -u is a user or group (1000:1000, app:staff)
-  // for many other tools. Matches arrive in order, so one forward scan tracks
-  // whether the current command (since the line start or the last |, ; or &)
-  // began with curl: linear, where looking back from each match was not.
-  const curl = { pos: 0, active: false };
+  // for many other tools. Matches arrive in order, so one forward scan, each
+  // character read once, tracks whether the current command began with curl.
+  // A command ends at a newline (not one escaped with "\") or at |, ; or &
+  // outside quotes (curl "https://x/?a=1&b=2" -u … is still curl).
+  const curl = { pos: 0, active: false, quote: "" };
   if (out.includes("curl")) out = out.replace(CURL_USER, (match, prefix, password, offset, whole) => {
-    // Only the text since the last match is looked at, once.
-    let since = whole.slice(curl.pos, offset);
-    const newline = since.lastIndexOf("\n");
-    if (newline >= 0) {
-      since = since.slice(newline + 1);
-      curl.active = false;
-    }
-    // Each slice starts at the previous match (which begins with "-") or after
-    // a newline, so no "curl " is cut by a slice's start.
-    for (const found of since.matchAll(CURL_CONTEXT)) curl.active = found[0] !== "|" && found[0] !== ";" && found[0] !== "&";
-    curl.pos = offset;
+    scanCurl(curl, whole, offset);
     if (!curl.active) return match;
     if (!isSecretValue(password)) return match;
     bump(counts, "secret_value");
