@@ -8,6 +8,30 @@ Date each entry, and delete it once it no longer applies.
 
 ## In progress
 
+### 2026-12-20: consent without a terminal, more redaction, refreshed report
+
+- Merged [#23](https://github.com/bydradev/agent-session-audit/pull/23)
+  (`fix!`). Without a terminal, a real session is sent only with `--yes`,
+  `--search` lists sessions without auditing one, and programmatic
+  `runAudit` callers without a prompter must pass `yes: true`. The demo,
+  whether run with `--demo` or chosen at the guided start, refuses
+  `--pr`, `--pr-file`, `--pr-title`, `--pr-body` and `--window`, so it
+  sends only invented content. Redaction now also covers secret headers
+  (a new `header` category), `--password`-style flags, `curl -u` passwords,
+  sensitive assignments in any case, and the literal value of the run's
+  `SUBQ_API_KEY` (8 or more characters). The README Limits list states the
+  patterns.
+- Merged [#25](https://github.com/bydradev/agent-session-audit/pull/25):
+  the README screenshot and `docs/sample-report.md` come from one new
+  large-demo run after #23. That run found all five plants; the five-run
+  average in the README is unchanged at 4.0.
+- Open: [#24](https://github.com/bydradev/agent-session-audit/issues/24),
+  redaction of the escaped and deeply nested forms that #23 lists as
+  limits instead of handling.
+- Open: the Release Please PR for 0.2.0
+  ([#5](https://github.com/bydradev/agent-session-audit/pull/5)), which
+  carries #23's breaking change. Releasing it is the operator's decision.
+
 ### 2026-12-19: claims corrected after an independent review
 
 - Merged through #21: the redesigned report, the guided start, the recall
