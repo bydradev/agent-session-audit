@@ -413,6 +413,19 @@ test("a value an earlier rule redacted only in part is redacted whole", () => {
   const doubled = redactText(JSON.stringify({ command: "curl -u admin:ab\\\\cd1234 https://x" }), {});
   assert.equal(doubled.text, '{"command":"curl -u admin:[REDACTED:secret_value] https://x"}');
   assert.deepEqual(doubled.counts, { secret_value: 1 });
+  // A newline or tab encoded in JSON inside JSON (\\\\n) ends the value; the
+  // text after it stays and the secret is counted once.
+  for (const [input, kept] of [
+    ['{"path":"cfg.json","content":"{\\"env\\":\\"DB_PASSWORD=hunter22x\\\\nOTHER=1\\"}"}', "\\\\nOTHER=1"],
+    ['{"content":"{\\"script\\":\\"export API_TOKEN=abc123def\\\\necho done\\"}"}', "\\\\necho done"],
+    ['{"a":"{\\"b\\":\\"curl -u admin:hunter22x\\\\nnext\\"}"}', "\\\\nnext"],
+    ['{"content":"{\\"cmd\\":\\"mysql --password=hunter22x\\\\tx\\"}"}', "\\\\tx"],
+  ]) {
+    const nested = redactText(input, {});
+    assert.ok(nested.text.includes(`[REDACTED:secret_value]${kept}`), nested.text);
+    assert.deepEqual(nested.counts, { secret_value: 1 }, input);
+    JSON.parse(nested.text);
+  }
   const escaped = redactText(JSON.stringify({ command: "curl -u admin:abc\\!def123456 https://x" }), {});
   assert.equal(escaped.text, '{"command":"curl -u admin:[REDACTED:secret_value] https://x"}');
   assert.deepEqual(escaped.counts, { secret_value: 1 });
