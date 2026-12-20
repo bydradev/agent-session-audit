@@ -167,7 +167,9 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
 - API keys and tokens (`api_key`): `sk-…`, `oc_sk_…`, GitHub `gh[pousr]_…`
   and `github_pat_…`, AWS `AKIA…`, Slack `xox[baprs]-…`, Google `AIza…`,
   Stripe `(sk|rk|pk)_(live|test)_…`, npm `npm_` plus 36 characters, and
-  Google OAuth `ya29.…`, `1//0…` and `GOCSPX-…`;
+  Google OAuth `ya29.…`, `1//0…` and `GOCSPX-…`, and the literal value of the
+  run's `SUBQ_API_KEY` (set once by `runAudit` with `setKnownSecrets`, so the
+  request and every report drop it whatever its shape);
 - JWTs (`eyJ…`, `jwt`), `Authorization: Bearer …` headers (`bearer`) and PEM
   private-key blocks (`private_key`);
 - Slack webhook URLs (`webhook`);
@@ -176,11 +178,15 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
   and a query, not a password;
 - the value assigned to a name ending in PASSWORD, PASSWD, PASSPHRASE, SECRET,
   SECRET_KEY, SECRET_KEY_BASE, TOKEN, API_KEY, ACCESS_KEY or PRIVATE_KEY
-  (`secret_value`), in three forms:
-  env `NAME=value` (upper-case name, no spaces), JSON `"name": "value"` (also
+  (`secret_value`), in any case, in three forms:
+  env `NAME=value` (no spaces; also `?token=…` in a URL), JSON `"name": "value"` (also
   escaped inside a JSON string) and YAML `name: value` at the start of a line
   (a diff's `+` or `-` may lead it),
-  plus the AWS credentials file's `aws_secret_access_key = …`. A value is kept
+  plus the AWS credentials file's `aws_secret_access_key = …`, the value of a
+  secret flag (`--password=VALUE`, `--password VALUE`, `--token`, `--api-key`,
+  `--client-secret`…; with a space, an unquoted letters-only value is prose)
+  and the password of `curl -u user:password` inside a curl command (one
+  forward scan tracks whether the current command began with `curl`). A value is kept
   when it is shorter than 6 characters, a reference (`$NAME`, `${…}`, `$(…)`,
   `%NAME%`, `{{ … }}`, `process.env…`), a placeholder (`<…>`, `***`,
   `password`, `changeme`), or looks like code (a whole call, a dotted name, a
@@ -196,6 +202,11 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
   on a line, so an odd quote earlier in a line, or a line cut off inside a
   string, leaves the rest of that line to the plain rules; the scan is one
   pass, skipping to the next line when a literal does not close;
+- secret header values anywhere in a line (`header`): `X-…-Key`/`-Token`/
+  `-Secret`/`-Password`, `…Api-Key`, `…Auth-Token`, `…Private-Token` and
+  similar, and `Authorization`/`Proxy-Authorization` with any scheme but
+  Bearer, keeping the scheme word; a quote or backtick may open the value,
+  with the same value checks as `secret_value`;
 - the user's home directory in paths, with `$HOME` (`home_dir`).
 
 The later rules (from `github_pat_` on) run after the earlier ones and skip

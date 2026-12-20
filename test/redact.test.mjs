@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CATEGORIES, redactEvents, redactText } from "../src/redact.mjs";
+import { CATEGORIES, redactEvents, redactText, setKnownSecrets } from "../src/redact.mjs";
 
 const homeDir = "/Users/you";
 
@@ -14,7 +14,7 @@ const apiKeySamples = {
 };
 
 test("CATEGORIES lists every redaction category", () => {
-  assert.deepEqual(CATEGORIES, ["api_key", "bearer", "private_key", "jwt", "home_dir", "webhook", "url_password", "secret_value"]);
+  assert.deepEqual(CATEGORIES, ["api_key", "bearer", "private_key", "jwt", "home_dir", "webhook", "url_password", "secret_value", "header"]);
 });
 
 for (const [name, secret] of Object.entries(apiKeySamples)) {
@@ -238,6 +238,76 @@ const LATER_PATTERNS = [
     match: ["[default]\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n", "[default]\naws_secret_access_key = [REDACTED:secret_value]\n", "secret_value"],
     miss: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY on its own is 40 characters with no label",
   },
+  {
+    name: "X-Api-Key header in a curl command",
+    match: [`curl -H "X-Api-Key: abc123def456" https://api.example`, `curl -H "X-Api-Key: [REDACTED:header]" https://api.example`, "header"],
+    miss: `curl -H "X-Request-Id: 1234567890" -H "X-Api-Key: $API_KEY" https://api.example`,
+  },
+  {
+    name: "X-Auth-Token header mid-line",
+    match: ["sent X-Auth-Token: tok-998877aa today", "sent X-Auth-Token: [REDACTED:header] today", "header"],
+    miss: "sent X-Auth-Token: short today",
+  },
+  {
+    name: "Api-Key header mid-line",
+    match: ["headers Api-Key: k3y-value-123 ok", "headers Api-Key: [REDACTED:header] ok", "header"],
+    miss: "headers Api-Keys: k3y-value-123 ok",
+  },
+  {
+    name: "Authorization header with the Basic scheme",
+    match: ["curl -H 'Authorization: Basic dXNlcjpwYXNzd29yZA==' x", "curl -H 'Authorization: Basic [REDACTED:header]' x", "header"],
+    miss: "curl -H 'Authorization: Basic $CREDS' x",
+  },
+  {
+    name: "Authorization header with the Token scheme in a JSON command",
+    match: [
+      JSON.stringify({ command: 'curl -H "Authorization: Token 0123456789abcdef" x' }),
+      '{"command":"curl -H \\"Authorization: Token [REDACTED:header]\\" x"}',
+      "header",
+    ],
+    miss: JSON.stringify({ command: 'curl -H "Authorization: Token ${{ secrets.T }}" x' }),
+  },
+  {
+    name: "Authorization header without a scheme",
+    match: ['{"Authorization": "abcdef0123456789"}', '{"Authorization": "[REDACTED:header]"}', "header"],
+    miss: '{"Authorization": "<token>"}',
+  },
+  {
+    name: "Authorization header in a JavaScript template literal",
+    match: ["headers: { Authorization: `Basic dXNlcjpwYXNz` }", "headers: { Authorization: `Basic [REDACTED:header]` }", "header"],
+    // A Bearer scheme is the bearer rule's; a reference after it is no secret.
+    miss: "headers: { Authorization: `Bearer ${API_KEY}` }",
+  },
+  {
+    name: "--password=VALUE flag",
+    match: ["mysql --password=hunter22x db", "mysql --password=[REDACTED:secret_value] db", "secret_value"],
+    miss: "docker login --password-stdin < file",
+  },
+  {
+    name: "--password VALUE flag",
+    match: ['tool --password "s3cret pw" go', 'tool --password "[REDACTED:secret_value]" go', "secret_value"],
+    miss: "pass it with the --password option",
+  },
+  {
+    name: "--token=VALUE flag",
+    match: ["gh --token=ghx9_8877665544 run", "gh --token=[REDACTED:secret_value] run", "secret_value"],
+    miss: "gh --token -v run",
+  },
+  {
+    name: "curl -u password",
+    match: ["curl -u admin:hunter22x https://x", "curl -u admin:[REDACTED:secret_value] https://x", "secret_value"],
+    miss: "docker run -u app:staffgroup img",
+  },
+  {
+    name: "lower-case assignment",
+    match: ["db_password=hunter22x ./run", "db_password=[REDACTED:secret_value] ./run", "secret_value"],
+    miss: "db_password=$DB_PASSWORD ./run; password=password; token=None",
+  },
+  {
+    name: "mixed-case assignment",
+    match: ["dbPassword=hunter22x ./run", "dbPassword=[REDACTED:secret_value] ./run", "secret_value"],
+    miss: "dbPassword=config.db.password ./run",
+  },
 ];
 
 for (const { name, match: [input, expected, category], miss } of LATER_PATTERNS) {
@@ -253,6 +323,21 @@ for (const { name, match: [input, expected, category], miss } of LATER_PATTERNS)
     assert.deepEqual(result.counts, {});
   });
 }
+
+test("the key the run uses is redacted wherever it appears, raw or JSON-escaped", () => {
+  const key = "subq_live_KEY_abcdef0123456789";
+  setKnownSecrets([key]);
+  try {
+    const result = redactText(`a ${key} b ${JSON.stringify({ k: key })}`, {});
+    assert.equal(result.text, 'a [REDACTED:api_key] b {"k":"[REDACTED:api_key]"}');
+    assert.deepEqual(result.counts, { api_key: 2 });
+    // Passed per call too; under 8 characters a value is ignored.
+    assert.equal(redactText("x one-off-literal y", { secrets: ["one-off-literal", "short"] }).text, "x [REDACTED:api_key] y");
+    assert.equal(redactText("a short b", { secrets: ["short"] }).text, "a short b");
+  } finally {
+    setKnownSecrets([]);
+  }
+});
 
 test("an env assignment inside an escaped JSON string keeps the escaped quote", () => {
   const result = redactText('{"command": "\\"DB_PASSWORD=hunter22x\\" npm start"}', {});
@@ -281,7 +366,7 @@ test("redaction stays linear on long runs of letters, digits, quotes and URL-lik
   // A literal regex retried from every escaped quote of a JSON line cut
   // mid-string took 100 s for 760K characters.
   const size = 1_000_000;
-  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`, `PASSWORD="${"\\a".repeat(size / 2)}`, `PASSWORD=${"\\!".repeat(size / 2)}`]) {
+  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`, `PASSWORD="${"\\a".repeat(size / 2)}`, `PASSWORD=${"\\!".repeat(size / 2)}`, "curl -u a:".repeat(size / 10), `curl ${"-u a:bcdefgh1 ".repeat(size / 14)}`, "curl | -u a:bcdefgh1 ".repeat(size / 21), "Authorization: ".repeat(size / 15), `x-${"a-".repeat(size / 2)}`, "--password ".repeat(size / 11), "a-api-key-".repeat(size / 10)]) {
     const started = Date.now();
     redactText(text, {});
     assert.ok(Date.now() - started < 2_000, `${text.slice(0, 12)}… took ${Date.now() - started} ms`);

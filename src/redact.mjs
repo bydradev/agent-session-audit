@@ -1,4 +1,17 @@
-export const CATEGORIES = ["api_key", "bearer", "private_key", "jwt", "home_dir", "webhook", "url_password", "secret_value"];
+export const CATEGORIES = ["api_key", "bearer", "private_key", "jwt", "home_dir", "webhook", "url_password", "secret_value", "header"];
+
+// Literal secrets known to this process, such as the SUBQ_API_KEY the run is
+// using: redacted wherever they appear, whether or not a pattern matches.
+let knownSecrets = [];
+
+/**
+ * Set the literal secrets every later redaction removes (values under 8
+ * characters are ignored: too short to be a key, too likely to be text).
+ * @param {Array<string | undefined | null>} values
+ */
+export function setKnownSecrets(values) {
+  knownSecrets = [...new Set(values.filter((value) => typeof value === "string" && value.length >= 8))];
+}
 
 const API_KEY_RULES = [
   [/oc_sk_[A-Za-z0-9_-]{8,}/g, "[REDACTED:api_key]"],
@@ -34,18 +47,24 @@ const SLACK_WEBHOOK = /https:\/\/hooks\.slack\.com\/(?:services|workflows|trigge
 // diff's "+" or "-" may lead the line.
 const URL_PASSWORD = /(?:(?<![a-z0-9+.-])|(?<=(?:^|\n)[+-]))([a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>?#]*:)([^\s/@'"<>]+)(@)/gi;
 
+// A value after "=" or a flag: double-quoted (escapes allowed), single-quoted,
+// or unquoted up to a space, quote or shell operator (an escaped character
+// other than a quote allowed, so the backslash of a following \" stays).
+const ASSIGNED_VALUE = `"(?:[^"\\\\\\n]|\\\\[^\\n])*"|'[^'\\n]*'|(?:[^\\s'"\`;|&\\\\]|\\\\[^\\s'"\\\\])+`;
+
 // Names whose value is a secret: an identifier ending in one of these words
 // (PASSWORD, DB_PASSWORD, apiKey, GITHUB_TOKEN, aws_secret_access_key...).
 // "tokens", "max_tokens" and TOKEN_LIMIT do not end in one.
 const SECRET_WORDS = "password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|secret[_-]?key[_-]?base";
-// env: NAME=value, upper case, no spaces around "=" (export NAME=... too).
+// env: NAME=value, any case (DB_PASSWORD, db_password, dbPassword), no
+// spaces around "=" (export NAME=... and ?token=... in a URL too).
 const ENV_ASSIGNMENT = new RegExp(
   // A double-quoted value may hold escapes ("ab\"cd"); an unquoted one may
   // hold an escaped character other than a quote (abc\!def), so the
   // backslash of an escaped quote after it (DB_PASSWORD=abc\") stays.
   // A diff's "+" or "-" at the start of a line may come right before the name.
-  `(?:(?<![A-Za-z0-9_$.-])|(?<=(?:^|\\n)[+-]))([A-Z0-9_]*(?:${SECRET_WORDS.toUpperCase()})=)("(?:[^"\\\\\\n]|\\\\[^\\n])*"|'[^'\\n]*'|(?:[^\\s'"\`;|&\\\\]|\\\\[^\\s'"\\\\])+)`,
-  "g",
+  `(?:(?<![A-Za-z0-9_$.-])|(?<=(?:^|\\n)[+-]))([A-Za-z0-9_]*(?:${SECRET_WORDS})=)(${ASSIGNED_VALUE})`,
+  "gi",
 );
 // JSON: "name": "value"; the value may hold escapes (\" or \\).
 const JSON_ASSIGNMENT = new RegExp(
@@ -100,6 +119,29 @@ const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*P
 // The header's value stops at a quote or backslash (it sits inside quoted or
 // escaped text) and is never a marker an earlier pass left.
 const BEARER = /(authorization:\s*bearer\s+["']?)(?!\[REDACTED:)[^\s"'\\]+|\bbearer\s+([A-Za-z0-9._~+/=-]{16,})/gi;
+// Headers whose value is a secret, anywhere in a line (curl -H '…', a JSON
+// key, an HTTP dump): X-Api-Key, X-Auth-Token, Api-Key, Private-Token, any
+// X-…-Key/-Token/-Secret/-Password. A quote or backtick may open the value
+// (a JavaScript template literal); it stops at a space, quote, backtick,
+// backslash, comma or semicolon.
+const HEADER_SECRET =
+  /(?<![A-Za-z0-9_-])((?:x-[a-z0-9-]*?(?:key|token|secret|password)|[a-z0-9-]*?(?:api-?key|api-?token|api-?secret|auth-?token|access-?token|session-?token|private-?token|client-?secret))["']?[ \t]*:[ \t]*["'`]?)(?!\[REDACTED:)([^\s"'`\\,;]+)/gi;
+// Authorization (or Proxy-Authorization) with any scheme but Bearer, which
+// has its own rule above: the scheme word stays, the credential goes. Without
+// a scheme the whole value goes.
+const AUTHORIZATION =
+  /(?<![A-Za-z0-9_-])((?:proxy-)?authorization["']?[ \t]*:[ \t]*["'`]?(?:(?!bearer\b)[A-Za-z][A-Za-z0-9_-]*[ \t]+)?)(?!bearer\b|\[REDACTED:)([^\s"'`\\,;]+)/gi;
+// Command-line flags whose value is a secret: --password=VALUE,
+// --password VALUE, --token, --api-key, --db-password, --client-secret...
+const SECRET_FLAG = new RegExp(
+  `(?<![A-Za-z0-9_-])(--(?:[a-z0-9]+-)*(?:password|passwd|passphrase|token|secret|api-?key|access-?key|secret-?key|auth-?token|client-?secret)(=|[ \\t]+))(?!-)(${ASSIGNED_VALUE})`,
+  "gi",
+);
+// curl -u user:password (also --user, -U/--proxy-user): only the password.
+// A curl command starting, or a shell operator ending a command (newlines are
+// handled by the line start).
+const CURL_CONTEXT = /(?<![A-Za-z0-9_-])curl[ \t]|[|;&]/g;
+const CURL_USER = /(?<![A-Za-z0-9_-])((?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)["']?[^\s:'"@]*:)([^\s'"]+)/g;
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
 function bump(counts, category) {
@@ -122,12 +164,32 @@ function escapeRegExp(value) {
  * Everything outside the changed literals, numbers and spacing included,
  * keeps its exact bytes.
  * @param {string} text
- * @param {{ homeDir?: string }} [options]
+ * @param {{ homeDir?: string, secrets?: string[] }} [options] `secrets`: literal
+ *   values to redact as well as those set with setKnownSecrets.
  * @returns {{ text: string, counts: Record<string, number> }}
  */
-export function redactText(text, { homeDir } = {}) {
+export function redactText(text, { homeDir, secrets = [] } = {}) {
   if (typeof text !== "string") throw new TypeError("redactText expects a string");
-  return redactAt(text, homeDir, 0);
+  const counts = {};
+  const literal = redactLiterals(text, [...knownSecrets, ...secrets.filter((value) => typeof value === "string" && value.length >= 8)], counts);
+  const result = redactAt(literal, homeDir, 0);
+  for (const [category, count] of Object.entries(result.counts)) counts[category] = (counts[category] ?? 0) + count;
+  return { text: result.text, counts };
+}
+
+// Each literal secret, raw and as it reads inside a JSON string, becomes an
+// api_key marker. Longest first, so a key that contains another goes whole.
+function redactLiterals(text, secrets, counts) {
+  if (secrets.length === 0) return text;
+  const variants = [...new Set(secrets.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]))].sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const variant of variants) {
+    const parts = out.split(variant);
+    if (parts.length === 1) continue;
+    counts.api_key = (counts.api_key ?? 0) + parts.length - 1;
+    out = parts.join("[REDACTED:api_key]");
+  }
+  return out;
 }
 
 // Calls `replace` for each JSON string literal on one line ("…", escapes
@@ -312,6 +374,51 @@ function redactPlain(text, homeDir) {
     if (!/^["']/.test(value) && /^[A-Za-z_]+$/.test(value.trim())) return match;
     bump(counts, "secret_value");
     return `${prefix}${redactValue(value)}${trailing}`;
+  });
+
+  // Rules added last run last, so what the rules above produce is unchanged.
+  // Each needs a "--", "-u"/"-U", or ":" in the text, checked first: a JSON
+  // string's literals are redacted one by one, so most texts here are short.
+  if (out.includes("--")) out = out.replace(SECRET_FLAG, (match, prefix, separator, value) => {
+    if (!isSecretValue(value)) return match;
+    // "--password VALUE" with a bare word is far more often prose or a usage
+    // line (use the --token option) than a secret; with "=" or a digit or
+    // symbol in the value it is kept as a secret.
+    if (separator !== "=" && /^[A-Za-z_]+$/.test(value)) return match;
+    bump(counts, "secret_value");
+    return `${prefix}${redactValue(value)}`;
+  });
+  // Only inside a curl command: -u is a user or group (1000:1000, app:staff)
+  // for many other tools. Matches arrive in order, so one forward scan tracks
+  // whether the current command (since the line start or the last |, ; or &)
+  // began with curl: linear, where looking back from each match was not.
+  const curl = { pos: 0, active: false };
+  if (out.includes("curl")) out = out.replace(CURL_USER, (match, prefix, password, offset, whole) => {
+    // Only the text since the last match is looked at, once.
+    let since = whole.slice(curl.pos, offset);
+    const newline = since.lastIndexOf("\n");
+    if (newline >= 0) {
+      since = since.slice(newline + 1);
+      curl.active = false;
+    }
+    // Each slice starts at the previous match (which begins with "-") or after
+    // a newline, so no "curl " is cut by a slice's start.
+    for (const found of since.matchAll(CURL_CONTEXT)) curl.active = found[0] !== "|" && found[0] !== ";" && found[0] !== "&";
+    curl.pos = offset;
+    if (!curl.active) return match;
+    if (!isSecretValue(password)) return match;
+    bump(counts, "secret_value");
+    return `${prefix}[REDACTED:secret_value]`;
+  });
+  if (out.includes(":")) out = out.replace(HEADER_SECRET, (match, prefix, value) => {
+    if (!isSecretValue(value)) return match;
+    bump(counts, "header");
+    return `${prefix}[REDACTED:header]`;
+  });
+  if (out.includes(":")) out = out.replace(AUTHORIZATION, (match, prefix, value) => {
+    if (!isSecretValue(value)) return match;
+    bump(counts, "header");
+    return `${prefix}[REDACTED:header]`;
   });
 
   return { text: out, counts };

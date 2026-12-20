@@ -23,6 +23,15 @@ const SECRETS = {
   toolEnvLine: "second-line-pw9",
   toolEnvToken: "third-line-tk9",
   toolYaml: "yaml-pw-777",
+  headerKey: "hdr-key-5566aa",
+  basicCredential: "dXNlcjpzM2NyZXQ5OQ==",
+  flagPassword: "flag-pw-4433",
+  curlPassword: "curl-pw-2211",
+  lowerPassword: "lower-pw-8877",
+  toolHeaderToken: "tool-hdr-tok-99",
+  // The key the run sends with, pasted into the session: no pattern matches
+  // its shape, so only the literal rule can catch it.
+  runKey: "subq-run-key-7Hq2Zx9Lm4Pw",
 };
 
 const SECRET_TEXT = [
@@ -33,6 +42,10 @@ const SECRET_TEXT = [
   `psql postgres://admin:${SECRETS.urlPassword}@db.internal:5432/app`,
   `DB_PASSWORD=${SECRETS.envPassword} npm start`,
   `{"client_secret": "${SECRETS.jsonSecret}"}`,
+  `curl -H "X-Api-Key: ${SECRETS.headerKey}" -H "Authorization: Basic ${SECRETS.basicCredential}" -u deploy:${SECRETS.curlPassword} https://api.example`,
+  `mysql --password=${SECRETS.flagPassword} app`,
+  `db_password=${SECRETS.lowerPassword} ./migrate`,
+  `my key is ${SECRETS.runKey}`,
 ].join("\n");
 
 function sink() {
@@ -50,6 +63,7 @@ function session(dir) {
       { type: "toolCall", id: "t1", name: "bash", arguments: { command: `export DB_PASSWORD="${SECRETS.toolExport}" && npm start` } },
       { type: "toolCall", id: "t2", name: "write", arguments: { path: ".env", content: `DB_HOST=x\nDB_PASSWORD=${SECRETS.toolEnvLine}\nAPI_TOKEN=${SECRETS.toolEnvToken}\n` } },
       { type: "toolCall", id: "t3", name: "write", arguments: { path: "config.yml", content: `db:\n  password: ${SECRETS.toolYaml}\n` } },
+      { type: "toolCall", id: "t4", name: "bash", arguments: { command: `curl -H "X-Auth-Token: ${SECRETS.toolHeaderToken}" https://api.example` } },
     ] } },
   ];
   writeFileSync(file, `${records.map((record) => JSON.stringify(record)).join("\n")}\n`);
@@ -100,7 +114,7 @@ test("the review's secret formats reach neither the request nor audit.md, audit.
     const code = await main([session(dir), "--yes", "--base-url", subq.baseUrl, "--out", out, "--html", html, "--verbose"], {
       stdout,
       stderr: sink(),
-      env: { SUBQ_API_KEY: "test-key" },
+      env: { SUBQ_API_KEY: SECRETS.runKey },
     });
     assert.equal(code, 1);
     assert.equal(subq.requests.length, 1);
@@ -117,13 +131,16 @@ test("the review's secret formats reach neither the request nor audit.md, audit.
       }
     }
     // The request still carries the redaction markers, by category.
-    for (const marker of ["api_key", "webhook", "url_password", "secret_value"]) {
+    for (const marker of ["api_key", "webhook", "url_password", "secret_value", "header"]) {
       assert.ok(places.request.includes(`[REDACTED:${marker}]`), marker);
     }
     const json = JSON.parse(places["audit.json"]);
-    // secret_value 7: two in the user's text, four in the tool calls' JSON, and
-    // the bash call's export once more in the command shown in its label.
-    assert.deepEqual(json.redactions.counts, { api_key: 4, webhook: 1, url_password: 1, secret_value: 7 });
+    // api_key 5: four patterns and the run's own key. secret_value 10: five in
+    // the user's text (env, JSON, flag, curl -u, lower case), four in the tool
+    // calls' JSON, and the bash call's export once more in its command label.
+    // header 4: X-Api-Key and Basic in the user's text, the curl call's
+    // X-Auth-Token in its JSON and again in its command label.
+    assert.deepEqual(json.redactions.counts, { api_key: 5, webhook: 1, url_password: 1, secret_value: 10, header: 4 });
   } finally {
     subq.close();
     rmSync(dir, { recursive: true, force: true });
