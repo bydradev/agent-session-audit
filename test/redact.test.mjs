@@ -410,6 +410,9 @@ test("a value an earlier rule redacted only in part is redacted whole", () => {
   const sentence = redactText(`set API_KEY=sk-${"a1".repeat(10)}. then`, {});
   assert.equal(sentence.text, "set API_KEY=[REDACTED:api_key]. then");
   assert.deepEqual(sentence.counts, { api_key: 1 });
+  const doubled = redactText(JSON.stringify({ command: "curl -u admin:ab\\\\cd1234 https://x" }), {});
+  assert.equal(doubled.text, '{"command":"curl -u admin:[REDACTED:secret_value] https://x"}');
+  assert.deepEqual(doubled.counts, { secret_value: 1 });
   const escaped = redactText(JSON.stringify({ command: "curl -u admin:abc\\!def123456 https://x" }), {});
   assert.equal(escaped.text, '{"command":"curl -u admin:[REDACTED:secret_value] https://x"}');
   assert.deepEqual(escaped.counts, { secret_value: 1 });
@@ -432,6 +435,8 @@ test("shell syntax after a curl -u password, a flag or a header value stays", ()
     ["curl -u admin:p\\$ssw0rd https://x", "curl -u admin:[REDACTED:secret_value] https://x"],
     ["curl -u admin:hunter\\$22x https://x", "curl -u admin:[REDACTED:secret_value] https://x"],
     ["curl -u admin:abc\\!def123456 https://x", "curl -u admin:[REDACTED:secret_value] https://x"],
+    ["curl -u admin:ab\\\\cd1234 https://x", "curl -u admin:[REDACTED:secret_value] https://x"],
+    ["curl -u admin:hunter\\\\pass https://x", "curl -u admin:[REDACTED:secret_value] https://x"],
     // A quote after the colon.
     ["curl -u admin:'hunter22x' https://x", "curl -u admin:'[REDACTED:secret_value]' https://x"],
     ['curl -u admin:"p;ss w0rd" https://x', 'curl -u admin:"[REDACTED:secret_value]" https://x'],
@@ -526,6 +531,7 @@ test("a JSON line cut mid-string skips only the rest of its own line", () => {
 test("an env value holding escapes is redacted whole", () => {
   assert.equal(redactText('export PASSWORD="ab\\"cd123456"', {}).text, 'export PASSWORD="[REDACTED:secret_value]"');
   assert.equal(redactText("PASSWORD=abc\\!def123456", {}).text, "PASSWORD=[REDACTED:secret_value]");
+  assert.equal(redactText("PASSWORD=ab\\\\cd1234", {}).text, "PASSWORD=[REDACTED:secret_value]");
 });
 
 test("a port followed by a query or fragment holding @ is not a URL password", () => {

@@ -58,7 +58,7 @@ const URL_PASSWORD = /(?:(?<![a-z0-9+.-])|(?<=(?:^|\n)[+-]))([a-z][a-z0-9+.-]*:\
 // or unquoted up to a space, quote or shell operator (an escaped character
 // other than a quote allowed, so the backslash of a following \" stays; \n,
 // \r and \t end it too, as in JSON text an unquoted value never spans lines).
-const ASSIGNED_VALUE = `"(?:[^"\\\\\\n]|\\\\[^\\n])*"|'[^'\\n]*'|(?:[^\\s'"\`;|&\\\\]|\\\\[^\\s'"\\\\nrt])+`;
+const ASSIGNED_VALUE = `"(?:[^"\\\\\\n]|\\\\[^\\n])*"|'[^'\\n]*'|(?:[^\\s'"\`;|&\\\\]|\\\\[^\\s'"nrt])+`;
 
 // Names whose value is a secret: an identifier ending in one of these words
 // (PASSWORD, DB_PASSWORD, apiKey, GITHUB_TOKEN, aws_secret_access_key...).
@@ -185,7 +185,7 @@ const CURL_USERS = [
   /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))(?:"[^\s:"@]*:))((?:[^"\\\n]|\\.)+)/g,
   /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:')([^'\n]+)/g,
   /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:")((?:[^"\\\n]|\\.)+)/g,
-  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:)((?:[^\s'";|&<>()`\\]|\\[^\s'"\\nrt])+)/g,
+  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:)((?:[^\s'";|&<>()`\\]|\\[^\s'"nrt])+)/g,
 ];
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
