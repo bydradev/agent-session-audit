@@ -110,7 +110,7 @@ function isSecretValue(raw) {
   // except escapes (\n), spaces and closing punctuation after it (a "." ending
   // a sentence, a "\" escaping a quote), which are not part of the value.
   if (value.includes("[REDACTED:")) {
-    const rest = value.replace(/\[REDACTED:[a-z_]+\]|\\+[^\\]/g, "");
+    const rest = value.replace(/\[REDACTED:[a-z_]+\]|\\+(?:[^\\]|$)/g, "");
     // One backward walk over the closing run (a regex anchored at $ retried
     // from every position in a long run of it).
     let end = rest.length;
