@@ -410,6 +410,9 @@ test("a value an earlier rule redacted only in part is redacted whole", () => {
   const sentence = redactText(`set API_KEY=sk-${"a1".repeat(10)}. then`, {});
   assert.equal(sentence.text, "set API_KEY=[REDACTED:api_key]. then");
   assert.deepEqual(sentence.counts, { api_key: 1 });
+  const escaped = redactText(JSON.stringify({ command: "curl -u admin:abc\\!def123456 https://x" }), {});
+  assert.equal(escaped.text, '{"command":"curl -u admin:[REDACTED:secret_value] https://x"}');
+  assert.deepEqual(escaped.counts, { secret_value: 1 });
   const remote = redactText(JSON.stringify({ command: 'ssh h "curl -u admin:hunter22x"' }), {});
   assert.equal(remote.text, '{"command":"ssh h \\"curl -u admin:[REDACTED:secret_value]\\""}');
   assert.deepEqual(remote.counts, { secret_value: 1 });
@@ -425,6 +428,10 @@ test("shell syntax after a curl -u password, a flag or a header value stays", ()
     ["curl -u 'admin:Xy&9(kQ2z' x", "curl -u 'admin:[REDACTED:secret_value]' x"],
     ['curl -u "admin:p;ss|w0rd" x', 'curl -u "admin:[REDACTED:secret_value]" x'],
     ["curl -u 'admin:hunter 22x' x", "curl -u 'admin:[REDACTED:secret_value]' x"],
+    // A shell escape inside an unquoted password is part of it.
+    ["curl -u admin:p\\$ssw0rd https://x", "curl -u admin:[REDACTED:secret_value] https://x"],
+    ["curl -u admin:hunter\\$22x https://x", "curl -u admin:[REDACTED:secret_value] https://x"],
+    ["curl -u admin:abc\\!def123456 https://x", "curl -u admin:[REDACTED:secret_value] https://x"],
     // A quote after the colon.
     ["curl -u admin:'hunter22x' https://x", "curl -u admin:'[REDACTED:secret_value]' https://x"],
     ['curl -u admin:"p;ss w0rd" https://x', 'curl -u admin:"[REDACTED:secret_value]" https://x'],
