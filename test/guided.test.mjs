@@ -87,6 +87,27 @@ test("no arguments on a terminal opens the guided start; aborting sends nothing 
   }
 });
 
+test("the demo chosen at the guided start refuses PR text, so nothing of the person's own is sent", async () => {
+  const root = mkdtempSync(join(tmpdir(), "guided-root-"));
+  const subq = await fakeSubq();
+  try {
+    const prFile = join(root, "private-pr.md");
+    writeFileSync(prFile, "private PR text\n");
+    for (const flags of [["--pr-file", prFile], ["--pr-title", "Private title"], ["--pr-body", "Private body"]]) {
+      const { ask } = scripted("1", "1", "y");
+      const stderr = sink();
+      const code = await main([...flags, "--base-url", subq.baseUrl, "--format", "none"], { isTTY: true, ask, stdout: sink(), stderr, env: KEY_ENV, tmpDir: root });
+      assert.equal(code, 2, stderr.text);
+      assert.match(stderr.text, new RegExp(`drop ${flags[0]}`));
+      assert.equal(subq.requests.length, 0, "nothing is sent");
+      assert.deepEqual(readdirSync(root), ["private-pr.md"], "no demo directory is left");
+    }
+  } finally {
+    subq.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a guided demo runs, shows progress and the summary, then asks to open, save and keep", async () => {
   const root = mkdtempSync(join(tmpdir(), "guided-root-"));
   const subq = await fakeSubq();
