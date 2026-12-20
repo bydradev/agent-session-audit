@@ -102,10 +102,10 @@ const PLACEHOLDERS = new Set(["password", "passwd", "pass", "pwd", "secret", "to
 // A value that only names or points at a secret, or is code, is left as it is.
 function isSecretValue(raw) {
   const value = raw.replace(/^(["'])(.*)\1$/s, "$2").trim();
-  // Partly redacted already: any letter or digit left beside the markers is
-  // still secret (an earlier rule took the key prefix of sk_live_…!x9, so
-  // "!x9" is left); markers with only escapes (\n) or punctuation are done.
-  if (value.includes("[REDACTED:")) return /[A-Za-z0-9]/.test(value.replace(/\[REDACTED:[a-z_]+\]|\\./g, ""));
+  // Partly redacted already: anything left beside the markers is still secret
+  // (an earlier rule took the key prefix of sk_live_…!x9, so "!x9" is left),
+  // except escapes (\n), spaces and a trailing "," or ";".
+  if (value.includes("[REDACTED:")) return /[^\s,;]/.test(value.replace(/\[REDACTED:[a-z_]+\]|\\./g, ""));
   if (value.length < 6) return false;
   if (NOT_A_SECRET.has(value.toLowerCase()) || PLACEHOLDERS.has(value.toLowerCase())) return false;
   // References: $NAME, ${NAME}, $(command), %NAME%, {{ template }}.
@@ -126,13 +126,10 @@ function isSecretValue(raw) {
 // A ")" ends a value only with no "(" in it: otherwise it closes a subshell
 // or call around the assignment and stays. Returns [value, the ")"s].
 function peelClosers(value) {
-  let secret = value;
-  let tail = "";
-  while (secret.endsWith(")") && !secret.includes("(")) {
-    secret = secret.slice(0, -1);
-    tail = `)${tail}`;
-  }
-  return [secret, tail];
+  if (value.includes("(")) return [value, ""];
+  let end = value.length;
+  while (end > 0 && value[end - 1] === ")") end -= 1;
+  return [value.slice(0, end), value.slice(end)];
 }
 
 // Replace the value, keeping any quotes around it.
@@ -168,12 +165,15 @@ const SECRET_FLAG = new RegExp(
 // curl -u user:password (also --user, -U/--proxy-user): only the password.
 // -u user:pass, -uuser:pass (attached, as curl accepts), --user=…, -U and
 // --proxy-user likewise.
-// By the quote that opens the value: inside quotes the password runs to the
-// closing quote (spaces, &, ; and brackets included); unquoted it stops at
-// shell syntax (; | & < > ( ) and backticks).
+// By the quote that opens the value, before the user ('user:pw') or after
+// the colon (user:'pw'): inside quotes the password runs to the closing quote
+// (spaces, &, ; and brackets included); unquoted it stops at shell syntax
+// (; | & < > ( ) and backticks).
 const CURL_USERS = [
   /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))(?:'[^\s:'@]*:))([^'\n]+)/g,
   /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))(?:"[^\s:"@]*:))((?:[^"\\\n]|\\.)+)/g,
+  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:')([^'\n]+)/g,
+  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:")((?:[^"\\\n]|\\.)+)/g,
   /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:)([^\s'";|&<>()`]+)/g,
 ];
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;

@@ -403,6 +403,8 @@ test("a value an earlier rule redacted only in part is redacted whole", () => {
   assert.equal(redactText('{"password":"sk_live_abcdefghijklmnopqrst!suffix-123"}', {}).text, '{"password":"[REDACTED:secret_value]"}');
   assert.equal(redactText("postgres://u:sk_live_abcdefghijklmnopqrst!x9@db", {}).text, "postgres://u:[REDACTED:url_password]@db");
   assert.equal(redactText("sent X-Api-Key: sk-abcdefghijklmnopqr!xyz9 now", {}).text, "sent X-Api-Key: [REDACTED:header] now");
+  // Punctuation left beside a marker goes too.
+  assert.equal(redactText("password: sk_live_abcdefghijklmnopqrst!@#", {}).text, "password: [REDACTED:secret_value]");
   // A whole marker is left as it is, and not counted again.
   assert.deepEqual(redactText("DB_PASSWORD=[REDACTED:api_key]", {}).counts, {});
 });
@@ -415,6 +417,9 @@ test("shell syntax after a curl -u password, a flag or a header value stays", ()
     ["curl -u 'admin:Xy&9(kQ2z' x", "curl -u 'admin:[REDACTED:secret_value]' x"],
     ['curl -u "admin:p;ss|w0rd" x', 'curl -u "admin:[REDACTED:secret_value]" x'],
     ["curl -u 'admin:hunter 22x' x", "curl -u 'admin:[REDACTED:secret_value]' x"],
+    // A quote after the colon.
+    ["curl -u admin:'hunter22x' https://x", "curl -u admin:'[REDACTED:secret_value]' https://x"],
+    ['curl -u admin:"p;ss w0rd" https://x', 'curl -u admin:"[REDACTED:secret_value]" https://x'],
     ["curl -u admin:hunter22x|jq .", "curl -u admin:[REDACTED:secret_value]|jq ."],
     ["$(mysql --password=hunter22x)", "$(mysql --password=[REDACTED:secret_value])"],
     ["(curl -H X-Api-Key:abc123def456)", "(curl -H X-Api-Key:[REDACTED:header])"],
@@ -450,7 +455,7 @@ test("redaction stays linear on long runs of letters, digits, quotes and URL-lik
   // A literal regex retried from every escaped quote of a JSON line cut
   // mid-string took 100 s for 760K characters.
   const size = 1_000_000;
-  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`, `PASSWORD="${"\\a".repeat(size / 2)}`, `PASSWORD=${"\\!".repeat(size / 2)}`, "curl -u a:".repeat(size / 10), `curl ${"-u a:bcdefgh1 ".repeat(size / 14)}`, "curl | -u a:bcdefgh1 ".repeat(size / 21), "Authorization: ".repeat(size / 15), `x-${"a-".repeat(size / 2)}`, "--password ".repeat(size / 11), "a-api-key-".repeat(size / 10), `curl ${'"-u a:bcdefgh1 '.repeat(size / 15)}`, `curl ${"\\".repeat(size)} -u a:bcdefgh1`, "-uadmin:".repeat(size / 8), "curl -u 'a:".repeat(size / 11), 'curl -u "a:\\'.repeat(size / 11)]) {
+  for (const text of ["a".repeat(size), "A".repeat(size), "QUJD".repeat(size / 4), "a://b:".repeat(size / 6), '"x'.repeat(size / 2), `password: ${"a b ".repeat(size / 4)}`, `password: ${"a #".repeat(size / 3)}`, '"a\\nb" '.repeat(size / 7), `"${"x\\n".repeat(size / 3)}"`, `{"c":"${'{\\"key\\":\\"value\\",'.repeat(size / 19)}`, `"${'\\"'.repeat(size / 2)}`, `PASSWORD="${"\\a".repeat(size / 2)}`, `PASSWORD=${"\\!".repeat(size / 2)}`, "curl -u a:".repeat(size / 10), `curl ${"-u a:bcdefgh1 ".repeat(size / 14)}`, "curl | -u a:bcdefgh1 ".repeat(size / 21), "Authorization: ".repeat(size / 15), `x-${"a-".repeat(size / 2)}`, "--password ".repeat(size / 11), "a-api-key-".repeat(size / 10), `curl ${'"-u a:bcdefgh1 '.repeat(size / 15)}`, `curl ${"\\".repeat(size)} -u a:bcdefgh1`, "-uadmin:".repeat(size / 8), `X-Api-Key: ${")".repeat(size)}`, `--password=${")".repeat(size)}`, "curl -u 'a:".repeat(size / 11), 'curl -u "a:\\'.repeat(size / 11)]) {
     const started = Date.now();
     redactText(text, {});
     assert.ok(Date.now() - started < 2_000, `${text.slice(0, 12)}… took ${Date.now() - started} ms`);
