@@ -14,7 +14,7 @@ import {
   readPrText,
   resolveWindow,
 } from "./repo.mjs";
-import { redactEvents, redactText } from "./redact.mjs";
+import { addKnownSecrets, redactEvents, redactText } from "./redact.mjs";
 import { buildNarrowingError, eventTokenOffset, packRequest, withRepeatedQuestion } from "./pack.mjs";
 import { createPacer } from "./pace.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
@@ -339,10 +339,29 @@ export function planLines({ plan, runs = 1, estimate, maxContext }) {
   return { requests, tokens: [`Tokens: ${total}`, `        ${one}`], retries, warnings };
 }
 
+/** Why a run without a terminal and without --yes sent nothing. */
+export const NO_TERMINAL_CONSENT =
+  "no terminal to ask for consent, so nothing was sent. Re-run with --yes to send this session to Savant, " +
+  "or with --dry-run to see what would be sent.";
+
+// A real session is sent only with consent: a typed yes on a terminal, or
+// --yes. Without a terminal there is nobody to ask, so a run without --yes
+// stops. The invented demo is public-safe and may still run; a dry run sends
+// nothing.
+function requireConsentWithoutTerminal(options, io) {
+  if (options.yes || options.dryRun || io.prompter || options.inventedSession === true) return;
+  throw new AuditError(NO_TERMINAL_CONSENT);
+}
+
 // What will be sent, before it is sent. Only asked when a prompt can be shown;
-// --yes skips it and a non-interactive run proceeds.
+// --yes skips it. Without a terminal only the invented demo gets here
+// without --yes (requireConsentWithoutTerminal stops every other run).
 async function confirmAudit({ options, io, packed, files, context, plan }) {
-  if (options.yes || !io.prompter) return true;
+  if (options.yes) return true;
+  if (!io.prompter) {
+    requireConsentWithoutTerminal(options, io);
+    return true;
+  }
   const out = io.stdout;
   const lines = planLines({ plan, runs: options.runs, estimate: packed.estimate, maxContext: options.maxContext });
   out.write(`\nAbout to send to ${options.model} at ${options.baseUrl}:\n`);
@@ -717,6 +736,11 @@ async function runOne({
 export async function runAudit(options, io) {
   // A programmatic caller may leave effort out: record and show the level the request uses.
   options = { ...options, effort: options.effort ?? DEFAULT_EFFORT };
+  // Before any file is read: a run that may not send stops at once.
+  requireConsentWithoutTerminal(options, io);
+  // The key this run sends with is redacted wherever it appears, in the
+  // request and in every report, whether or not a pattern matches it.
+  addKnownSecrets([io.env?.SUBQ_API_KEY]);
   if ((options.base || options.head) && !options.repo) {
     throw new AuditError("--base/--head need --repo: the diff is read from the repository");
   }

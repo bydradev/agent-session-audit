@@ -85,7 +85,7 @@ test("a live audit writes a Markdown and JSON report and exits 1 on findings", a
   const subq = await fakeSubq(() => [finding()]);
   try {
     const stdout = sink();
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out], {
       stdout,
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -110,7 +110,7 @@ test("a finding with invented evidence is unverified and exits 0", async () => {
   const out = mkdtempSync(join(tmpdir(), "audit-out-"));
   const subq = await fakeSubq(() => [finding({ evidence: [{ event_id: "E999999", quote: "nowhere" }] })]);
   try {
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -130,7 +130,7 @@ test("--runs repeats each arm and merges the findings", async () => {
   const out = mkdtempSync(join(tmpdir(), "audit-out-"));
   const subq = await fakeSubq(() => [finding()]);
   try {
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -153,7 +153,7 @@ test("comparison mode calls once per budget and reports the lost findings", asyn
   const subq = await fakeSubq(() => [finding()]);
   try {
     const code = await main(
-      [FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--compare", "--compare-budgets", "1,2"],
+      [FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--compare", "--compare-budgets", "1,2"],
       { stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "test-key" } },
     );
     assert.equal(code, 1);
@@ -190,7 +190,7 @@ test("a cut run's extra findings are reported in full, with the cut's end offset
   try {
     const budget = Math.ceil((Buffer.byteLength(first.text, "utf8") * 5) / 16);
     const code = await main(
-      [FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--compare", "--compare-budgets", String(budget)],
+      [FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--compare", "--compare-budgets", String(budget)],
       { stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "test-key" } },
     );
     assert.equal(code, 1);
@@ -232,7 +232,7 @@ test("repository rules are redacted before they are packed", async () => {
     writeFileSync(join(repo, "AGENTS.md"), `Never share ${secret} with anyone.\n`);
     execFileSync("git", ["-C", repo, "add", "."]);
     execFileSync("git", ["-C", repo, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init"]);
-    const code = await main([FIXTURE, "--repo", repo, "--base-url", subq.baseUrl, "--out", out], {
+    const code = await main([FIXTURE, "--repo", repo, "--yes", "--base-url", subq.baseUrl, "--out", out], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -254,7 +254,7 @@ test("a live run without a key is an error, not a silent skip", async () => {
   const code = await main([FIXTURE, "--dry-run"], { stdout: sink(), stderr: sink(), env: {} });
   assert.equal(code, 0);
   const stderr = sink();
-  const live = await main([FIXTURE], { stdout: sink(), stderr, env: {} });
+  const live = await main([FIXTURE, "--yes"], { stdout: sink(), stderr, env: {} });
   assert.equal(live, 2);
   assert.match(stderr.text, /SUBQ_API_KEY/);
 });
@@ -264,7 +264,7 @@ test("a comparison budget above the transcript is skipped with its estimate", as
   const subq = await fakeSubq(() => [finding()]);
   try {
     const code = await main(
-      [FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--compare", "--compare-budgets", "10000000"],
+      [FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--compare", "--compare-budgets", "10000000"],
       { stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "test-key" } },
     );
     assert.equal(code, 1);
@@ -284,7 +284,7 @@ test("--json into a missing directory is created", async () => {
   const subq = await fakeSubq(() => [finding()]);
   try {
     const jsonPath = join(out, "nested", "deep", "audit.json");
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--json", jsonPath], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--json", jsonPath], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -334,7 +334,7 @@ test("one repair call fixes an ambiguous quote", async () => {
     return { repairs: [{ finding_index: 0, event_id: candidates[0].id, quote: longer }] };
   });
   try {
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -370,7 +370,7 @@ test("a repair skipped because its prompt is too large is shown as skipped with 
   const subq = await fakeSubq(() => [ambiguous]);
   const progress = [];
   try {
-    await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--max-context", "70000"], {
+    await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--max-context", "70000"], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -392,7 +392,7 @@ test("merging keeps a finding that verified in only one of the runs", async () =
   const bad = finding({ evidence: [{ event_id: "E999999", quote: "nowhere" }] });
   const subq = await fakeSubq((count) => (count === 1 ? [good] : [bad]));
   try {
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -424,7 +424,7 @@ test("two verified findings with one rule but different events both survive the 
     finding({ evidence: [{ event_id: holders[count - 1].id, quote: word }] }),
   ]);
   try {
-    await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
+    await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--runs", "2"], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -457,7 +457,7 @@ test("a failed repair keeps the audit and its unverified findings", async () => 
   const ambiguous = finding({ evidence: [{ event_id: cited.id, quote: word }] });
   const subq = await fakeSubq((count) => (count === 1 ? [ambiguous] : "not json"));
   try {
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -497,7 +497,7 @@ test("a repair that changes nothing leaves the finding unverified", async () => 
     count === 1 ? [ambiguous] : { repairs: [{ finding_index: 0, event_id: cited.id, quote: word }] },
   );
   try {
-    await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out], {
+    await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -543,7 +543,7 @@ test("--window narrowing keeps the session bytes adding up and names the range",
     writeFileSync(session, `${records.map((record) => JSON.stringify(record)).join("\n")}\n`);
     const out = join(dir, "out");
     const code = await main(
-      [session, "--repo", repo, "--window", `${base}..${head}`, "--base-url", subq.baseUrl, "--out", out, "--format", "json"],
+      [session, "--repo", repo, "--window", `${base}..${head}`, "--yes", "--base-url", subq.baseUrl, "--out", out, "--format", "json"],
       { stdout: sink(), stderr: sink(), env: { SUBQ_API_KEY: "test-key" } },
     );
     assert.equal(code, 0);
@@ -579,7 +579,7 @@ test("source.files counts the transcript files read, not a skipped storage file"
     mkdirSync(join(dir, "sess-files"));
     writeFileSync(join(dir, "sess-files", "changes.jsonl"), '{"type":"change","path":"x"}\n');
     const out = join(dir, "out");
-    const code = await main([dir, "--base-url", subq.baseUrl, "--out", out, "--format", "json"], {
+    const code = await main([dir, "--yes", "--base-url", subq.baseUrl, "--out", out, "--format", "json"], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },
@@ -604,7 +604,7 @@ test("every report file is written readable by the owner only, even over an exis
       writeFileSync(join(out, name), "old", { mode: 0o644 });
       chmodSync(join(out, name), 0o644);
     }
-    const code = await main([FIXTURE, "--base-url", subq.baseUrl, "--out", out, "--format", "both", "--html", html], {
+    const code = await main([FIXTURE, "--yes", "--base-url", subq.baseUrl, "--out", out, "--format", "both", "--html", html], {
       stdout: sink(),
       stderr: sink(),
       env: { SUBQ_API_KEY: "test-key" },

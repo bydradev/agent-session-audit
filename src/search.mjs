@@ -10,7 +10,8 @@
 //
 // The interactive listing is largest first, 20 rows a page: long sessions are
 // where a whole-session read matters, and those over 1M estimated tokens are
-// marked. Without a terminal the newest session is picked, as before.
+// marked. Without a terminal nothing is picked: the sessions found are listed
+// with their file paths, and auditing one needs its files named.
 
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -159,12 +160,11 @@ export async function searchSessions({
   if (all.length === 0) return { entries, selected: [], inputs: [], reason: "none-found" };
 
   if (!interactive) {
-    // Scripts keep the behaviour they had: the newest session. Nothing is
-    // listed or parsed for a choice nobody makes; the audit's own request
-    // preview gives the exact size.
-    const selected = newestFirst([...all])[0];
-    stdout.write(`Auditing the newest session: ${formatDate(selected)}  ${selected.label}  ${safeLine(selected.repository, { homeDir })}\n`);
-    return { entries, selected: [selected], inputs: [runInput(selected)] };
+    // Without a terminal nobody can choose, and the newest session is often
+    // the caller's own live one: list what was found, newest first, with the
+    // lead file's path, and audit nothing. No transcript is read for a size.
+    printPaths(stdout, newestFirst([...all]), { homeDir });
+    return { entries, selected: [], inputs: [], reason: "listed" };
   }
 
   // Pages of 20, largest file first; each page's sizes are estimated with the
@@ -545,6 +545,34 @@ export function formatRuns(runs, { maxContext = 4_000_000, hidden = 0, offset = 
 
 function clip(text, width) {
   return text.length > width ? `${text.slice(0, width - 1)}…` : text;
+}
+
+// One line per session for a caller without a terminal: date, CLI,
+// repository, lead file path (home shown as ~) and how many subagent files it
+// has, then how to audit one.
+function printPaths(stdout, runs, { homeDir }) {
+  stdout.write(`\nSessions found, newest first:\n`);
+  for (const run of runs) {
+    const children = run.children.length ? `  (+${nf.format(run.children.length)} subagent file${run.children.length === 1 ? "" : "s"})` : "";
+    stdout.write(`  ${formatDate(run)}  ${run.label}  ${safeLine(run.repository, { homeDir })}  ${safeLine(tildePath(run.lead, homeDir), { homeDir })}${children}\n`);
+    // Where the subagent files are, so they can be named too.
+    for (const dir of [...new Set(run.children.map((child) => dirname(child.path)))].sort()) {
+      stdout.write(`      subagent files in ${safeLine(tildePath(dir, homeDir), { homeDir })}/\n`);
+    }
+  }
+  stdout.write(
+    "\nNothing audited: without a terminal a session is never picked for you. To audit one, name its files " +
+      "(the lead file, then any subagent files), for example:\n" +
+      "  agent-session-audit <lead file> [subagent files...] --repo <path> --base <rev> --head <rev> --dry-run\n" +
+      "then the same command with --yes in place of --dry-run to send it.\n",
+  );
+}
+
+function tildePath(file, homeDir) {
+  let home = String(homeDir ?? "");
+  // A loop, not /[/\\]+$/, which is quadratic on a long run of slashes.
+  while (home.endsWith("/") || home.endsWith("\\")) home = home.slice(0, -1);
+  return home && (file === home || file.startsWith(`${home}/`) || file.startsWith(`${home}\\`)) ? `~${file.slice(home.length)}` : file;
 }
 
 function newestFirst(runs) {

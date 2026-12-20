@@ -337,8 +337,6 @@ table.kv td:first-child { color: var(--ink-2); }
   // Evidence quoted from the rules, the diff or the PR text sits nowhere in the session.
   function inSession(e) { return !e.source && e.event_id && events[e.event_id]; }
   function mb(b) { return (b / 1e6).toFixed(1) + " MB"; }
-  // "An 800K-token read", "an 11K-token read", but "a 110K-token read".
-  function an(word) { return /^(8|1[18](?!\d))/.test(word) ? "An " : "A "; }
 
   /* ---------- headline ---------- */
   // Every attempt at the whole session answered at once with no findings:
@@ -358,9 +356,12 @@ table.kv td:first-child { color: var(--ink-2); }
     if (!n) return "No verified findings in this session.";
     var big = cuts[0];
     var first = n + " verified finding" + (n === 1 ? "" : "s") + " across " + compact(packed) + " tokens of session.";
+    // A cut reads only the start of the session, so it can only find what
+    // lies there: the headline says the read was cut off, not that a smaller
+    // context reads worse.
     if (big && (big.lost || []).length) {
-      if (!cutClose(big)) return first + " A read of the first " + cutSize(big) + " finds " + (big.kept || []).length + ".";
-      return first + " " + an(compact(big.budget)) + compact(big.budget) + "-token read finds " + (big.kept || []).length + ".";
+      var size = cutClose(big) ? compact(big.budget) + " tokens" : cutSize(big);
+      return first + " A read cut off after the first " + size + " finds " + (big.kept || []).length + " of them.";
     }
     return first;
   }

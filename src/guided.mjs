@@ -72,6 +72,17 @@ export async function runDemo(options, io) {
   if (options.repo || options.base || options.head || options.pr || options.window) {
     throw new AuditError("--demo sets the repository and commits itself; drop --repo, --base, --head, --pr and --window");
   }
+  // The demo may run without --yes because everything it sends is invented;
+  // PR text is the person's own, so it is refused here too, which covers the
+  // demo chosen at the guided start as well as --demo.
+  const own = [
+    ["--pr-file", options.prFile],
+    ["--pr-title", options.prTitle],
+    ["--pr-body", options.prBody],
+  ].filter(([, value]) => value !== undefined && value !== null && value !== false);
+  if (own.length) {
+    throw new AuditError(`the demo audits only the invented demo session and its own repository; drop ${own.map(([flag]) => flag).join(", ")}`);
+  }
   requireKey(options, io);
   const out = io.stdout;
   const proc = io.process ?? process;
