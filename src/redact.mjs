@@ -168,7 +168,14 @@ const SECRET_FLAG = new RegExp(
 // curl -u user:password (also --user, -U/--proxy-user): only the password.
 // -u user:pass, -uuser:pass (attached, as curl accepts), --user=…, -U and
 // --proxy-user likewise.
-const CURL_USER = /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))["']?[^\s:'"@]*:)([^\s'";|&<>()\`]+)/g;
+// By the quote that opens the value: inside quotes the password runs to the
+// closing quote (spaces, &, ; and brackets included); unquoted it stops at
+// shell syntax (; | & < > ( ) and backticks).
+const CURL_USERS = [
+  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))(?:'[^\s:'@]*:))([^'\n]+)/g,
+  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))(?:"[^\s:"@]*:))((?:[^"\\\n]|\\.)+)/g,
+  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:)([^\s'";|&<>()`]+)/g,
+];
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
 // Not inside a word; a diff's "+" or "-" at a line start counts as none.
@@ -451,14 +458,16 @@ function redactPlain(text, homeDir) {
   // character read once, tracks whether the current command began with curl.
   // A command ends at a newline (not one escaped with "\") or at |, ; or &
   // outside quotes (curl "https://x/?a=1&b=2" -u … is still curl).
-  const curl = { pos: 0, active: false, quote: "" };
-  if (out.includes("curl")) out = out.replace(CURL_USER, (match, prefix, password, offset, whole) => {
-    scanCurl(curl, whole, offset);
-    if (!curl.active) return match;
-    if (!isSecretValue(password)) return match;
-    bump(counts, "secret_value");
-    return `${prefix}[REDACTED:secret_value]`;
-  });
+  for (const pattern of out.includes("curl") ? CURL_USERS : []) {
+    const curl = { pos: 0, active: false, quote: "" };
+    out = out.replace(pattern, (match, prefix, password, offset, whole) => {
+      scanCurl(curl, whole, offset);
+      if (!curl.active) return match;
+      if (!isSecretValue(password)) return match;
+      bump(counts, "secret_value");
+      return `${prefix}[REDACTED:secret_value]`;
+    });
+  }
   const header = (match, prefix, raw) => {
     const [value, tail] = peelClosers(raw);
     if (!isSecretValue(value)) return match;
