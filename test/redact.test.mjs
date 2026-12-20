@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CATEGORIES, redactEvents, redactText, setKnownSecrets } from "../src/redact.mjs";
+import { CATEGORIES, addKnownSecrets, clearKnownSecrets, redactEvents, redactText } from "../src/redact.mjs";
 
 const homeDir = "/Users/you";
 
@@ -375,7 +375,7 @@ for (const { name, match: [input, expected, category], miss } of LATER_PATTERNS)
 
 test("the key the run uses is redacted wherever it appears, raw or JSON-escaped", () => {
   const key = "subq_live_KEY_abcdef0123456789";
-  setKnownSecrets([key]);
+  addKnownSecrets([key]);
   try {
     const result = redactText(`a ${key} b ${JSON.stringify({ k: key })}`, {});
     assert.equal(result.text, 'a [REDACTED:api_key] b {"k":"[REDACTED:api_key]"}');
@@ -384,7 +384,38 @@ test("the key the run uses is redacted wherever it appears, raw or JSON-escaped"
     assert.equal(redactText("x one-off-literal y", { secrets: ["one-off-literal", "short"] }).text, "x [REDACTED:api_key] y");
     assert.equal(redactText("a short b", { secrets: ["short"] }).text, "a short b");
   } finally {
-    setKnownSecrets([]);
+    clearKnownSecrets();
+  }
+});
+
+test("keys of runs that overlap in one process both stay redacted", () => {
+  // A second run adds its key; the first run's key is not dropped.
+  addKnownSecrets(["first-run-key-0001"]);
+  addKnownSecrets(["second-run-key-0002"]);
+  try {
+    assert.equal(redactText("a first-run-key-0001 b second-run-key-0002", {}).text, "a [REDACTED:api_key] b [REDACTED:api_key]");
+  } finally {
+    clearKnownSecrets();
+  }
+});
+
+test("a value an earlier rule redacted only in part is redacted whole", () => {
+  assert.equal(redactText('{"password":"sk_live_abcdefghijklmnopqrst!suffix-123"}', {}).text, '{"password":"[REDACTED:secret_value]"}');
+  assert.equal(redactText("postgres://u:sk_live_abcdefghijklmnopqrst!x9@db", {}).text, "postgres://u:[REDACTED:url_password]@db");
+  assert.equal(redactText("sent X-Api-Key: sk-abcdefghijklmnopqr!xyz9 now", {}).text, "sent X-Api-Key: [REDACTED:header] now");
+  // A whole marker is left as it is, and not counted again.
+  assert.deepEqual(redactText("DB_PASSWORD=[REDACTED:api_key]", {}).counts, {});
+});
+
+test("shell syntax after a curl -u password, a flag or a header value stays", () => {
+  for (const [text, want] of [
+    ["curl -u admin:hunter22x; echo done", "curl -u admin:[REDACTED:secret_value]; echo done"],
+    ["$(curl -u admin:hunter22x)", "$(curl -u admin:[REDACTED:secret_value])"],
+    ["curl -u admin:hunter22x|jq .", "curl -u admin:[REDACTED:secret_value]|jq ."],
+    ["$(mysql --password=hunter22x)", "$(mysql --password=[REDACTED:secret_value])"],
+    ["(curl -H X-Api-Key:abc123def456)", "(curl -H X-Api-Key:[REDACTED:header])"],
+  ]) {
+    assert.equal(redactText(text, {}).text, want);
   }
 });
 

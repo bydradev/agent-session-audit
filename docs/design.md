@@ -168,8 +168,11 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
   and `github_pat_…`, AWS `AKIA…`, Slack `xox[baprs]-…`, Google `AIza…`,
   Stripe `(sk|rk|pk)_(live|test)_…`, npm `npm_` plus 36 characters, and
   Google OAuth `ya29.…`, `1//0…` and `GOCSPX-…`, and the literal value of the
-  run's `SUBQ_API_KEY` (set once by `runAudit` with `setKnownSecrets`, so the
-  request and every report drop it whatever its shape);
+  run's `SUBQ_API_KEY` of 8 or more characters (added by `runAudit` with
+  `addKnownSecrets` to a set that only grows, so overlapping runs keep each
+  key; the request and every report drop it whatever its shape). A value that
+  only starts with a marker (an earlier rule redacted part of it) is still
+  redacted whole; only a complete `[REDACTED:…]` marker counts as done;
 - JWTs (`eyJ…`, `jwt`), `Authorization: Bearer …` headers (`bearer`) and PEM
   private-key blocks (`private_key`);
 - Slack webhook URLs (`webhook`);

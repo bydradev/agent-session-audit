@@ -14,7 +14,7 @@ import {
   readPrText,
   resolveWindow,
 } from "./repo.mjs";
-import { redactEvents, redactText, setKnownSecrets } from "./redact.mjs";
+import { addKnownSecrets, redactEvents, redactText } from "./redact.mjs";
 import { buildNarrowingError, eventTokenOffset, packRequest, withRepeatedQuestion } from "./pack.mjs";
 import { createPacer } from "./pace.mjs";
 import { byteLength, estimateTokens } from "./tokens.mjs";
@@ -740,7 +740,7 @@ export async function runAudit(options, io) {
   requireConsentWithoutTerminal(options, io);
   // The key this run sends with is redacted wherever it appears, in the
   // request and in every report, whether or not a pattern matches it.
-  setKnownSecrets([io.env?.SUBQ_API_KEY]);
+  addKnownSecrets([io.env?.SUBQ_API_KEY]);
   if ((options.base || options.head) && !options.repo) {
     throw new AuditError("--base/--head need --repo: the diff is read from the repository");
   }
