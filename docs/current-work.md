@@ -8,19 +8,24 @@ Date each entry, and delete it once it no longer applies.
 
 ## In progress
 
-### 2026-12-20: consent without a terminal, more redaction, refreshed report
+### 2026-12-21: consent without a terminal, more redaction, refreshed report
 
 - Merged [#23](https://github.com/bydradev/agent-session-audit/pull/23)
   (`fix!`). Without a terminal, a real session is sent only with `--yes`,
   `--search` lists sessions without auditing one, and programmatic
-  `runAudit` callers without a prompter must pass `yes: true`. The demo,
-  whether run with `--demo` or chosen at the guided start, refuses
-  `--pr`, `--pr-file`, `--pr-title`, `--pr-body` and `--window`, so it
-  sends only invented content. Redaction now also covers secret headers
-  (a new `header` category), `--password`-style flags, `curl -u` passwords,
-  sensitive assignments in any case, and the literal value of the run's
-  `SUBQ_API_KEY` (8 or more characters). The README Limits list states the
-  patterns.
+  `runAudit` callers without a prompter must pass `yes: true` (or
+  `dryRun`). The demo, whether run with `--demo` or chosen at the guided
+  start, refuses `--pr`, `--pr-file`, `--pr-title`, `--pr-body` and
+  `--window`, so it sends only invented content. Redaction now also covers
+  GitHub fine-grained, Stripe, npm and Google OAuth keys, Slack webhooks, URL
+  passwords, env, JSON and YAML assignments to sensitive names (in any
+  case), the labelled AWS secret key, secret headers, `--password`-style
+  flags, `curl -u` passwords and the literal value of the run's
+  `SUBQ_API_KEY` (8 or more characters), also inside JSON strings such as
+  tool-call arguments. New redaction categories: `webhook`, `url_password`,
+  `secret_value` and `header`. The README Limits list states the patterns.
+  #23 also corrected wording: reports describe a comparison cut as a read
+  cut short.
 - Merged [#25](https://github.com/bydradev/agent-session-audit/pull/25):
   the README screenshot and `docs/sample-report.md` come from one new
   large-demo run after #23. That run found all five plants; the five-run
