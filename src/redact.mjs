@@ -99,6 +99,9 @@ const NOT_A_SECRET = new Set(["null", "none", "nil", "true", "false", "undefined
 // Words that stand in for a secret in docs and examples (user:password@host).
 const PLACEHOLDERS = new Set(["password", "passwd", "pass", "pwd", "secret", "token", "changeme", "example", "redacted", "xxxxxx"]);
 
+// Closing punctuation and spaces that may follow a value without being part of it.
+const CLOSING = new Set([..." \t\n\r.,;:!?)]}\"'`\\/"]);
+
 // A value that only names or points at a secret, or is code, is left as it is.
 function isSecretValue(raw) {
   const value = raw.replace(/^(["'])(.*)\1$/s, "$2").trim();
@@ -107,8 +110,12 @@ function isSecretValue(raw) {
   // except escapes (\n), spaces and closing punctuation after it (a "." ending
   // a sentence, a "\" escaping a quote), which are not part of the value.
   if (value.includes("[REDACTED:")) {
-    const rest = value.replace(/\[REDACTED:[a-z_]+\]|\\[^\\]/g, "").replace(/[.,;:!?)\]}"'`\\/\s]+$/, "");
-    return /[^\s]/.test(rest);
+    const rest = value.replace(/\[REDACTED:[a-z_]+\]|\\[^\\]/g, "");
+    // One backward walk over the closing run (a regex anchored at $ retried
+    // from every position in a long run of it).
+    let end = rest.length;
+    while (end > 0 && CLOSING.has(rest[end - 1])) end -= 1;
+    return /[^\s]/.test(rest.slice(0, end));
   }
   if (value.length < 6) return false;
   if (NOT_A_SECRET.has(value.toLowerCase()) || PLACEHOLDERS.has(value.toLowerCase())) return false;
