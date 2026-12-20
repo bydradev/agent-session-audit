@@ -171,8 +171,9 @@ Before anything leaves the machine, `src/redact.mjs` replaces:
   run's `SUBQ_API_KEY` of 8 or more characters (added by `runAudit` with
   `addKnownSecrets` to a set that only grows, so overlapping runs keep each
   key; the request and every report drop it whatever its shape). A value an
-  earlier rule redacted only in part is redacted whole when anything but
-  escapes, spaces or a trailing `,` or `;` is left beside its markers;
+  earlier rule redacted only in part is redacted whole when anything is left
+  beside its markers other than escapes, spaces and closing punctuation after
+  it (a sentence's `.`, a `\` escaping a quote), which stays as it is;
 - JWTs (`eyJ…`, `jwt`), `Authorization: Bearer …` headers (`bearer`) and PEM
   private-key blocks (`private_key`);
 - Slack webhook URLs (`webhook`);

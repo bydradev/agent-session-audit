@@ -403,8 +403,16 @@ test("a value an earlier rule redacted only in part is redacted whole", () => {
   assert.equal(redactText('{"password":"sk_live_abcdefghijklmnopqrst!suffix-123"}', {}).text, '{"password":"[REDACTED:secret_value]"}');
   assert.equal(redactText("postgres://u:sk_live_abcdefghijklmnopqrst!x9@db", {}).text, "postgres://u:[REDACTED:url_password]@db");
   assert.equal(redactText("sent X-Api-Key: sk-abcdefghijklmnopqr!xyz9 now", {}).text, "sent X-Api-Key: [REDACTED:header] now");
-  // Punctuation left beside a marker goes too.
+  // Punctuation inside the leftover goes too.
   assert.equal(redactText("password: sk_live_abcdefghijklmnopqrst!@#", {}).text, "password: [REDACTED:secret_value]");
+  // Closing punctuation after a marker is not part of the value: kept, and
+  // the secret is counted once.
+  const sentence = redactText(`set API_KEY=sk-${"a1".repeat(10)}. then`, {});
+  assert.equal(sentence.text, "set API_KEY=[REDACTED:api_key]. then");
+  assert.deepEqual(sentence.counts, { api_key: 1 });
+  const remote = redactText(JSON.stringify({ command: 'ssh h "curl -u admin:hunter22x"' }), {});
+  assert.equal(remote.text, '{"command":"ssh h \\"curl -u admin:[REDACTED:secret_value]\\""}');
+  assert.deepEqual(remote.counts, { secret_value: 1 });
   // A whole marker is left as it is, and not counted again.
   assert.deepEqual(redactText("DB_PASSWORD=[REDACTED:api_key]", {}).counts, {});
 });

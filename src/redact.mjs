@@ -104,8 +104,12 @@ function isSecretValue(raw) {
   const value = raw.replace(/^(["'])(.*)\1$/s, "$2").trim();
   // Partly redacted already: anything left beside the markers is still secret
   // (an earlier rule took the key prefix of sk_live_…!x9, so "!x9" is left),
-  // except escapes (\n), spaces and a trailing "," or ";".
-  if (value.includes("[REDACTED:")) return /[^\s,;]/.test(value.replace(/\[REDACTED:[a-z_]+\]|\\./g, ""));
+  // except escapes (\n), spaces and closing punctuation after it (a "." ending
+  // a sentence, a "\" escaping a quote), which are not part of the value.
+  if (value.includes("[REDACTED:")) {
+    const rest = value.replace(/\[REDACTED:[a-z_]+\]|\\[^\\]/g, "").replace(/[.,;:!?)\]}"'`\\/\s]+$/, "");
+    return /[^\s]/.test(rest);
+  }
   if (value.length < 6) return false;
   if (NOT_A_SECRET.has(value.toLowerCase()) || PLACEHOLDERS.has(value.toLowerCase())) return false;
   // References: $NAME, ${NAME}, $(command), %NAME%, {{ template }}.
@@ -174,7 +178,7 @@ const CURL_USERS = [
   /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))(?:"[^\s:"@]*:))((?:[^"\\\n]|\\.)+)/g,
   /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:')([^'\n]+)/g,
   /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:")((?:[^"\\\n]|\\.)+)/g,
-  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:)([^\s'";|&<>()`]+)/g,
+  /(?:(?<![A-Za-z0-9_-])|(?<=(?:^|\n)[+-]))((?:(?:-u|--user|-U|--proxy-user)(?:=|[ \t]+)|-[uU](?=[^\s=-]))[^\s:'"@]*:)([^\s'";|&<>()`\\]+)/g,
 ];
 const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
