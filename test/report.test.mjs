@@ -96,6 +96,8 @@ test("json records the tool version from package.json, which a release bumps", (
   const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   const { json } = buildReport(input());
   assert.deepEqual(json.tool, { name: "agent-session-audit", version });
+  // No version written into the source, which a release would leave behind.
+  assert.doesNotMatch(readFileSync(new URL("../src/report.mjs", import.meta.url), "utf8"), /"\d+\.\d+\.\d+"/);
 });
 
 test("report strings are redacted again", () => {
