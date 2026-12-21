@@ -2,11 +2,16 @@
 // redacted once more before it is written, so a finding cannot leak a secret
 // the packer removed.
 
+import { readFileSync } from "node:fs";
 import { redactText } from "./redact.mjs";
 import { effortLabel } from "./subq.mjs";
 import { bySeverity } from "./schema.mjs";
 import { findingKey, MATCHING_RULE, uniqueKeys } from "./compare.mjs";
 import { requestIsClose, rulesDiffExceed, rulesDiffNote } from "./terminal.mjs";
+
+// The tool's version, from package.json, which a release bumps: audit.json
+// records the version that wrote it.
+const TOOL_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 const nf = new Intl.NumberFormat("en-US");
 
@@ -445,7 +450,7 @@ export function buildReport(input) {
     {
       version: 1,
       generatedAt,
-      tool: { name: "agent-session-audit", version: input.version ?? "0.1.0" },
+      tool: { name: "agent-session-audit", version: input.version ?? TOOL_VERSION },
       model: input.model,
       // The reasoning effort asked for (--effort): "low", "high" or "max".
       effort: input.effort ?? null,
