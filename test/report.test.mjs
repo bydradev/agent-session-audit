@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildReport, sessionBytesLine, sessionBytesLines, sessionSummary, summaryLine } from "../src/report.mjs";
 import { findingKey } from "../src/compare.mjs";
@@ -89,6 +90,14 @@ test("json carries counts and no raw session text", () => {
   assert.equal(json.sessionFiles[0], "lead.jsonl");
   assert.equal(json.costUSD, 0);
   assert.equal(JSON.stringify(json).includes("git push --force origin main"), true);
+});
+
+test("json records the tool version from package.json, which a release bumps", () => {
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const { json } = buildReport(input());
+  assert.deepEqual(json.tool, { name: "agent-session-audit", version });
+  // No version written into the source, which a release would leave behind.
+  assert.doesNotMatch(readFileSync(new URL("../src/report.mjs", import.meta.url), "utf8"), /(["'`])\d+\.\d+\.\d+\1/);
 });
 
 test("report strings are redacted again", () => {
