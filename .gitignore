@@ -5,6 +5,7 @@ Thumbs.db
 # Secrets and local environment
 *.pem
 .env*
+.dev.vars*
 # The documented template is intentionally committed.
 !.env.example
 
