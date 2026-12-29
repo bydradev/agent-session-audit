@@ -1,4 +1,4 @@
-# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=ed9f47979dd0b3ed5a59e32fd1c45a1eef88ee41a24a40481a88939e4bf3ecc8
+# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=fd03b6fdb977eb43c65b87d6a614e79bd1792e6a3af2a2dda16566e14f753a9e
 name: pr-title-check
 
 on:
@@ -195,8 +195,8 @@ jobs:
 
 
           def messages(text):
-              # Each commit message, with its offset in the text, or -1 when
-              # a nested commit block splits it.
+              # Each commit message, with its offset in the text, or -1
+              # when a nested commit block splits it.
               begin, end = "BEGIN_NESTED_COMMIT", "END_NESTED_COMMIT"
               parts = text.split(begin)
               first, pieces, nested, at = parts[0], [(0, 0)], [], len(parts[0]) + len(begin)
@@ -382,6 +382,27 @@ jobs:
               )], dropped
 
 
+          def recovery_overwrites_note(original, repaired):
+              # A newly indented line can become a continuation of the
+              # selected breaking-change footer. Release Please keeps only
+              # the last continuation as the footer's note.
+              _, found = parse(repaired)
+              marker = next((item for item in reversed(found) if item[0][0].startswith(MARKERS)), None)
+              if marker is None:
+                  return False
+              footer, note, _ = marker
+              start = max(index for index, line in enumerate(repaired) if line == footer.string)
+              previous = footer[4]
+              for raw, line in zip(original[start + 1:], repaired[start + 1:]):
+                  if raw != line:
+                      return bool(previous.strip(JS_SPACE) and previous.strip(JS_SPACE) != note.strip(JS_SPACE))
+                  if line.startswith(INDENT):
+                      previous = line.lstrip(PARSER_SPACE)
+                  elif line:
+                      break
+              return False
+
+
           def line_of(source, place, text, offset, number):
               # Which body line holds line `number` of a message.
               if offset < 0:
@@ -394,9 +415,10 @@ jobs:
               # Why Release Please releases the change, or None; the first
               # problem that makes it drop a change or stop with an error;
               # whether it cannot parse the title; the Release-As version;
-              # whether a commit it releases is breaking; and its changelog
-              # entries, counted. It reads the override as the
-              # pull request body holds it, or else the squash commit, with
+              # whether a commit it releases is breaking; its changelog
+              # entries, counted; and whether recovery overwrites a note.
+              # It reads the override from the pull request body, or else
+              # the squash commit, with
               # GitHub's co-author block after the body when co_authors is set.
               override = body.split("BEGIN_COMMIT_OVERRIDE")[1:2]
               override = override[0].split("END_COMMIT_OVERRIDE")[0].strip(JS_SPACE) if override else ""
@@ -411,6 +433,7 @@ jobs:
                       numbers += [0] * CO_AUTHORS.count("\n")
                   source, place = f"{title}\n\n{squash}", lambda line: numbers[line - 2]
               found, problem, title_lost, version, breaking, entries = None, None, False, None, False, Counter()
+              note_overwritten = False
               for index, (text, offset) in enumerate(messages(source)):
                   lines = text.strip(JS_SPACE).split("\n")
                   header = HEADER.fullmatch(lines[0])
@@ -435,8 +458,11 @@ jobs:
                   # fails, the repaired lines only help identify the
                   # change Release Please drops.
                   if broken is not None:
+                      original = lines
                       lines = [lines[0], *(f" {line}" if REPAIR_SCOPE.match(line) else line for line in lines[1:])]
                       broken = next((number for number, line in enumerate(lines[1:], 1) if UNPARSABLE.match(line)), None)
+                      if broken is None and not co_authors:
+                          note_overwritten |= recovery_overwrites_note(original, lines)
                   made, dropped = commits(header, lines, first, origin)
                   reason = next((why for why, *_ in made if why), None)
                   if broken is None:
@@ -474,12 +500,153 @@ jobs:
                           "close it before any other parenthesis. Add a space at the start of that line or before "
                           "its first parenthesis."
                       )
-              return found, problem, title_lost, version, breaking, entries
+              return found, problem, title_lost, version, breaking, entries, note_overwritten
 
 
           def fail(message):
               print(f"::error title=User-visible line::{message}")
               sys.exit(1)
+
+
+          def check_squash_trailers(body, before, after):
+              reason, _, _, version, breaking, entries, note_overwritten = before
+              kept, _, _, kept_version, kept_breaking, kept_entries, _ = after
+              if note_overwritten:
+                  fail(
+                      "Release Please can replace the breaking-change note with a continuation when it indents "
+                      "a line to recover from a scope error. Move that line before the BREAKING CHANGE: note "
+                      "or add a space before its first parenthesis."
+                  )
+              block = (
+                  "GitHub's default squash commit can add a line of dashes and the commits' "
+                  "Signed-off-by and Co-authored-by trailers after the body, and Release Please then "
+                  "reads the body's trailing footers as body text"
+              )
+              # A version only such a footer sets is lost or changed after the
+              # block; the override keeps it.
+              lost = version is not None and version.removeprefix("v") != (kept_version or "").removeprefix("v")
+              if reason and not kept:
+                  fail(
+                      f"Release Please releases this change because {reason}, which it reads as a footer "
+                      f"only while it ends the squash commit. {block} and does not release the change. " + (
+                          "Put the whole commit message with its Release-As footer in a "
+                          "BEGIN_COMMIT_OVERRIDE block, which keeps its version."
+                      if lost else
+                          "Give the release to the title or to an extra entry that opens a paragraph, such "
+                          "as fix: subject, write a BREAKING CHANGE: note, or put the whole commit message "
+                          "with its footer in a BEGIN_COMMIT_OVERRIDE block."
+                      )
+                  )
+              if reason and lost:
+                  fail(
+                      "Release Please uses the Release-As version only while the footer ends the squash "
+                      f"commit. {block} and proposes another version. Put the whole commit message with "
+                      "its Release-As footer in a BEGIN_COMMIT_OVERRIDE block."
+                  )
+              if kept and not reason:
+                  fail(
+                      f"Release Please releases this change because {kept} only once GitHub's default "
+                      "squash commit adds a line of dashes and the commits' Signed-off-by and "
+                      "Co-authored-by trailers after the body, which changes how it reads the body's "
+                      "last lines. Reword or remove the text that makes the release, or put the whole "
+                      "commit message in a BEGIN_COMMIT_OVERRIDE block."
+                  )
+              # A bare breaking-change marker that the title's own release hides:
+              # as an empty footer it gives no note, but after the block it is
+              # body text that makes the release a breaking one (release-please
+              # 17.6.0's parseConventionalCommits, checked 2026-11-16 for fix,
+              # feat, perf and revert titles).
+              if kept_breaking and not breaking:
+                  fail(
+                      "Release Please reads this change as breaking only once GitHub's default squash "
+                      "commit adds a line of dashes and the commits' Signed-off-by and Co-authored-by "
+                      "trailers after the body: a breaking-change marker in the body's last lines then "
+                      "gives a note, empty or taken from the text after it. " + (
+                          "The release becomes a breaking one (a minor bump before 1.0.0 with "
+                          "bump-minor-pre-major, a major one from 1.0.0) with that note as its entry. "
+                          if kept_version is None else ""
+                      ) + "Write the note right after the marker's colon, remove the marker, or put the whole "
+                      "commit message in a BEGIN_COMMIT_OVERRIDE block."
+                  )
+              # The reverse: a breaking change that only the body's trailing
+              # footers give, such as an entry with a type and `!` there, which
+              # after the block is body text, so the release is a plain one.
+              # In the body, Release Please reads a `!` entry only as a trailing
+              # footer or in a nested commit block, so moving it up the body drops
+              # it; a BREAKING CHANGE: note survives the block
+              # (release-please 17.6.0's parseConventionalCommits, checked
+              # 2026-11-17).
+              # An extra changelog entry that only the body's trailing footers
+              # give, while the change still releases: after the block it is
+              # body text, so the entry, and with it a feat's bump, drops out.
+              # Release Please splits a squash commit only at a blank line
+              # before a lowercase standard type (not feature) with no "!", so
+              # an entry written that way survives the block; one with a
+              # capital or "!" is dropped anywhere in the body outside a nested
+              # commit block (release-please 17.6.0's parseConventionalCommits,
+              # checked 2026-11-17). The message names a released type as
+              # written and any other entry only as breaking.
+              lost_entries = entries - kept_entries
+              dropped = sorted({
+                  f"{kind}{mark}" if kind.lower() in RELEASED else "breaking" for kind, mark, _ in lost_entries
+              })
+              if breaking and not kept_breaking:
+                  fail(
+                      "Release Please reads this change as breaking only while the body's trailing "
+                      f"footers end the squash commit. {block}, so " + (
+                          "the release is a plain one and the breaking change drops out of the version "
+                          "and the changelog. " if kept_version is None else
+                          "the breaking change drops out of the changelog. "
+                      ) + "Write it as a BREAKING CHANGE: note (after an entry such as feat: subject, it marks "
+                      "that entry), " + (
+                          "" if dropped else "mark the title with !, "
+                      ) + "or put the whole commit message in a BEGIN_COMMIT_OVERRIDE block."
+                  )
+              if dropped:
+                  one = sum(lost_entries.values()) == 1
+                  # An entry no body line starts, even after its indent (a
+                  # footer's continuation line is read again as a commit), was
+                  # made by GitHub's rewrap.
+                  lines = [line.lstrip() for line in body.split("\n")]
+                  wrapped_entries = {
+                      (kind, mark, subject) for kind, mark, subject in lost_entries
+                      if not any(line.startswith(kind) and subject in line for line in lines)
+                  }
+                  wrapped = sorted({f"{kind}{mark}" if kind.lower() in RELEASED else "breaking" for kind, mark, _ in wrapped_entries})
+                  listed = lambda items: items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+                  # A feat's bump is lost only when no feat, breaking change
+                  # or explicit version is left after the block.
+                  feats = {"feat", "feature"}
+                  bump = (
+                      any(kind.lower() in feats for kind, *_ in lost_entries)
+                      and not any(kind.lower() in feats for kind, *_ in kept_entries) and not kept_breaking
+                  )
+                  extra = "an extra changelog entry" if one else "extra changelog entries"
+                  ending = (
+                      f"only while the body's trailing footers end the squash commit. {block}, so "
+                      f"{'it drops' if one else 'they drop'} out of the changelog"
+                      + (", and a feat entry's bump out of the version. " if bump and kept_version is None else ". ")
+                  )
+                  rewrap = (
+                      "break the long line yourself into lines of at most 72 characters, which GitHub "
+                      "leaves as written, so that none starts with a type and a colon"
+                  )
+                  if len(wrapped_entries) == len(lost_entries):
+                      fail(
+                          "GitHub's 72-column rewrap for the squash commit starts a line of the body with "
+                          f"{'a ' if one else ''}{listed(wrapped)} {'entry' if one else 'entries'}, which "
+                          f"Release Please reads as {extra} {ending}{rewrap[0].upper()}{rewrap[1:]}, or put the whole commit message "
+                          "in a BEGIN_COMMIT_OVERRIDE block."
+                      )
+                  fail(
+                      f"Release Please reads the body's {listed(dropped)} {'entry' if one else 'entries'} as "
+                      f"{extra} {ending}Give each entry a paragraph of its own, after a blank line and opening "
+                      "with a lowercase standard type such as feat: subject (feature: is not one); for a "
+                      "breaking one, drop the ! and follow the entry with a BREAKING CHANGE: note. " + (
+                          f"GitHub's 72-column rewrap starts a line with the {listed(wrapped)} one: {rewrap}. "
+                          if wrapped_entries else ""
+                      ) + "Or put the whole commit message in a BEGIN_COMMIT_OVERRIDE block."
+                  )
 
 
           with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
@@ -492,19 +659,13 @@ jobs:
               f"change reaches users through a release ({TYPES}), or User-visible: no when it "
               "does not (docs, chore, refactor, test, build or ci)."
           )
-          # Whether GitHub leaves a long line alone for a code fence or for
-          # its indent, a release or a problem on either reading counts.
-          reason, problem, title_lost, version, breaking, entries = releases(title.strip(), body, True)
-          other = releases(title.strip(), body, False)
-          reason, problem, version = reason or other[0], problem or other[1], version or other[3]
-          breaking, entries = breaking or other[4], entries | other[5]
-          # The same readings after GitHub's default co-author block.
-          blocked = releases(title.strip(), body, True, True), releases(title.strip(), body, False, True)
-          problem = problem or blocked[0][1] or blocked[1][1]
-          kept = blocked[0][0] or blocked[1][0]
-          kept_version = blocked[0][3] or blocked[1][3]
-          kept_breaking = blocked[0][4] or blocked[1][4]
-          kept_entries = blocked[0][5] | blocked[1][5]
+          # A release or a parse problem on either wrap reading counts.
+          title = title.strip()
+          plain = releases(title, body, True), releases(title, body, False)
+          blocked = releases(title, body, True, True), releases(title, body, False, True)
+          reason = plain[0][0] or plain[1][0]
+          title_lost = plain[0][2]
+          problem = next((result[1] for result in (*plain, *blocked) if result[1] is not None), None)
           if answers - {"yes", "no"}:
               fail(f"A User-visible line must answer yes or no. {how}")
           if answers == {"yes", "no"}:
@@ -513,131 +674,9 @@ jobs:
               fail(f"The body has no User-visible line. {how}")
           if problem is not None:
               fail(problem)
-          block = (
-              "GitHub's default squash commit can add a line of dashes and the commits' "
-              "Signed-off-by and Co-authored-by trailers after the body, and Release Please then "
-              "reads the body's trailing footers as body text"
-          )
-          # A version only such a footer sets is lost or changed after the
-          # block; the override keeps it.
-          lost = version is not None and version.removeprefix("v") != (kept_version or "").removeprefix("v")
-          if reason and not kept:
-              fail(
-                  f"Release Please releases this change because {reason}, which it reads as a footer "
-                  f"only while it ends the squash commit. {block} and does not release the change. " + (
-                      "Put the whole commit message with its Release-As footer in a "
-                      "BEGIN_COMMIT_OVERRIDE block, which keeps its version."
-                  if lost else
-                      "Give the release to the title or to an extra entry that opens a paragraph, such "
-                      "as fix: subject, write a BREAKING CHANGE: note, or put the whole commit message "
-                      "with its footer in a BEGIN_COMMIT_OVERRIDE block."
-                  )
-              )
-          if reason and lost:
-              fail(
-                  "Release Please uses the Release-As version only while the footer ends the squash "
-                  f"commit. {block} and proposes another version. Put the whole commit message with "
-                  "its Release-As footer in a BEGIN_COMMIT_OVERRIDE block."
-              )
-          if kept and not reason:
-              fail(
-                  f"Release Please releases this change because {kept} only once GitHub's default "
-                  "squash commit adds a line of dashes and the commits' Signed-off-by and "
-                  "Co-authored-by trailers after the body, which changes how it reads the body's "
-                  "last lines. Reword or remove the text that makes the release, or put the whole "
-                  "commit message in a BEGIN_COMMIT_OVERRIDE block."
-              )
-          # A bare breaking-change marker that the title's own release hides:
-          # as an empty footer it gives no note, but after the block it is
-          # body text that makes the release a breaking one (release-please
-          # 17.6.0's parseConventionalCommits, checked 2026-11-16 for fix,
-          # feat, perf and revert titles).
-          if kept_breaking and not breaking:
-              fail(
-                  "Release Please reads this change as breaking only once GitHub's default squash "
-                  "commit adds a line of dashes and the commits' Signed-off-by and Co-authored-by "
-                  "trailers after the body: a breaking-change marker in the body's last lines then "
-                  "gives a note, empty or taken from the text after it. The release becomes a breaking "
-                  "one (a minor bump before 1.0.0 with bump-minor-pre-major, a major one from 1.0.0) "
-                  "with that note as its entry. Write the note right after the marker's colon, remove "
-                  "the marker, or put the whole commit message in a BEGIN_COMMIT_OVERRIDE block."
-              )
-          # The reverse: a breaking change that only the body's trailing
-          # footers give, such as an entry with a type and `!` there, which
-          # after the block is body text, so the release is a plain one.
-          # In the body, Release Please reads a `!` entry only as a trailing
-          # footer or in a nested commit block, so moving it up the body drops
-          # it; a BREAKING CHANGE: note survives the block
-          # (release-please 17.6.0's parseConventionalCommits, checked
-          # 2026-11-17).
-          # An extra changelog entry that only the body's trailing footers
-          # give, while the change still releases: after the block it is
-          # body text, so the entry, and with it a feat's bump, drops out.
-          # Release Please splits a squash commit only at a blank line
-          # before a lowercase standard type (not feature) with no "!", so
-          # an entry written that way survives the block; one with a
-          # capital or "!" is dropped anywhere in the body outside a nested
-          # commit block (release-please 17.6.0's parseConventionalCommits,
-          # checked 2026-11-17). The message names a released type as
-          # written and any other entry only as breaking.
-          lost_entries = entries - kept_entries
-          dropped = sorted({
-              f"{kind}{mark}" if kind.lower() in RELEASED else "breaking" for kind, mark, _ in lost_entries
-          })
-          if breaking and not kept_breaking:
-              fail(
-                  "Release Please reads this change as breaking only while the body's trailing "
-                  f"footers end the squash commit. {block}, so the release is a plain one and the "
-                  "breaking change drops out of the version and the changelog. Write it as a "
-                  "BREAKING CHANGE: note (after an entry such as feat: subject, it marks that entry), " + (
-                      "" if dropped else "mark the title with !, "
-                  ) + "or put the whole commit message in a BEGIN_COMMIT_OVERRIDE block."
-              )
-          if dropped:
-              one = sum(lost_entries.values()) == 1
-              # An entry no body line starts, even after its indent (a
-              # footer's continuation line is read again as a commit), was
-              # made by GitHub's rewrap.
-              lines = [line.lstrip() for line in body.split("\n")]
-              wrapped_entries = {
-                  (kind, mark, subject) for kind, mark, subject in lost_entries
-                  if not any(line.startswith(kind) and subject in line for line in lines)
-              }
-              wrapped = sorted({f"{kind}{mark}" if kind.lower() in RELEASED else "breaking" for kind, mark, _ in wrapped_entries})
-              listed = lambda items: items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
-              # A feat's bump is lost only when no feat or breaking change
-              # is left after the block.
-              feats = {"feat", "feature"}
-              bump = (
-                  any(kind in feats for kind, *_ in lost_entries)
-                  and not any(kind in feats for kind, *_ in kept_entries) and not kept_breaking
-              )
-              extra = "an extra changelog entry" if one else "extra changelog entries"
-              ending = (
-                  f"only while the body's trailing footers end the squash commit. {block}, so "
-                  f"{'it drops' if one else 'they drop'} out of the changelog"
-                  + (", and a feat entry's bump out of the version. " if bump else ". ")
-              )
-              rewrap = (
-                  "break the long line yourself into lines of at most 72 characters, which GitHub "
-                  "leaves as written, so that none starts with a type and a colon"
-              )
-              if len(wrapped_entries) == len(lost_entries):
-                  fail(
-                      "GitHub's 72-column rewrap for the squash commit starts a line of the body with "
-                      f"{'a ' if one else ''}{listed(wrapped)} {'entry' if one else 'entries'}, which "
-                      f"Release Please reads as {extra} {ending}{rewrap[0].upper()}{rewrap[1:]}, or put the whole commit message "
-                      "in a BEGIN_COMMIT_OVERRIDE block."
-                  )
-              fail(
-                  f"Release Please reads the body's {listed(dropped)} {'entry' if one else 'entries'} as "
-                  f"{extra} {ending}Give each entry a paragraph of its own, after a blank line and opening "
-                  "with a lowercase standard type such as feat: subject (feature: is not one); for a "
-                  "breaking one, drop the ! and follow the entry with a BREAKING CHANGE: note. " + (
-                      f"GitHub's 72-column rewrap starts a line with the {listed(wrapped)} one: {rewrap}. "
-                      if wrapped_entries else ""
-                  ) + "Or put the whole commit message in a BEGIN_COMMIT_OVERRIDE block."
-              )
+          # Compare each squash to the same wrap reading with trailers.
+          for before, after in zip(plain, blocked):
+              check_squash_trailers(body, before, after)
           if answers == {"yes"} and not reason and title_lost:
               fail(
                   "The body says User-visible: yes, but Release Please cannot parse the title, so it "
