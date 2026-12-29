@@ -1,4 +1,4 @@
-# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=fd03b6fdb977eb43c65b87d6a614e79bd1792e6a3af2a2dda16566e14f753a9e
+# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=c02dcc46cc40fdd4f31eacb0bb48a4b6c5436f4f7ba0de15df803ea12911d0ac
 name: pr-title-check
 
 on:
@@ -386,16 +386,34 @@ jobs:
               # A newly indented line can become a continuation of the
               # selected breaking-change footer. Release Please keeps only
               # the last continuation as the footer's note.
-              _, found = parse(repaired)
+              body, found = parse(repaired)
               marker = next((item for item in reversed(found) if item[0][0].startswith(MARKERS)), None)
+              _, kept, fallback = body_notes(body)
+              selected = (marker[1] if marker is not None else " ".join(kept or ())).strip(JS_SPACE)
+              original_body, _ = parse(original)
+              _, _, prior_fallback = body_notes(original_body)
+              # A footer-like line can carry inline BREAKING-CHANGE guidance
+              # while it is in the body and lose it when recovery makes it a
+              # footer. Exclude text supplied only by the malformed line.
+              _, _, authored = body_notes([line for line in original_body if not REPAIR_SCOPE.match(line)])
+              authored, prior_fallback, fallback = (
+                  text.strip(JS_SPACE) for text in (authored, prior_fallback, fallback)
+              )
+              if authored == prior_fallback and authored not in ("", fallback, selected):
+                  return True
               if marker is None:
                   return False
-              footer, note, _ = marker
+              footer, _, _ = marker
               start = max(index for index, line in enumerate(repaired) if line == footer.string)
               previous = footer[4]
               for raw, line in zip(original[start + 1:], repaired[start + 1:]):
                   if raw != line:
-                      return bool(previous.strip(JS_SPACE) and previous.strip(JS_SPACE) != note.strip(JS_SPACE))
+                      # Indenting the example can also move an empty or
+                      # repeated marker into the footer, shadowing a note
+                      # written earlier in this message's body.
+                      _, earlier, _ = body_notes(original[1:start])
+                      prior = (previous.strip(JS_SPACE), " ".join(earlier or ()).strip(JS_SPACE))
+                      return any(text not in ("", fallback, selected) for text in prior)
                   if line.startswith(INDENT):
                       previous = line.lstrip(PARSER_SPACE)
                   elif line:
@@ -513,9 +531,9 @@ jobs:
               kept, _, _, kept_version, kept_breaking, kept_entries, _ = after
               if note_overwritten:
                   fail(
-                      "Release Please can replace the breaking-change note with a continuation when it indents "
-                      "a line to recover from a scope error. Move that line before the BREAKING CHANGE: note "
-                      "or add a space before its first parenthesis."
+                      "Release Please can replace the breaking-change note with a continuation, or drop it, "
+                      "when it indents a line to recover from a scope error. Add a space before that line's "
+                      "first parenthesis."
                   )
               block = (
                   "GitHub's default squash commit can add a line of dashes and the commits' "
