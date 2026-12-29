@@ -62,3 +62,7 @@ Date each entry, and delete it once it no longer applies.
 
 The rollout updates the repository's [gh-agent-kit installation](../.github/gh-agent-kit.lock) to [v0.13.0](https://github.com/bydradev/gh-agent-kit/releases/tag/v0.13.0).
 The generated agent guidance and title check come from [gh-repo-bootstrapper v0.31.0](https://github.com/bydradev/gh-repo-bootstrapper/releases/tag/v0.31.0).
+
+## 2026-12-29 · Agent tooling follow-up
+
+Adopted [gh-repo-bootstrapper v0.31.1](https://github.com/bydradev/gh-repo-bootstrapper/releases/tag/v0.31.1) for the generated delegation, pull request and review skills and the PR title check.

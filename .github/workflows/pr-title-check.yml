@@ -1,4 +1,4 @@
-# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=9f2d440cb2d4879ef015ab351dabbd05bbc97dd0251fb10b8156af696256068f
+# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=6ef117309f7958aa0ff47c73aa359bdbfc7c4e365c4c731a510114c486f9b475
 name: pr-title-check
 
 on:
@@ -70,8 +70,7 @@ jobs:
       # release the squash commit. Body edits re-run this check. The script
       # reads the pull request only from the event file, not from step env,
       # which the runner prints in the job log, and prints none of its text
-      # but released types and the numbers of a Release-As version, so no
-      # line of it can act as a workflow command.
+      # but released types, so no line of it can act as a workflow command.
       - name: Check the user-visible line
         run: |
           python3 -I - <<'PY'
@@ -88,18 +87,19 @@ jobs:
           # has a BEGIN_COMMIT_OVERRIDE block, which replaces it. Nested
           # commit blocks, paragraphs that open with a lowercase standard
           # type, and each trailing footer of a type, with its continuation
-          # lines, become commits of their own. A part with a line the parser
-          # throws on is dropped whole, and a Release-As version it cannot
-          # read stops it with an error. A <details> tag that the changelog
+          # lines, become commits of their own. On a parser error Release
+          # Please retries with certain body lines indented. If that fails
+          # it drops the whole part. An unreadable Release-As version
+          # stops it with an error. A <details> tag that the changelog
           # keeps as HTML makes it throw when it reads back the release pull
           # request.
           # Commit and changelog parsing are modelled on release-please
           # 17.6.0 (commit.js, changelog-notes/default.js and util/pull-request-body.js)
           # with @conventional-commits/parser 0.4.1, the conventionalcommits
           # preset 6.1.0 and node-html-parser 6.1.11 (checked 2026-10-22).
-          # Release-As follows release-please 17.13.1 (version.js,
-          # strategies/base.js and changelog-notes/default.js) and its
-          # semver 7.8.6, checked 2026-12-28.
+          # Body-scope recovery and Release-As follow release-please 17.13.1
+          # (commit.js, version.js, strategies/base.js and
+          # changelog-notes/default.js) and its semver 7.8.6, checked 2026-12-29.
           RELEASED = {"feat", "feature", "fix", "perf", "revert"}
           TYPES = "feat, fix, perf or revert"
           SPLIT = re.compile(r"\n\n(?=(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:[(].*?[)])?: )")
@@ -159,8 +159,7 @@ jobs:
 
           def squashed(body, fences):
               # The body as the default squash commit holds it, and for each of
-              # its lines the body line it comes from, or that line's negative
-              # when GitHub rewrapped it. GitHub refills a body line
+              # its lines the body line it comes from. GitHub refills a body line
               # longer than 72 characters into lines of at most 72: it splits
               # the line at whitespace, drops its indent, and gives a word too
               # long to fit a line of its own after the line so far, blank when
@@ -188,7 +187,7 @@ jobs:
                               kept = f"{kept} {word}" if kept else word
                       parts.append(kept)
                       lines += [part.rstrip(JS_SPACE) for part in parts]
-                      origin += [-number] * len(parts)
+                      origin += [number] * len(parts)
                       continue
                   lines.append(line)
                   origin.append(number)
@@ -375,12 +374,11 @@ jobs:
 
 
           def line_of(source, place, text, offset, number):
-              # Which body line holds line `number` of a message, and that
-              # line's number, negative when GitHub rewrapped it, or 0.
+              # Which body line holds line `number` of a message.
               if offset < 0:
-                  return "a line of the body", 0  # a nested commit block split this message
+                  return "a line of the body"  # a nested commit block split this message
               line = place(source.count("\n", 0, offset + len(text) - len(text.lstrip(JS_SPACE))) + number)
-              return f"line {abs(line)} of the body", line
+              return f"line {line} of the body"
 
 
           def releases(title, body, fences, co_authors=False):
@@ -416,37 +414,30 @@ jobs:
                           again = f"{scoped[1]}(scope){scoped[2]}{scoped[3]}{scoped[4]}"
                           if any(why for why, *_ in commits(HEADER.fullmatch(again), [again, *lines[1:]], False, origin)):
                               problem = (
-                                  f"Release Please cannot parse {line_of(source, place, text, offset, 0)[0]}, so it "
+                                  f"Release Please cannot parse {line_of(source, place, text, offset, 0)}, so it "
                                   "would drop a change from the changelog: an entry's scope needs text between "
                                   "its parentheses and no other parenthesis inside them."
                               )
                       continue
                   first = index == 0 and not override
+                  broken = next((number for number, line in enumerate(lines[1:], 1) if UNPARSABLE.match(line)), None)
+                  # Use the retry for the whole changelog. If it still
+                  # fails, the repaired lines only help identify the
+                  # change Release Please drops.
+                  if broken is not None:
+                      lines = [lines[0], *(f" {line}" if REPAIR_SCOPE.match(line) else line for line in lines[1:])]
+                      broken = next((number for number, line in enumerate(lines[1:], 1) if UNPARSABLE.match(line)), None)
                   made = commits(header, lines, first, origin)
                   reason = next((why for why, *_ in made if why), None)
-                  broken = next((number for number, line in enumerate(lines[1:], 1) if UNPARSABLE.match(line)), None)
-                  # Release Please can recover from unparseable body lines by
-                  # indenting them. The first footer selects the version, but
-                  # each recovered message can still add a changelog entry.
-                  candidates = made
-                  if broken is not None:
-                      repaired = [lines[0], *(f" {line}" if REPAIR_SCOPE.match(line) else line for line in lines[1:])]
-                      candidates = (
-                          [] if any(map(UNPARSABLE.match, repaired[1:])) else commits(header, repaired, first, origin)
-                      )
-                  message_version = next((text for _, text, *_ in candidates if text is not None), None)
-                  if version is None:
-                      version = message_version
-                      if version is not None and not valid_release_as(version) and problem is None:
-                          problem = (
-                              "Release Please cannot read the version in the Release-As footer, so it would "
-                              "stop with an error and open no release pull request. Give the footer a complete "
-                              "SemVer version, such as Release-As: 1.2.0 or Release-As: 1.2.0-rc.1."
-                          )
-                  if broken is not None and not reason and message_version is not None:
-                      made, broken = candidates, None
-                      reason = next((why for why, *_ in made if why), None)
                   if broken is None:
+                      if version is None:
+                          version = next((text for _, text, *_ in made if text is not None), None)
+                          if version is not None and not valid_release_as(version) and problem is None:
+                              problem = (
+                                  "Release Please cannot read the version in the Release-As footer, so it would "
+                                  "stop with an error and open no release pull request. Give the footer a complete "
+                                  "SemVer version, such as Release-As: 1.2.0 or Release-As: 1.2.0-rc.1."
+                              )
                       found = found or reason
                       breaking = breaking or any(broke for *_, broke, _ in made)
                       entries.update(entry for *_, entry in made if entry)
@@ -459,21 +450,12 @@ jobs:
                               "no note replaces it. Write the tag without its angle brackets."
                           )
                   elif reason and problem is None:
-                      where, line = line_of(source, place, text, offset, broken)
-                      # Blame the wrap only when the body line itself parses.
-                      wrapped = line < 0 and not UNPARSABLE.match(body.split("\n")[-line - 1])
+                      where = line_of(source, place, text, offset, broken)
                       problem = (
                           f"Release Please cannot parse {where}, so it would drop a change from the changelog: "
                           "a line that starts with a word and an opening parenthesis, such as f(g(x)) or f(x, must "
-                          "close it before any other parenthesis. Indent that line or put a space before its first "
-                          "parenthesis."
-                      ) if not wrapped else (
-                          f"Release Please cannot parse {where} once GitHub wraps it at 72 characters for the "
-                          "squash commit, so it would drop a change from the changelog: the wrap starts a line "
-                          "with a word and an opening parenthesis, such as f(x, that the line does not close "
-                          "before it ends or opens another parenthesis. "
-                          "Break that line yourself into lines of at most 72 characters, which GitHub leaves as "
-                          "written, so that none starts that way."
+                          "close it before any other parenthesis. Add a space at the start of that line or before "
+                          "its first parenthesis."
                       )
               return found, problem, title_lost, version, breaking, entries
 
@@ -513,9 +495,6 @@ jobs:
               fail(f"The body has no User-visible line. {how}")
           if problem is not None:
               fail(problem)
-          # The messages print only the version's numbers, none of the
-          # footer's other text.
-          shown = SEMVER.fullmatch(version)[1] if version is not None else None
           block = (
               "GitHub's default squash commit can add a line of dashes and the commits' "
               "Signed-off-by and Co-authored-by trailers after the body, and Release Please then "
@@ -538,8 +517,7 @@ jobs:
               )
           if reason and lost:
               fail(
-                  f"Release Please releases this change as {shown} because "
-                  "of its Release-As footer, which it reads as a footer only while it ends the squash "
+                  "Release Please uses the Release-As version only while the footer ends the squash "
                   f"commit. {block} and proposes another version. Put the whole commit message with "
                   "its Release-As footer in a BEGIN_COMMIT_OVERRIDE block."
               )

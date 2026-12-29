@@ -2,7 +2,7 @@
 name: review-guidelines
 description: Independently review a PR, branch or diff, including follow-up rounds.
 ---
-<!-- gh-repo-bootstrapper: template-owned; sha256=928ade5ac9c1123cbec8c15935752e8b4957d0296240b37cbaecb9b5fdd67826 -->
+<!-- gh-repo-bootstrapper: template-owned; sha256=fea19e92fc0e728b37c34add8b9f6e4b7ec25fa7c1f6785343aa25775892f319 -->
 
 # Review guidelines
 
@@ -141,16 +141,26 @@ changes per round and stop.
   third-party version added or moved, transitive packages included, from the
   registry or the upstream release page. For an action, reusable workflow,
   image, vendored skill or other pin, use the release date the host records.
-  Where the pin has no release, count the seven days from when the PR first
-  carried that version, because tag and commit dates are set by their author.
+  Where the pin has no release, count the seven full days from when the PR
+  first carried that version. Verify the start with a host-recorded PR
+  timestamp and evidence that the corresponding PR revision carried the exact
+  version. Tag and commit dates are set by their author.
   Code the operator wrote and publishes is exempt. Forks and mirrors of
-  third-party code must meet the wait. If a version is younger than seven days, report a
-  blocking finding with the earliest merge time, unless a comment on that PR
-  from the operator's account records an early approval. The comment must quote
-  the operator's dated approval and name the PR, each early version and the
-  identifier of the published advisory the release fixes. Approval never
-  carries to another PR or version. Without network access, request primary
-  evidence and list any unverified checks under *Limits*.
+  third-party code must meet the wait. A version younger than seven days can
+  merge early only if a comment on that PR from the operator's account
+  records an early approval. The comment must quote the operator's dated
+  approval and name the PR, each early version and the identifier of the
+  published advisory the release fixes. Approval never carries to another PR
+  or version.
+
+  Before opening a PR, pushing a PR update or marking a draft ready, an unmet
+  wait is a pending merge gate. Record the version and earliest merge time in
+  the local review handoff. For a verified unreleased pin awaiting its first
+  PR appearance, record that its clock starts when the PR first carries it.
+  A local verdict can be clean with these gates pending if all other review
+  criteria pass. In other reviews, report a blocking finding with the earliest
+  merge time for an unmet wait without an approved exception. Without network
+  access, request primary evidence and list any unverified checks under *Limits*.
 - **Release Please.** Compare the version against Conventional Commits since the
   last release and `release-please-config.json`. On 0.x, a breaking change
   proposes 1.0.0 unless `bump-minor-pre-major` is set. Match the changelog to what

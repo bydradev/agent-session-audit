@@ -2,7 +2,7 @@
 name: pull-requests
 description: Use before committing or preparing, opening, editing, readying, unblocking or merging a PR.
 ---
-<!-- gh-repo-bootstrapper: template-owned; sha256=6141cfa8b02bb3835e13a5fd21693674c0ae4a57eeaccfdb615a9144c9897ce3 -->
+<!-- gh-repo-bootstrapper: template-owned; sha256=e8cb7ae51239a2b680b4609d80b16ef87e7cbbacc4ed7f911a6ed3c61bacb7b1 -->
 
 # Commits and pull requests
 
@@ -16,6 +16,8 @@ Use a lowercase imperative without a final period.
   `fresh-eyes-review` for clean independent local review and, if gh-agent-kit
   is installed on the trusted base, clean local kit review and scan. Recheck
   fixes. Run pre-push checks even for backup or handover.
+- Follow *Dependency updates* in `review-guidelines` to record any pending
+  dependency-age merge gates during local review.
 - Verify posted Markdown. Before marking a draft ready, recheck these gates and
   the Markdown. For bot drafts, verify the current head with `fresh-eyes-review`.
   Only verified routine Release Please PRs with exclusively generated release
@@ -49,6 +51,10 @@ Pass multiline bodies with `gh ... --body-file` and read them back with
 
 ## Attribution
 
+Verify both the actual provider and model for each material AI contribution.
+If either remains unverified, ask the operator before committing or publishing
+the contribution.
+
 - **Commit.** For material AI contributions, preserve an accurate harness
   trailer naming the actual provider and model or use
   `Co-Authored-By: <Tool> (<provider> <model>) <address>`.
@@ -71,7 +77,10 @@ Tool addresses are Codex `noreply@openai.com`, Antigravity CLI
 
 Apply *GitHub operations* and, for bot PRs, `fresh-eyes-review`. Check required
 checks, reviews, conversations and operator conditions on the current head.
-Reverify if it moves.
+Verify every third-party version added or moved on the current PR head has
+met the full seven-day wait or qualifies for the recorded security exception
+under *Dependency updates* in `review-guidelines`. Stop if eligibility is unverified.
+Reverify if the head moves.
 
 - **Standard.** Use the PR title as subject and a nonempty body with PR prose,
   extra entries at column zero separated by blank lines, release footers and
