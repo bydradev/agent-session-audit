@@ -1,4 +1,4 @@
-# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=a39c5070d597d6d40b400cb1db58446a8ddadcb9c651ffbb4ad3faf09dbda677
+# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=a9e8fb4c03b24f488c6dce0146cbfc930d5bab1192ffdd5b8e9746c96d446745
 name: pr-title-check
 
 on:
@@ -412,25 +412,30 @@ jobs:
               if start >= first_body + len(original_body):
                   return False
               _, earlier, _ = body_notes(original[1:start])
-              continuations = []
+              continuations, paragraph_size = [], None
               for raw, line in zip(original[start + 1:], repaired[start + 1:]):
                   if line.startswith(INDENT):
-                      continuations.append((line.lstrip(PARSER_SPACE), raw != line))
+                      # A whitespace-only line carries no guidance to displace.
+                      if text := line.strip(JS_SPACE):
+                          continuations.append((text, raw != line))
                   elif line:
                       break
+                  elif paragraph_size is None:
+                      # Only an empty line ends the body note's paragraph.
+                      paragraph_size = len(continuations)
               prior = [" ".join(earlier or ())]
               opening = footer[4].strip(JS_SPACE)
               if opening:
-                  # A populated body note can lose guidance before any
-                  # repair. Without a repair in this footer, promotion by
-                  # a later footer can still remove the opening text.
+                  # A repair after the first paragraph can still displace
+                  # guidance from it. Ignore authored text outside that
+                  # paragraph when tracking what each repair displaces.
                   previous, displaced = opening, []
-                  for text, automatic in continuations:
+                  for index, (text, automatic) in enumerate(continuations):
                       if automatic:
                           displaced.append(previous)
-                      else:
+                      elif paragraph_size is None or index < paragraph_size:
                           previous = text
-                  prior.extend(displaced or [opening])
+                  prior.extend(displaced or [opening] + [text for text, _ in continuations[:paragraph_size]])
               elif continuations and continuations[-1][1]:
                   # An empty marker has no opening note to protect. Check
                   # the last authored text when a repair supplants it.
@@ -489,9 +494,7 @@ jobs:
                       continue
                   first = index == 0 and not override
                   broken = next((number for number, line in enumerate(lines[1:], 1) if UNPARSABLE.match(line)), None)
-                  # Use the retry for the whole changelog. If it still
-                  # fails, the repaired lines only help identify the
-                  # change Release Please drops.
+                  # Use a successful retry for the whole changelog.
                   if broken is not None:
                       original = lines
                       lines = [lines[0], *(f" {line}" if REPAIR_SCOPE.match(line) else line for line in lines[1:])]
@@ -527,7 +530,17 @@ jobs:
                               "a breaking-change note, which is the subject itself when a ! marks the change and "
                               "no note replaces it. Write the tag without its angle brackets."
                           )
-                  elif (reason or dropped) and problem is None:
+                  elif problem is None:
+                      # An incomplete retry can reveal a footer or hide
+                      # a release signal in the original body. Check both
+                      # readings for the change Release Please drops.
+                      # Existing trailing footers and their continuations
+                      # are unchanged, so repaired dropped already covers
+                      # every original footer reparse failure.
+                      if not (reason or dropped):
+                          prior, _ = commits(header, original, first, origin)
+                          if not any(why for why, *_ in prior):
+                              continue
                       where = line_of(source, place, text, offset, broken)
                       problem = (
                           f"Release Please cannot parse {where}, so it would drop a change from the changelog: "
