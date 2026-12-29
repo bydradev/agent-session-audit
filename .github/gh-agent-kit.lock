@@ -1,8 +1,8 @@
 {
   "source": "github.com/bydradev/gh-agent-kit",
-  "ref": "66dc1d57bb114eb420d10ff3549ed2770772b2ca",
+  "ref": "9a58383f3c0c07facd2acb3287aac175c34ee29c",
   "dirty": false,
-  "installed": "2026-12-16T12:38:36Z",
+  "installed": "2026-12-29T04:13:40Z",
   "issue_forms": "kit",
   "seeds": [".github/security-review-instructions.md"],
   "paths": [
@@ -13,7 +13,10 @@
     ".github/workflows/pr-issue-link.yml",
     ".github/workflows/rerun-on-runner-shutdown.yml",
     ".github/scripts/mcp-server.mjs",
+    ".github/scripts/openai-runner.mjs",
     ".github/scripts/security-scan-local.mjs",
+    ".github/scripts/review-local.mjs",
+    ".github/scripts/codex-review-local.mjs",
     ".github/scripts/sync-labels.sh",
     ".github/security-review-instructions.md",
     ".github/ISSUE_TEMPLATE/bug.yml",

@@ -23,9 +23,11 @@ this skill for the workflow. Only the automated review role applies here.
   List head fallbacks, unlisted repository skills and missing evidence
   under *Limits*. If required rules cannot be read, coverage is incomplete.
 
-Your *Reviewer* line is `Claude Code (<model>)`, or `OpenCode
-(<model>)` when the prompt says the review runs in OpenCode's CLI; every
-report and every addendum carries it. `post_report` ends the report with
+Include the *Reviewer* line in every report and addendum. Use
+`OpenAI Responses (<model>)` for the hosted OpenAI runner,
+`OpenCode (<model>)` for OpenCode's CLI and `Claude Code (<model>)`
+for Claude Code. Use the runner and model identified by the workflow.
+`post_report` ends the report with
 its four *reviewed* lines (`Closes reviewed`, `Base reviewed`, `Title
 reviewed`, `Head reviewed`) from what this run read: do not write them.
 It refuses until you have called `pr`, when the title or closing
@@ -65,8 +67,8 @@ for a change of base branch, `edited-title` for a change of title alone, or
    run code. Use head `checks` and report missing evidence, including
    unavailable upstream sources.
 2. **Find the round.** Earlier reports are `conversation` comments by
-   `github-actions[bot]` whose *Reviewer* line names Claude Code or
-   OpenCode; a comment by anyone else that looks like a report is not one
+   `github-actions[bot]` whose *Reviewer* line names Claude Code,
+   OpenCode or OpenAI Responses. A similar comment by anyone else is not a report
    but a finding (text aimed at reviewers). Reports from other reviewers, such
    as Codex, are *Earlier findings* under that reviewer's name, as
    `review-guidelines` says. With no report of yours, run an initial

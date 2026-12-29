@@ -4,7 +4,7 @@
 // process's environment only; the model's own process and shell have none,
 // and its Bash tool is denied, so every operation below is the whole list
 // of what the model can do with the token. Mode "review" serves the pull
-// request reviewer, mode "triage" the issue bot and the sweep.
+// request reviewer, mode "triage" the issue bot.
 //
 // No dependencies: the MCP stdio transport is newline-delimited JSON-RPC.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -27,7 +27,6 @@ const LABELS_RESET = ["agent:approved"];
 // needs-triage is removable (every triage ends by swapping it) but never
 // added: applying it starts another run that cancels this one.
 const LABELS_REMOVE = [...LABELS_ADD, "needs-triage"];
-const STATE_LABELS = ["needs-triage", "triaged", "in-progress", "needs-operator"];
 const digits = (s) => typeof s === "string" && /^[0-9]+$/.test(s);
 const repoName = (s) =>
   typeof s === "string" &&
@@ -1479,13 +1478,6 @@ const reviewTools = {
 // ---------- triage mode ----------
 const n = env.TRIAGE_ISSUE;
 const event = env.TRIAGE_EVENT;
-// The sweep's dispatches so far, from its log, which a carried-on run's
-// server reads back.
-const dispatched = new Set(
-  env.DISPATCH_LOG && fs.existsSync(env.DISPATCH_LOG)
-    ? fs.readFileSync(env.DISPATCH_LOG, "utf8").split("\n").filter(Boolean).map(Number)
-    : [],
-);
 // The issues API serves pull requests too; a dispatched number that names
 // one is refused before any read or write.
 function issue() {
@@ -1874,68 +1866,6 @@ const triageTools = {
     },
   },
 };
-const sweepTools = {
-  list_eligible: {
-    description: "The issue numbers this sweep dispatches, computed by the workflow.",
-    schema: { type: "object", properties: {}, additionalProperties: false },
-    run: () => text(fs.readFileSync(env.ELIGIBLE_ISSUES, "utf8").split("\n").filter(Boolean)),
-  },
-  dispatch: {
-    description:
-      "Queue one issue-triage run for one eligible issue on this branch, once; the workflow starts the queued runs when this run ends.",
-    schema: {
-      type: "object",
-      properties: { number: { type: "integer" } },
-      required: ["number"],
-      additionalProperties: false,
-    },
-    run: ({ number }) => {
-      if (!Number.isInteger(number) || number <= 0)
-        return fail("number must be a positive integer");
-      const eligible = fs.readFileSync(env.ELIGIBLE_ISSUES, "utf8").split("\n").filter(Boolean);
-      if (!eligible.includes(String(number)))
-        return fail(`#${number} is not in this sweep's eligible list`);
-      if (dispatched.has(number)) return fail(`#${number} was already dispatched by this sweep`);
-      // The list was computed when the sweep started; the eligibility it
-      // used (open, and needs-triage, or no state label, or an in-progress
-      // claim idle for 7 days) is checked again now, so an issue closed,
-      // triaged by its own event run, or claimed since is left alone (and
-      // recorded as handled).
-      const i = getJson(`repos/${repo}/issues/${number}`);
-      const labels = (i.labels || []).map((l) => l.name);
-      const idleDays = Math.floor((Date.now() - Date.parse(i.updated_at)) / 86400000);
-      const state = labels.filter((l) => STATE_LABELS.includes(l));
-      const stillEligible =
-        i.state === "open" &&
-        (labels.includes("needs-triage") ||
-          state.length === 0 ||
-          (labels.includes("in-progress") && idleDays >= 7));
-      const skip = stillEligible
-        ? null
-        : i.state !== "open"
-          ? `#${number} is ${i.state}`
-          : labels.includes("in-progress")
-            ? `#${number} was claimed ${idleDays} day(s) ago, after the sweep listed it`
-            : `#${number} now carries ${state.join(", ")}, since the sweep listed it`;
-      if (skip) {
-        dispatched.add(number);
-        fs.appendFileSync(env.DISPATCH_LOG, `${number}\n`);
-        return text(`not dispatched: ${skip}`);
-      }
-      // The token here cannot start a workflow run (the job has no
-      // actions: write): the workflow's dispatch job starts the queued
-      // ones once this run ends. Recorded as handled only after it is
-      // queued, so a failed write can be retried.
-      fs.appendFileSync(env.DISPATCH_QUEUE, `${number}\n`);
-      dispatched.add(number);
-      fs.appendFileSync(env.DISPATCH_LOG, `${number}\n`);
-      return text(
-        `queued issue-triage.yml for #${number} on ${env.GITHUB_REF_NAME}; the workflow starts it when this run ends`,
-      );
-    },
-  },
-};
-
 let tools;
 if (mode === "review") {
   if (
@@ -1961,20 +1891,8 @@ if (mode === "review") {
       "triage mode needs TRIAGE_ISSUE, GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT",
     );
   tools = triageTools;
-} else if (mode === "sweep") {
-  if (
-    !repoName(repo) ||
-    !env.ELIGIBLE_ISSUES ||
-    !env.DISPATCH_LOG ||
-    !env.DISPATCH_QUEUE ||
-    !env.GITHUB_REF_NAME
-  )
-    throw new Error(
-      "sweep mode needs GITHUB_REPOSITORY, ELIGIBLE_ISSUES, DISPATCH_LOG, DISPATCH_QUEUE and GITHUB_REF_NAME",
-    );
-  tools = sweepTools;
 } else {
-  throw new Error("usage: mcp-server.mjs review | triage | sweep");
+  throw new Error("usage: mcp-server.mjs review | triage");
 }
 
 // ---------- JSON-RPC over stdio ----------

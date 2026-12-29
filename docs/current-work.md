@@ -57,3 +57,8 @@ Date each entry, and delete it once it no longer applies.
   20.0.0 (cause not diagnosed) and passes on 20.19; 20.1 and 20.2 are
   untested. `src/subq.mjs` calls `AbortSignal.any` (added in 20.3.0) only when
   a caller passes `signal`, and none does. CI still tests one Node version.
+
+## 2026-12-29 · Agent tooling refresh
+
+The rollout updates the repository's [gh-agent-kit installation](../.github/gh-agent-kit.lock) to [v0.13.0](https://github.com/bydradev/gh-agent-kit/releases/tag/v0.13.0).
+The generated agent guidance and title check come from [gh-repo-bootstrapper v0.31.0](https://github.com/bydradev/gh-repo-bootstrapper/releases/tag/v0.31.0).

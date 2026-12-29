@@ -1,4 +1,4 @@
-# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=dd0a9ef7cc4e01d53f5f82031c4a2333d0e13e5a5aff3c77365530dd78aff257
+# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=9f2d440cb2d4879ef015ab351dabbd05bbc97dd0251fb10b8156af696256068f
 name: pr-title-check
 
 on:
@@ -93,32 +93,49 @@ jobs:
           # read stops it with an error. A <details> tag that the changelog
           # keeps as HTML makes it throw when it reads back the release pull
           # request.
-          # Mirrors release-please 17.6.0 (commit.js, base.js for the
-          # Release-As version, and changelog-notes/default.js and
-          # util/pull-request-body.js with node-html-parser 6.1.11, the
-          # version release-please-action v5.0.0 bundles, for the release pull
-          # request), its @conventional-commits/parser 0.4.1 and the
-          # conventionalcommits preset 6.1.0, checked 2026-10-19 (the
-          # node-html-parser version and its reading re-checked 2026-10-22).
+          # Commit and changelog parsing are modelled on release-please
+          # 17.6.0 (commit.js, changelog-notes/default.js and util/pull-request-body.js)
+          # with @conventional-commits/parser 0.4.1, the conventionalcommits
+          # preset 6.1.0 and node-html-parser 6.1.11 (checked 2026-10-22).
+          # Release-As follows release-please 17.13.1 (version.js,
+          # strategies/base.js and changelog-notes/default.js) and its
+          # semver 7.8.6, checked 2026-12-28.
           RELEASED = {"feat", "feature", "fix", "perf", "revert"}
           TYPES = "feat, fix, perf or revert"
           SPLIT = re.compile(r"\n\n(?=(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:[(].*?[)])?: )")
-          HEADER = re.compile(r"([^()\s!:]+)(?:[(][^()]+[)])?(!?)(?::| #)(.*)")
+          # The scanner uses these characters for type boundaries and indentation.
+          PARSER_SPACE = "\t\v\f \xa0\ufeff"
+          INDENT = tuple(PARSER_SPACE)
+          TOKEN_TYPE = rf"[^(){PARSER_SPACE}\r\n!:]+"
+          HEADER = re.compile(rf"({TOKEN_TYPE})(?:[(][^()]+[)])?(!?)(?::| #)(.*)")
           WORD = re.compile(r"\w*", re.ASCII)
           # A footer is a token (a breaking-change marker, "!", or a type with
           # an optional scope and "!"), then ":" or " #", then its value.
-          FOOTER = re.compile(r"(?:BREAKING[ -]CHANGE|!|(?!BREAKING[ -]CHANGE)([^()\s!:]+)(?:[(][^()]+[)])?(!?))(:| #)\s*(.*)")
+          FOOTER = re.compile(rf"(?:BREAKING[ -]CHANGE|!|(?!BREAKING[ -]CHANGE)({TOKEN_TYPE})(?:[(][^()]+[)])?(!?))(:| #)[{PARSER_SPACE}]*(.*)")
           MARKERS = ("BREAKING CHANGE", "BREAKING-CHANGE")
           BREAKING = re.compile(r"BREAKING-CHANGE:\s*(.*)")
-          RELEASE_AS = re.compile(r"release-as:\s*\w*@?[0-9]+[.][0-9]+[.][0-9a-z]", re.IGNORECASE | re.ASCII)
-          VERSION = re.compile(r"[0-9]+[.][0-9]+[.][0-9]+")
+          NUMBER = r"(?:0|[1-9][0-9]*)"
+          PRERELEASE_ID = rf"(?:[0-9]*[A-Za-z-][0-9A-Za-z-]*|{NUMBER})"
+          BUILD_ID = r"[0-9A-Za-z-]+"
+          SEMVER = re.compile(
+              rf"v?({NUMBER}[.]{NUMBER}[.]{NUMBER})"
+              rf"(?:-{PRERELEASE_ID}(?:[.]{PRERELEASE_ID})*)?"
+              rf"(?:[+]{BUILD_ID}(?:[.]{BUILD_ID})*)?"
+          )
+          # ECMAScript String.trim() whitespace, as used by Release Please.
+          JS_SPACE = (
+              "\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006"
+              "\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+          )
+          # Keep characters such as NEL in the text when modelling GitHub's wrap.
+          WRAP_SPACE = re.compile(rf"[{JS_SPACE}]+")
           ANSWER = re.compile(r"user-visible:\s*(.*?)\s*", re.IGNORECASE)
-          # The parser reads a line that starts with a word and "(" as a
-          # footer token with a scope, and throws when another parenthesis
-          # or the line's end comes before ")".
-          UNPARSABLE = re.compile(r"(?!BREAKING[ -]CHANGE)[^()\s!:]+[(][^()\n]*(?:[(]|$)")
+          # The scanner recognizes breaking markers before attempting a scope.
+          UNPARSABLE = re.compile(rf"(?!BREAKING[ -]CHANGE){TOKEN_TYPE}[(][^()\r\n]*(?:[(]|$)")
+          # On failure, Release Please indents every match of its JS pattern.
+          REPAIR_SCOPE = re.compile(rf"[^(){JS_SPACE}!:]+[(][^()\r\n]*(?:[(]|\r?$)")
           # A header whose scope is empty or holds a parenthesis.
-          SCOPED = re.compile(r"([^()\s!:]+)[(].*[)](!?)(:| #)(.*)")
+          SCOPED = re.compile(rf"({TOKEN_TYPE})[(].*[)](!?)(:| #)(.*)")
           # The changelog keeps code spans in a subject, as its HTML escape
           # skips them, and scopes and breaking-change notes as written.
           SPAN = re.compile(r"``[^`].*[^`]``|`[^`]*`")
@@ -163,14 +180,14 @@ jobs:
                       fence = mark[1]
                   elif len(line) > 72 and (fences or not line.startswith("    ")):
                       parts, kept = [], ""
-                      for word in re.split(r"\s+", line.rstrip()):
+                      for word in WRAP_SPACE.split(line.rstrip(JS_SPACE)):
                           if len(kept) + 1 + len(word) > 72:
                               parts.append(kept)
                               kept = word
                           else:
                               kept = f"{kept} {word}" if kept else word
                       parts.append(kept)
-                      lines += [part.rstrip() for part in parts]
+                      lines += [part.rstrip(JS_SPACE) for part in parts]
                       origin += [-number] * len(parts)
                       continue
                   lines.append(line)
@@ -210,15 +227,15 @@ jobs:
               start = len(lines)
               for index in range(len(lines) - 1, 0, -1):
                   line = lines[index]
-                  if not line.strip() or line[0].isspace():
+                  if not line or line.startswith(INDENT):
                       continue
                   if not FOOTER.fullmatch(line):
                       break
                   start = index
               found = []
               for line in lines[start:]:
-                  if line[:1].isspace():
-                      found[-1][1] = line.lstrip()
+                  if line.startswith(INDENT):
+                      found[-1][1] = line.lstrip(PARSER_SPACE)
                       found[-1][2].append(found[-1][1])
                   elif footer := FOOTER.fullmatch(line):
                       found.append([footer, footer[4], []])
@@ -254,7 +271,13 @@ jobs:
               return note, kept, hyphen[1] if hyphen else ""
 
 
-          def commit_releases(header, body, found, title, origin):
+          def valid_release_as(text):
+              # node-semver limits the total length and the three core numbers.
+              version = SEMVER.fullmatch(text) if len(text) <= 256 else None
+              return version is not None and all(int(part) <= 2**53 - 1 for part in version[1].split("."))
+
+
+          def commit_releases(header, body, found, versions, title, origin):
               # "!" makes the subject a breaking-change note, and each footer
               # marker's text replaces the note, so an empty one leaves the
               # commit with none (release-please 17.6.0's commit.js, checked
@@ -277,9 +300,8 @@ jobs:
                   return f"{origin} has a {header[1].lower()} entry"
               if note or hyphen:
                   return f"{origin} has a breaking-change note"
-              for footer, text, _ in found:
-                  if (footer[1] or "").lower() == "release-as" and RELEASE_AS.search(f"Release-As: {text}"):
-                      return f"{origin} has a Release-As footer"
+              if any(map(valid_release_as, versions)):
+                  return f"{origin} has a Release-As footer"
               return None
 
 
@@ -339,8 +361,11 @@ jobs:
                       again = [footer.string[:footer.start(3)] + (": " if footer[3] == ":" else "") + footer[4], *more]
                       if (inner := HEADER.fullmatch(again[0])) and not any(map(UNPARSABLE.match, again[1:])):
                           made += commits(inner, again, False, origin)
-              version = next((text for footer, text, _ in found if (footer[1] or "").lower() == "release-as"), None)
-              why = commit_releases(header, body, found, title, origin)
+              versions = [
+                  text.strip(JS_SPACE) for footer, text, _ in found if (footer[1] or "").lower() == "release-as"
+              ]
+              version = next(iter(versions), None)
+              why = commit_releases(header, body, found, versions, title, origin)
               subject = header[3].strip()
               marked = header[2] and subject and WORD.fullmatch(header[1])
               entry = (header[1], header[2], subject) if header[1].lower() in RELEASED or marked else None
@@ -354,7 +379,7 @@ jobs:
               # line's number, negative when GitHub rewrapped it, or 0.
               if offset < 0:
                   return "a line of the body", 0  # a nested commit block split this message
-              line = place(source.count("\n", 0, offset + len(text) - len(text.lstrip())) + number)
+              line = place(source.count("\n", 0, offset + len(text) - len(text.lstrip(JS_SPACE))) + number)
               return f"line {abs(line)} of the body", line
 
 
@@ -367,7 +392,7 @@ jobs:
               # pull request body holds it, or else the squash commit, with
               # GitHub's co-author block after the body when co_authors is set.
               override = body.split("BEGIN_COMMIT_OVERRIDE")[1:2]
-              override = override[0].split("END_COMMIT_OVERRIDE")[0].strip() if override else ""
+              override = override[0].split("END_COMMIT_OVERRIDE")[0].strip(JS_SPACE) if override else ""
               origin = "the commit override" if override else "the body"
               if override:
                   shift = body[:body.find(override, body.find("BEGIN_COMMIT_OVERRIDE"))].count("\n")
@@ -380,7 +405,7 @@ jobs:
                   source, place = f"{title}\n\n{squash}", lambda line: numbers[line - 2]
               found, problem, title_lost, version, breaking, entries = None, None, False, None, False, Counter()
               for index, (text, offset) in enumerate(messages(source)):
-                  lines = text.strip().split("\n")
+                  lines = text.strip(JS_SPACE).split("\n")
                   header = HEADER.fullmatch(lines[0])
                   if not header:
                       title_lost = title_lost or (index == 0 and not override)
@@ -396,24 +421,35 @@ jobs:
                                   "its parentheses and no other parenthesis inside them."
                               )
                       continue
-                  made = commits(header, lines, index == 0 and not override, origin)
+                  first = index == 0 and not override
+                  made = commits(header, lines, first, origin)
                   reason = next((why for why, *_ in made if why), None)
                   broken = next((number for number, line in enumerate(lines[1:], 1) if UNPARSABLE.match(line)), None)
+                  # Release Please can recover from unparseable body lines by
+                  # indenting them. The first footer selects the version, but
+                  # each recovered message can still add a changelog entry.
+                  candidates = made
+                  if broken is not None:
+                      repaired = [lines[0], *(f" {line}" if REPAIR_SCOPE.match(line) else line for line in lines[1:])]
+                      candidates = (
+                          [] if any(map(UNPARSABLE.match, repaired[1:])) else commits(header, repaired, first, origin)
+                      )
+                  message_version = next((text for _, text, *_ in candidates if text is not None), None)
+                  if version is None:
+                      version = message_version
+                      if version is not None and not valid_release_as(version) and problem is None:
+                          problem = (
+                              "Release Please cannot read the version in the Release-As footer, so it would "
+                              "stop with an error and open no release pull request. Give the footer a complete "
+                              "SemVer version, such as Release-As: 1.2.0 or Release-As: 1.2.0-rc.1."
+                          )
+                  if broken is not None and not reason and message_version is not None:
+                      made, broken = candidates, None
+                      reason = next((why for why, *_ in made if why), None)
                   if broken is None:
                       found = found or reason
                       breaking = breaking or any(broke for *_, broke, _ in made)
                       entries.update(entry for *_, entry in made if entry)
-                      # Release Please reads the version in the first
-                      # Release-As footer before it writes the changelog, and
-                      # stops with an error when it cannot.
-                      if version is None:
-                          version = next((text for _, text, *_ in made if text is not None), None)
-                          if version is not None and not VERSION.search(version) and problem is None:
-                              problem = (
-                                  "Release Please cannot read the version in the Release-As footer, so it would "
-                                  "stop with an error and open no release pull request. Write the version as "
-                                  "numbers on the footer's own line, such as Release-As: 1.2.0."
-                              )
                       if any(why and html for why, _, html, *_ in made) and problem is None:
                           problem = (
                               "Release Please could not read back its release pull request once this change is "
@@ -479,8 +515,7 @@ jobs:
               fail(problem)
           # The messages print only the version's numbers, none of the
           # footer's other text.
-          shown = (VERSION.search(version) or [None])[0] if version is not None else None
-          moved = (VERSION.search(kept_version) or [None])[0] if kept_version is not None else None
+          shown = SEMVER.fullmatch(version)[1] if version is not None else None
           block = (
               "GitHub's default squash commit can add a line of dashes and the commits' "
               "Signed-off-by and Co-authored-by trailers after the body, and Release Please then "
@@ -488,7 +523,7 @@ jobs:
           )
           # A version only such a footer sets is lost or changed after the
           # block; the override keeps it.
-          lost = version is not None and moved != shown
+          lost = version is not None and version.removeprefix("v") != (kept_version or "").removeprefix("v")
           if reason and not kept:
               fail(
                   f"Release Please releases this change because {reason}, which it reads as a footer "
@@ -503,7 +538,7 @@ jobs:
               )
           if reason and lost:
               fail(
-                  f"Release Please releases this change as {shown or 'the Release-As version'} because "
+                  f"Release Please releases this change as {shown} because "
                   "of its Release-As footer, which it reads as a footer only while it ends the squash "
                   f"commit. {block} and proposes another version. Put the whole commit message with "
                   "its Release-As footer in a BEGIN_COMMIT_OVERRIDE block."
