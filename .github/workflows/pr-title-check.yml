@@ -1,4 +1,4 @@
-# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=c02dcc46cc40fdd4f31eacb0bb48a4b6c5436f4f7ba0de15df803ea12911d0ac
+# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=865d46cf03c8ac5b91e9619ecf87fa3bd7e0eddc38b663588c035ab0c621f9c2
 name: pr-title-check
 
 on:
@@ -405,16 +405,17 @@ jobs:
                   return False
               footer, _, _ = marker
               start = max(index for index, line in enumerate(repaired) if line == footer.string)
+              # Recovery can also move a marker into the footer and shadow
+              # a body note. Check each repair without treating an earlier
+              # automatic indentation as authored guidance.
+              _, earlier, _ = body_notes(original[1:start])
+              earlier = " ".join(earlier or ()).strip(JS_SPACE)
               previous = footer[4]
               for raw, line in zip(original[start + 1:], repaired[start + 1:]):
                   if raw != line:
-                      # Indenting the example can also move an empty or
-                      # repeated marker into the footer, shadowing a note
-                      # written earlier in this message's body.
-                      _, earlier, _ = body_notes(original[1:start])
-                      prior = (previous.strip(JS_SPACE), " ".join(earlier or ()).strip(JS_SPACE))
-                      return any(text not in ("", fallback, selected) for text in prior)
-                  if line.startswith(INDENT):
+                      if any(text not in ("", fallback, selected) for text in (previous.strip(JS_SPACE), earlier)):
+                          return True
+                  elif line.startswith(INDENT):
                       previous = line.lstrip(PARSER_SPACE)
                   elif line:
                       break
@@ -532,8 +533,9 @@ jobs:
               if note_overwritten:
                   fail(
                       "Release Please can replace the breaking-change note with a continuation, or drop it, "
-                      "when it indents a line to recover from a scope error. Add a space before that line's "
-                      "first parenthesis."
+                      "when it indents lines to recover from a scope error. Add a space before the first "
+                      "parenthesis of each scope-like example line, and put the migration guidance in one "
+                      "nonempty BREAKING CHANGE: note after the examples."
                   )
               block = (
                   "GitHub's default squash commit can add a line of dashes and the commits' "
