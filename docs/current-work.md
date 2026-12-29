@@ -65,4 +65,4 @@ The generated agent guidance and title check come from [gh-repo-bootstrapper v0.
 
 ## 2026-12-29 · Agent tooling follow-up
 
-Adopted [gh-repo-bootstrapper v0.31.1](https://github.com/bydradev/gh-repo-bootstrapper/releases/tag/v0.31.1) for the generated delegation, pull request and review skills and the PR title check.
+Adopted [gh-repo-bootstrapper v0.31.2](https://github.com/bydradev/gh-repo-bootstrapper/releases/tag/v0.31.2) for the generated delegation, pull request and review skills and the PR title check.

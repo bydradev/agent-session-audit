@@ -1,4 +1,4 @@
-# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=6ef117309f7958aa0ff47c73aa359bdbfc7c4e365c4c731a510114c486f9b475
+# gh-repo-bootstrapper: template-owned; template=pr-title-check.yml; sha256=ed9f47979dd0b3ed5a59e32fd1c45a1eef88ee41a24a40481a88939e4bf3ecc8
 name: pr-title-check
 
 on:
@@ -352,14 +352,23 @@ jobs:
               # the changelog holds a <details> tag, whether it is breaking,
               # and its changelog entry (its type, "!" and subject as written)
               # when it has a released type or is marked breaking with "!",
-              # or None.
+              # or None. Also report whether a footer reparse dropped a
+              # release-bearing commit.
               body, found = parse(lines)
-              made = []
+              made, dropped = [], False
               for footer, _, more in found:
                   if footer[1]:
                       again = [footer.string[:footer.start(3)] + (": " if footer[3] == ":" else "") + footer[4], *more]
-                      if (inner := HEADER.fullmatch(again[0])) and not any(map(UNPARSABLE.match, again[1:])):
-                          made += commits(inner, again, False, origin)
+                      if inner := HEADER.fullmatch(again[0]):
+                          extra, lost = commits(inner, again, False, origin)
+                          # The outer message retries on a bad scope, but
+                          # Release Please parses a footer only once after
+                          # stripping the indent from its continuation.
+                          if any(map(UNPARSABLE.match, more)):
+                              dropped = dropped or any(why for why, *_ in extra)
+                          else:
+                              made += extra
+                          dropped = dropped or lost
               versions = [
                   text.strip(JS_SPACE) for footer, text, _ in found if (footer[1] or "").lower() == "release-as"
               ]
@@ -370,7 +379,7 @@ jobs:
               entry = (header[1], header[2], subject) if header[1].lower() in RELEASED or marked else None
               return made + [(
                   why, version, details(header, body, found), commit_breaking(header, body, found, title), entry,
-              )]
+              )], dropped
 
 
           def line_of(source, place, text, offset, number):
@@ -412,7 +421,8 @@ jobs:
                       scoped = SCOPED.fullmatch(lines[0])
                       if scoped and (index or override) and problem is None:
                           again = f"{scoped[1]}(scope){scoped[2]}{scoped[3]}{scoped[4]}"
-                          if any(why for why, *_ in commits(HEADER.fullmatch(again), [again, *lines[1:]], False, origin)):
+                          made, dropped = commits(HEADER.fullmatch(again), [again, *lines[1:]], False, origin)
+                          if dropped or any(why for why, *_ in made):
                               problem = (
                                   f"Release Please cannot parse {line_of(source, place, text, offset, 0)}, so it "
                                   "would drop a change from the changelog: an entry's scope needs text between "
@@ -427,9 +437,16 @@ jobs:
                   if broken is not None:
                       lines = [lines[0], *(f" {line}" if REPAIR_SCOPE.match(line) else line for line in lines[1:])]
                       broken = next((number for number, line in enumerate(lines[1:], 1) if UNPARSABLE.match(line)), None)
-                  made = commits(header, lines, first, origin)
+                  made, dropped = commits(header, lines, first, origin)
                   reason = next((why for why, *_ in made if why), None)
                   if broken is None:
+                      if dropped and problem is None:
+                          problem = (
+                              f"Release Please cannot parse an extra changelog entry in {origin}: it drops a "
+                              "trailing footer and its continuation when a continuation starts with a word "
+                              "and an opening parenthesis, such as f(g(x)) or f(x. Indent that continuation "
+                              "and add a space before its first parenthesis."
+                          )
                       if version is None:
                           version = next((text for _, text, *_ in made if text is not None), None)
                           if version is not None and not valid_release_as(version) and problem is None:
@@ -449,7 +466,7 @@ jobs:
                               "a breaking-change note, which is the subject itself when a ! marks the change and "
                               "no note replaces it. Write the tag without its angle brackets."
                           )
-                  elif reason and problem is None:
+                  elif (reason or dropped) and problem is None:
                       where = line_of(source, place, text, offset, broken)
                       problem = (
                           f"Release Please cannot parse {where}, so it would drop a change from the changelog: "
@@ -483,6 +500,7 @@ jobs:
           breaking, entries = breaking or other[4], entries | other[5]
           # The same readings after GitHub's default co-author block.
           blocked = releases(title.strip(), body, True, True), releases(title.strip(), body, False, True)
+          problem = problem or blocked[0][1] or blocked[1][1]
           kept = blocked[0][0] or blocked[1][0]
           kept_version = blocked[0][3] or blocked[1][3]
           kept_breaking = blocked[0][4] or blocked[1][4]
