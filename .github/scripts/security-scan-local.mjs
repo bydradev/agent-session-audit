@@ -156,6 +156,7 @@ export const KNOWN = [
   "KIT_SECURITY_EFFORT",
   "KIT_SECURITY_MAX_TURNS",
   "KIT_SECURITY_TIMEOUT_MINUTES",
+  "KIT_SECURITY_STALL_MINUTES",
   "KIT_SECURITY_MAX_FILES",
   "KIT_SECURITY_MAX_LINES",
   "KIT_ISSUE_TRIAGE",
@@ -177,6 +178,7 @@ export const SCAN_SETTINGS = [
   "KIT_SECURITY_EFFORT",
   "KIT_SECURITY_MAX_TURNS",
   "KIT_SECURITY_TIMEOUT_MINUTES",
+  "KIT_SECURITY_STALL_MINUTES",
   "KIT_SECURITY_MAX_FILES",
   "KIT_SECURITY_MAX_LINES",
 ];
@@ -350,6 +352,12 @@ export function checkScanSettings(raw) {
   // OpenAI verification needs three input reads and a final answer.
   s.maxTurns = number("KIT_SECURITY_MAX_TURNS", 80, 500, provider === "openai" ? 4 : 1);
   s.timeoutMinutes = number("KIT_SECURITY_TIMEOUT_MINUTES", 30, 360);
+  // Validate the shared settings even though only hosted jobs use the watchdog.
+  s.stallMinutes = number(
+    "KIT_SECURITY_STALL_MINUTES",
+    Math.min(10, s.timeoutMinutes),
+    s.timeoutMinutes,
+  );
   s.maxFiles = number("KIT_SECURITY_MAX_FILES", 300, 300);
   s.maxLines = number("KIT_SECURITY_MAX_LINES", 20000, 20000);
   s.mode = get("KIT_SECURITY_SCAN");

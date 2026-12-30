@@ -5,20 +5,24 @@ name: kit-update-check
 # compares, file by file, the kit's files at the lock's ref with those at
 # the kit's latest release, its highest vX.Y.Z tag. Changes on the kit's
 # default branch that no release carries yet do not count, and a lock at or
-# past that release is current. No code from the kit runs here: the kit is
+# past that release needs no release update. The check also compares the
+# target's committed files and executable bits with the locked ref,
+# regardless of the release. It ignores seed contents and workflow SHA-pin
+# bumps alone, and lists missing or changed Claude Code skill links separately.
+# No code from the kit runs here: the kit is
 # fetched as data (a bare clone, read with git), so this repository still
 # runs only what it has reviewed and committed. When the release has
 # changed a file this repository uses, added one, dropped one or moved one
 # between seed and managed, one issue says so (opened with needs-operator,
-# then updated); when the copy is current again, that issue is closed.
+# then updated); that same issue lists local differences and closes when the
+# installation is current and no differences are reported.
 # An issue opened on the job token starts no workflow (GitHub Docs,
 # "GITHUB_TOKEN", read 2026-11-29). Triage reads a github-actions[bot]
 # issue only after someone with write access adds needs-triage to vouch
 # for its current text. Triage clears needs-triage and removes
 # needs-operator if it posts a plan. Updating stays a person's job. Run
 # install.sh from a clone of the kit at that release and open a pull
-# request. Local edits to the kit's files are shown by install.sh
-# --check. The Work tracking block install.sh writes into
+# request. The Work tracking block install.sh writes into
 # AGENTS.md is the exception: unless the lock is past the release, the
 # notice lists it too when it is missing or differs from the release's,
 # edited here or not, since nothing else would tell the repository. It
@@ -89,7 +93,7 @@ jobs:
             KIT_REVIEW_MAX_FILES KIT_REVIEW_MAX_LINES KIT_REVIEW_SKILLS
             KIT_SECURITY_SCAN KIT_SECURITY_PROVIDER KIT_SECURITY_RUNNER KIT_SECURITY_MODEL
             KIT_SECURITY_EFFORT KIT_SECURITY_MAX_TURNS KIT_SECURITY_TIMEOUT_MINUTES
-            KIT_SECURITY_MAX_FILES KIT_SECURITY_MAX_LINES
+            KIT_SECURITY_STALL_MINUTES KIT_SECURITY_MAX_FILES KIT_SECURITY_MAX_LINES
             KIT_ISSUE_TRIAGE KIT_TRIAGE_PROVIDER KIT_TRIAGE_RUNNER KIT_TRIAGE_MODEL
             KIT_TRIAGE_EFFORT KIT_TRIAGE_MAX_TURNS KIT_TRIAGE_TIMEOUT_MINUTES
             KIT_UPDATE_CHECK KIT_ISSUE_LINK_CHECK
@@ -232,13 +236,20 @@ jobs:
       - name: Compare the lock with the kit
         id: check
         run: |
-          lock=target/.github/gh-agent-kit.lock
-          if [ -L "$lock" ] || [ ! -f "$lock" ]; then
+          target() { git -C target "$@"; }
+          entry() {
+            local repo=$1 rev=$2
+            "$repo" --literal-pathspecs ls-tree --full-tree "$rev" -- "$3" | cut -f 1
+          }
+          lock_path=.github/gh-agent-kit.lock
+          lock_entry=$(entry target HEAD "$lock_path")
+          if [[ "$lock_entry" != 100???\ blob\ * ]]; then
             echo "::notice::no .github/gh-agent-kit.lock in this repository; nothing to check"
             exit 0
           fi
-          source=$(jq -r '.source // ""' "$lock")
-          ref=$(jq -r '.ref // ""' "$lock")
+          lock=$(target cat-file blob "HEAD:$lock_path")
+          source=$(jq -r '.source // ""' <<< "$lock")
+          ref=$(jq -r '.ref // ""' <<< "$lock")
           if ! [[ "$source" =~ ^github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
             echo "::error::the lock's source '$source' is not github.com/<owner>/<repo>"
             exit 1
@@ -264,50 +275,297 @@ jobs:
           fi
           release=$(kit rev-parse "refs/tags/$tag^{commit}")
           report="$RUNNER_TEMP/check.out"
+          updates="$RUNNER_TEMP/kit-release.out"
+          local_edits="$RUNNER_TEMP/kit-local.out"
+          links="$RUNNER_TEMP/kit-links.out"
           : > "$report"
-          if [ "$ref" = "$release" ]; then
-            :
-          elif ! kit cat-file -e "$ref^{commit}" 2> /dev/null; then
-            echo "The lock's ref $ref is not in the kit's history, so the files cannot be compared; an install from the kit's latest release, $tag, replaces them all." >> "$report"
-          elif kit merge-base --is-ancestor "$release" "$ref"; then
-            # Installed from a commit at or past the latest release: going
-            # back to the release is not an update.
-            :
-          else
-            # The manifest at each commit, read as data; "seed" files are
-            # this repository's own once copied, so only a new one counts,
-            # and a dropped one stays (install.sh keeps it). A file that
-            # moved between seed and managed counts as updated: install.sh
-            # would now overwrite the repository's copy, or leave it alone.
-            manifest() { kit show "$1:kit-manifest.txt" 2> /dev/null | sed '/^#/d; /^$/d'; }
-            mapfile -t now < <(manifest "$release")
-            mapfile -t before < <(manifest "$ref")
-            mapfile -t was < <(jq -r '.paths[]?' "$lock")
-            mapfile -t seeds < <(jq -r '.seeds[]?' "$lock")
-            # install.sh --issue-forms=own installs none of the kit's files
-            # under .github/ISSUE_TEMPLATE/, so none of them counts.
-            own_forms=$(jq -r '.issue_forms // "kit"' "$lock")
-            skip() { [ "$own_forms" = own ] && [[ "$1" == .github/ISSUE_TEMPLATE/* ]]; }
-            entry() { kit ls-tree "$1" -- "$2" | cut -f 1; }
-            has() { local x; for x in "${@:2}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
-            for line in "${now[@]}"; do
+          : > "$updates"
+          : > "$local_edits"
+          : > "$links"
+          # Use the manifest at the locked ref for seed ownership, including
+          # locks written before the seeds field. Compare literal Git tree
+          # entries without following symlinks.
+          manifest() {
+            # As in install.sh, read only newline-terminated records.
+            local line p
+            kit cat-file blob "$1:kit-manifest.txt" | while IFS= read -r line; do
+              case "$line" in '' | '#'* ) continue ;; esac
+              p=$(canonical_path "${line#seed }") || continue
+              case "$line" in
+                'seed '*) printf 'seed %s\t%s\n' "$p" "${line#seed }" ;;
+                *) printf '%s\t%s\n' "$p" "$line" ;;
+              esac
+            done
+          }
+          has() { local x; for x in "${@:2}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+          own_forms=$(jq -r '.issue_forms // "kit"' <<< "$lock")
+          skip() { [ "$own_forms" = own ] && [[ "$1" == .github/ISSUE_TEMPLATE/* ]]; }
+          # The installer accepts redundant separators and dot components.
+          # Resolve those aliases, still refusing absolute paths, parent
+          # traversal and control characters in line-oriented reports.
+          canonical_path() {
+            local p
+            case "$1" in '' | /* | *..* | *' '*) return 1 ;; esac
+            [[ "$1" != *[[:cntrl:]]* ]] || return 1
+            p="/$1/"
+            while [[ "$p" == *//* || "$p" == */./* ]]; do
+              p=${p//\/\//\/}
+              p=${p//\/.\//\/}
+            done
+            p=${p#/}
+            p=${p%/}
+            [ -n "$p" ] || return 1
+            printf '%s\n' "$p"
+          }
+          locked_paths=$(jq -r '.paths[]? | select(type == "string") | select(test("[[:cntrl:]]") | not)' <<< "$lock")
+          dirty=$(jq -r '.dirty // false' <<< "$lock")
+          # A dirty install can change seed markers. Its recorded seed
+          # ownership controls local checks only, never release or pruning.
+          dirty_seeds_known=no
+          dirty_seeds=()
+          if [ "$dirty" = true ] && jq -e '.seeds | type == "array"' <<< "$lock" > /dev/null; then
+            dirty_seeds_known=yes
+            seed_paths=$(jq -r '.seeds[] | select(type == "string") | select(test("[[:cntrl:]]") | not)' <<< "$lock")
+            while IFS= read -r raw; do
+              p=$(canonical_path "$raw") || continue
+              dirty_seeds+=("$p")
+            done <<< "$seed_paths"
+          fi
+          local_seed() {
+            if [ "$dirty_seeds_known" = yes ]; then
+              has "$1" "${dirty_seeds[@]}"
+            else
+              [[ "$2" == "seed "* ]]
+            fi
+          }
+          check_seed() {
+            if [[ "$2" != 100???\ blob\ * ]]; then
+              printf 'changed    %s (seed must be a regular file)\n' "$1" >> "$local_edits"
+            fi
+          }
+          remember_skill() {
+            local skill link
+            case "$1" in
+              .agents/skills/*/SKILL.md)
+                skill=$(basename "$(dirname "$1")")
+                link=".claude/skills/$skill"
+                has "$link" "${skill_links[@]}" || skill_links+=("$link")
+                ;;
+            esac
+          }
+          was=()
+          was_raw=()
+          skill_links=()
+          while IFS= read -r raw; do
+            p=$(canonical_path "$raw") || continue
+            has "$p" "${was[@]}" || was+=("$p")
+            was_raw+=("$raw")
+            if [ "$dirty" = true ] && ! skip "$p"; then remember_skill "$raw"; fi
+          done <<< "$locked_paths"
+          # Locate actual uses keys in the YAML syntax tree and compare the
+          # original bytes with only their SHA and version tokens masked.
+          # Parse nodes only, without loading objects. The runner ships Ruby
+          # with Psych (2026-12-30, https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md).
+          same_workflow() {
+            kit cat-file blob "$1" > "$RUNNER_TEMP/kit-workflow-before" || return 1
+            target cat-file blob "$2" > "$RUNNER_TEMP/kit-workflow-after" || return 1
+            ruby -rpsych - "$RUNNER_TEMP/kit-workflow-before" "$RUNNER_TEMP/kit-workflow-after" <<'RUBY'
+          def pairs(node)
+            node.is_a?(Psych::Nodes::Mapping) ? node.children.each_slice(2) : []
+          end
+
+          def field(node, name)
+            pair = pairs(node).find { |key, _| key.is_a?(Psych::Nodes::Scalar) && key.value == name }
+            pair&.last
+          end
+
+          def normalized(path)
+            text = File.binread(path).force_encoding(Encoding::UTF_8)
+            lines = text.lines
+            document = Psych.parse(text)
+            return [text, {}] unless document
+
+            pins = {}
+            replacements = []
+
+            pairs(field(document.root, "jobs")).each do |_, job|
+              steps = field(job, "steps")
+              mappings = [job]
+              mappings.concat(steps.children) if steps.is_a?(Psych::Nodes::Sequence)
+              mappings.each do |mapping|
+                pin = field(mapping, "uses")
+                next unless pin.is_a?(Psych::Nodes::Scalar) && pin.start_line == pin.end_line
+                next unless pin.value.match?(%r{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-fA-F]{40}\z})
+
+                # All other bytes, including action name, path, whitespace
+                # and unrelated comments, still count as edits.
+                line = pin.start_line
+                column = pin.start_column
+                source = lines.fetch(line)[column..-1]
+                sha = /\A(['"]?[^@ \t]+@)([0-9a-fA-F]{40})(?=['" \t\r\n,}\]]|\z)/.match(source)
+                next unless sha
+
+                replacements << [line, column + sha.begin(2), sha[2].length, "<SHA>"]
+                annotation = /\A(['"]?[ \t]+#[ \t]+)(v?[0-9]+(?:\.[0-9]+){0,2}(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?)(?=[ \t\r\n]|\z)/.match(source[sha.end(2)..-1])
+                version = annotation&.[](2)
+                if version
+                  replacements << [line, column + sha.end(2) + annotation.begin(2), version.length, "<VERSION>"]
+                end
+                pins[[line, column]] = [sha[2], version]
+              end
+            end
+            # Apply rightmost replacements first so offsets stay valid
+            # when multiple action references share a YAML flow line.
+            replacements.sort_by { |line, column, _, _| [line, column] }.reverse_each do |line, column, length, marker|
+              lines[line][column, length] = marker
+            end
+            [lines.join, pins]
+          rescue Psych::SyntaxError, ArgumentError
+            [text, {}]
+          end
+
+          before, old_pins = normalized(ARGV[0])
+          after, new_pins = normalized(ARGV[1])
+          same = before == after && old_pins.keys == new_pins.keys && old_pins.all? do |position, (sha, version)|
+            changed_sha, changed_version = new_pins.fetch(position)
+            version.nil? == changed_version.nil? && (sha != changed_sha || version == changed_version)
+          end
+          exit(same ? 0 : 1)
+          RUBY
+          }
+          compare_local_file() {
+            local p=$1 line=$2 have want workflow
+            have=$(entry target HEAD "$p")
+            if local_seed "$p" "$line"; then
+              if [ -n "$have" ]; then
+                check_seed "$p" "$have"
+              elif [ -n "$line" ]; then
+                printf 'missing    %s\n' "$p" >> "$local_edits"
+              else
+                printf 'missing    %s (seed; absent from the locked kit)\n' "$p" >> "$local_edits"
+              fi
+              return
+            fi
+
+            want=$(entry kit "$ref" "$p")
+            if [ -z "$have" ]; then
+              if [ -n "$want" ] || [ -n "$line" ]; then
+                printf 'missing    %s\n' "$p" >> "$local_edits"
+              else
+                printf 'missing    %s (absent from the locked kit)\n' "$p" >> "$local_edits"
+              fi
+            elif [ -z "$want" ]; then
+              printf 'unchecked  %s (absent from the locked kit)\n' "$p" >> "$local_edits"
+            elif [ "$want" != "$have" ]; then
+              case "$p:$have" in
+                .github/workflows/*.yml:100???\ blob\ * | .github/workflows/*.yaml:100???\ blob\ *)
+                  workflow=${p#.github/workflows/}
+                  if [[ "$workflow" != */* && "${want% *}" = "${have% *}" ]] &&
+                    same_workflow "${want##* }" "${have##* }"; then
+                    return
+                  fi ;;
+              esac
+              printf 'changed    %s\n' "$p" >> "$local_edits"
+            fi
+          }
+          known_ref=no
+          manifest_known=no
+          if [ "$(kit cat-file -t "$ref" 2> /dev/null || true)" = commit ]; then
+            known_ref=yes
+            if locked_manifest=$(manifest "$ref" 2> /dev/null); then
+              manifest_known=yes
+            elif [ "$dirty" = true ]; then
+              printf 'No committed kit manifest was available at the locked ref. Release changes could not be checked.\n' >> "$local_edits"
+            else
+              echo "::error::could not read the kit manifest at the locked ref"
+              exit 1
+            fi
+            before=()
+            prunable=()
+            while IFS=$'\t' read -r line raw; do
+              [ -n "$line" ] || continue
               p=${line#seed }
+              before+=("$line")
+              if skip "$p"; then continue; fi
+              # Pruning uses the exact old manifest spelling in the lock.
+              # For clean installs the manifest also defines link eligibility.
+              if [ "$line" = "$p" ] && has "$raw" "${was_raw[@]}"; then prunable+=("$p"); fi
+              if [ "$dirty" != true ]; then remember_skill "$raw"; fi
+              if ! has "$p" "${was[@]}"; then
+                if [ "$dirty" = true ]; then continue; fi
+                printf 'unlisted   %s (missing from the lock)\n' "$p" >> "$local_edits"
+              fi
+              compare_local_file "$p" "$line"
+            done <<< "$locked_manifest"
+            for p in "${was[@]}"; do
+              if skip "$p" || has "$p" "${before[@]}" || has "seed $p" "${before[@]}"; then
+                continue
+              fi
+              if [ "$dirty" != true ]; then
+                printf 'unexpected %s (listed in the lock but absent from the locked kit)\n' "$p" >> "$local_edits"
+              else
+                # A dirty install can record a managed file already in the
+                # locked tree but absent from its committed manifest.
+                compare_local_file "$p" ""
+              fi
+            done
+            # The installer preserves occupied paths and will only create
+            # links under real directories belonging to the target.
+            blocked=no
+            for parent in .claude .claude/skills; do
+              have=$(entry target HEAD "$parent")
+              if [[ -n "$have" && "$have" != 040000\ tree\ * ]]; then
+                blocked=yes
+              fi
+            done
+            for link in "${skill_links[@]}"; do
+              have=$(entry target HEAD "$link")
+              if [ "$blocked" = yes ]; then
+                printf 'blocked    %s (repair parent by hand)\n' "$link" >> "$links"
+              elif [ -z "$have" ]; then
+                printf 'missing    %s (check installer preview)\n' "$link" >> "$links"
+              elif [[ "$have" != 120000\ blob\ * ]] ||
+                ! printf '%s' "../../.agents/skills/${link##*/}" | cmp -s - <(target cat-file blob "${have##* }"); then
+                printf 'changed    %s (repair by hand)\n' "$link" >> "$links"
+              fi
+            done
+          else
+            printf "The lock's ref %s is not in the kit's history, so local differences could not be checked.\n" "$ref" >> "$local_edits"
+            printf "The kit's latest release is %s. Release changes could not be listed without the locked ref.\n" "$tag" >> "$updates"
+          fi
+          if [ "$manifest_known" = yes ] && ! kit merge-base --is-ancestor "$release" "$ref"; then
+            # A new seed counts, a dropped seed stays, and moves between
+            # seed and managed change what install.sh would overwrite.
+            release_manifest=$(manifest "$release")
+            # Clean lock inventory errors belong to the local report. Use
+            # the locked manifest to classify additions and removals.
+            release_before=("${was[@]}")
+            if [ "$dirty" != true ]; then release_before=("${before[@]#seed }"); fi
+            now=()
+            while IFS=$'\t' read -r line raw; do
+              [ -n "$line" ] || continue
+              p=${line#seed }
+              now+=("$p")
               if skip "$p"; then
                 continue
-              elif ! has "$p" "${was[@]}"; then
-                echo "added      $p" >> "$report"
-              elif [ "$line" = "$p" ] && [ "$(entry "$ref" "$p")" != "$(entry "$release" "$p")" ]; then
-                echo "updated    $p" >> "$report"
+              elif ! has "$p" "${release_before[@]}"; then
+                echo "added      $p" >> "$updates"
+              elif [ "$line" = "$p" ] && [ "$(entry kit "$ref" "$p")" != "$(entry kit "$release" "$p")" ]; then
+                echo "updated    $p" >> "$updates"
               else
                 was_seed=no now_seed=no
                 has "seed $p" "${before[@]}" && was_seed=yes
                 [ "$line" = "$p" ] || now_seed=yes
-                [ "$was_seed" = "$now_seed" ] || echo "updated    $p" >> "$report"
+                [ "$was_seed" = "$now_seed" ] || echo "updated    $p" >> "$updates"
               fi
-            done
-            for p in "${was[@]}"; do
-              if ! skip "$p" && ! has "$p" "${now[@]#seed }" && ! has "$p" "${seeds[@]}"; then
-                echo "removed    $p" >> "$report"
+            done <<< "$release_manifest"
+            for p in "${release_before[@]}"; do
+              if ! skip "$p" && ! has "$p" "${now[@]}" && has "$p" "${before[@]}"; then
+                if has "$p" "${prunable[@]}"; then
+                  printf 'removed    %s\n' "$p" >> "$updates"
+                else
+                  printf 'removed    %s (old lock lacks the manifest spelling; repair inventory or remove by hand before updating)\n' "$p" >> "$updates"
+                fi
               fi
             done
           fi
@@ -324,15 +582,15 @@ jobs:
           start='<!-- gh-agent-kit:work-tracking:start -->'
           end='<!-- gh-agent-kit:work-tracking:end -->'
           want=""
-          if [ "$ref" = "$release" ] || ! kit cat-file -e "$ref^{commit}" 2> /dev/null \
+          if [ "$ref" = "$release" ] || [ "$known_ref" = no ] \
             || ! kit merge-base --is-ancestor "$release" "$ref"; then
             want=$(kit show "$release:docs/agents-md-block.md" 2> /dev/null | sed -n "\|^$start\$|,\|^$end\$|p" || true)
           fi
           if [ -n "$want" ]; then
-            agents=target/AGENTS.md
             have=""
-            if [ -f "$agents" ] && [ ! -L "$agents" ]; then
-              have=$(awk -v s="$start" -v e="$end" '
+            agents=$(entry target HEAD AGENTS.md)
+            if [[ "$agents" == 100???\ blob\ * ]]; then
+              have=$(target cat-file blob "${agents##* }" | awk -v s="$start" -v e="$end" '
                 {
                   l = $0
                   sub(/^ ? ? ?/, "", l)
@@ -351,17 +609,64 @@ jobs:
                 open { block = block $0 "\n" }
                 $0 == e { ends++; if (open) { open = 0; closed = 1 } }
                 END { if (starts == 1 && ends == 1 && closed) printf "%s", block; else if (starts || ends) print "malformed" }
-              ' "$agents")
+              ')
             fi
             if [ -z "$have" ]; then
-              echo "missing    AGENTS.md (Work tracking block)" >> "$report"
+              echo "missing    AGENTS.md (Work tracking block)" >> "$updates"
             elif [ "$have" != "$want" ]; then
-              echo "updated    AGENTS.md (Work tracking block)" >> "$report"
+              echo "updated    AGENTS.md (Work tracking block)" >> "$updates"
             fi
           fi
-          cat "$report"
+          # Bound each section independently in the issue and log the full
+          # output. A long release list cannot displace either local list.
+          section() {
+            local title=$1 file=$2
+            [ -s "$file" ] || return 0
+            cat "$file"
+            {
+              printf '%s\n' "$title"
+              ruby - "$file" <<'RUBY'
+          budget = 16_000
+          omitted = false
+          File.foreach(ARGV.fetch(0), encoding: Encoding::UTF_8).with_index do |line, index|
+            line = line.scrub.chomp.gsub("~~~", "~ ~ ~")
+            if index == 60 || budget < 4
+              omitted = true
+              break
+            end
+            if line.bytesize + 1 > budget
+              puts line.byteslice(0, budget - 4).scrub("") + "\u2026"
+              omitted = true
+              break
+            end
+            puts line
+            budget -= line.bytesize + 1
+          end
+          puts "See the run log for the remaining entries in this section." if omitted
+          RUBY
+              printf '\n'
+            } >> "$report"
+          }
+          section "Release changes and Work tracking" "$updates"
+          section "Local differences from the locked ref" "$local_edits"
+          section "Claude Code skill links" "$links"
           if [ -s "$report" ]; then state=behind; else state=current; fi
-          { echo "state=$state"; echo "ref=$release"; echo "tag=$tag"; echo "source=$source"; } >> "$GITHUB_OUTPUT"
+          upgrade=no
+          if [ "$manifest_known" = no ]; then
+            upgrade=unknown
+          elif [ "$ref" != "$release" ] && kit merge-base --is-ancestor "$ref" "$release"; then
+            upgrade=yes
+          elif ! kit merge-base --is-ancestor "$release" "$ref"; then
+            upgrade=diverged
+          fi
+          {
+            echo "state=$state"
+            echo "ref=$release"
+            echo "tag=$tag"
+            echo "source=$source"
+            echo "locked_ref=$ref"
+            echo "upgrade=$upgrade"
+          } >> "$GITHUB_OUTPUT"
       # One open notice at a time, found by its marker among the job
       # token's own issues (github-actions[bot]), so a look-alike opened by
       # anyone else is never edited or closed. Issue events the job token
@@ -374,33 +679,59 @@ jobs:
           STATE: ${{ steps.check.outputs.state }}
           KIT_REF: ${{ steps.check.outputs.ref }}
           KIT_TAG: ${{ steps.check.outputs.tag }}
+          LOCKED_REF: ${{ steps.check.outputs.locked_ref }}
+          UPGRADE: ${{ steps.check.outputs.upgrade }}
           KIT_SOURCE: ${{ steps.check.outputs.source }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           marker='<!-- kit-update-check -->'
-          open=$(gh api --method GET "repos/$REPO/issues" -f state=open -f creator='github-actions[bot]' -f per_page=100 --paginate \
-            --jq ".[] | select(.pull_request == null and .user.login == \"github-actions[bot]\") | select(.body != null and (.body | startswith(\"$marker\"))) | .number")
-          open=${open%%$'\n'*}
+          notices=$(gh api --method GET "repos/$REPO/issues" -f state=open -f creator='github-actions[bot]' -f per_page=100 --paginate \
+            --jq ".[] | select(.pull_request == null and .user.login == \"github-actions[bot]\") | select(.body != null and (.body | startswith(\"$marker\"))) | [.number, any(.labels[]?; .name == \"in-progress\")] | @tsv")
+          IFS=$'\t' read -r open claimed <<< "${notices%%$'\n'*}"
           if [ "$STATE" = current ]; then
             if [ -n "$open" ]; then
+              if [ "$claimed" = true ]; then
+                # Remove just the claim before closing, so a failed removal
+                # leaves the notice open for retry. GitHub's Remove a label
+                # endpoint returns the remaining labels (checked 2026-12-30).
+                remaining=$(gh api --method DELETE "repos/$REPO/issues/$open/labels/in-progress" \
+                  --jq '[.[] | select(.name == "in-progress")] | length')
+                if [ "$remaining" != 0 ]; then
+                  echo "::error::the notice still has its in-progress label"
+                  exit 1
+                fi
+              fi
               gh api --method POST "repos/$REPO/issues/$open/comments" \
-                -f body="This repository's copy of the kit is current with $KIT_SOURCE $KIT_TAG (\`$KIT_REF\`) ([run]($RUN_URL)); closing." > /dev/null
+                -f body="The check found no differences requiring a notice for $KIT_SOURCE at \`$LOCKED_REF\` ([run]($RUN_URL)). Closing." > /dev/null
               gh api --method PATCH "repos/$REPO/issues/$open" -f state=closed -f state_reason=completed > /dev/null
               echo "closed #$open"
             fi
             exit 0
           fi
-          title="Update gh-agent-kit to $KIT_TAG"
-          what="This repository's copy of gh-agent-kit differs from the kit's latest release, $KIT_TAG, as listed below: each file the release changed since the kit commit this repository's lock names, and AGENTS.md when its Work tracking block is missing or differs from the release's."
-          out=$(head -n 200 "$RUNNER_TEMP/check.out" | sed 's/~~~/~ ~ ~/g')
+          title="Review gh-agent-kit installation"
+          restore="To restore the installation, check out the locked ref in a clone of the kit."
+          release_option=""
+          if [ "$UPGRADE" = unknown ]; then
+            restore="Verify the locked ref before choosing an installation commit."
+          elif [ "$UPGRADE" = diverged ]; then
+            release_option=" The locked ref and $KIT_TAG (\`$KIT_REF\`) have diverged. Restoring local files leaves the release differences. Review those differences before deciding whether to migrate. If you migrate, review and remove dropped kit files by hand because the installer cannot prune across this history."
+          elif [ "$UPGRADE" = yes ]; then
+            release_option=" To update, check out $KIT_TAG (\`$KIT_REF\`) instead."
+            if [ -s "$RUNNER_TEMP/kit-release.out" ]; then title="Update gh-agent-kit to $KIT_TAG"; fi
+          fi
+          out=$(cat "$RUNNER_TEMP/check.out")
           body="$marker
-          $what Checked $(date -u +%Y-%m-%d) against $KIT_SOURCE $KIT_TAG (\`$KIT_REF\`) ([run]($RUN_URL)).
+          Checked $KIT_SOURCE at the locked ref \`$LOCKED_REF\` on $(date -u +%Y-%m-%d) ([run]($RUN_URL)).
 
           ~~~text
           $out
           ~~~
 
-          To update, from a clone of the kit with that release checked out (\`git checkout $KIT_TAG\`): \`./install.sh --check /path/to/this-repository\` shows what an install would do, including any local edits it would replace; \`./install.sh /path/to/this-repository\` does it. Where the install cannot place the Work tracking block (no \`AGENTS.md\`, or a hand-pasted section), it says why, and the file needs that edit by hand first ([the setup guide](https://github.com/bydradev/gh-agent-kit/blob/main/docs/setup.md#the-work-tracking-block)). Commit the result on a branch and open a pull request. This issue is opened and updated by the \`kit-update-check\` workflow, and closed by it once the copy is current."
+          $restore$release_option Run \`./install.sh --check /path/to/this-repository\` to preview the changes. Save copies of any custom seeds and local edits before applying previewed replacements or removals with \`./install.sh /path/to/this-repository\`. The selected kit may manage a path previously installed as a seed.
+
+          An install would replace ordinary edits to managed files. It refuses an edited \`.github/scripts/review-local.mjs\` or an obstructing symlink or directory on a managed path. Move the obstruction aside before retrying. Correct executable-bit differences that persist after installation by hand. Review the installer preview and remove obsolete kit files it leaves behind by hand. Remove their obsolete kit-owned skill links and preserve custom links. Repair skill links marked for manual repair and any Work tracking block the installer cannot place [using the setup guide](https://github.com/bydradev/gh-agent-kit/blob/main/docs/setup.md#updates).
+
+          Commit the result on a branch and open a pull request. This issue is closed once the installation is current and no differences are reported."
           if [ -n "$open" ]; then
             gh api --method PATCH "repos/$REPO/issues/$open" -f title="$title" -f body="$body" > /dev/null
             echo "updated #$open"

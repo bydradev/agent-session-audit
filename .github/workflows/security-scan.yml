@@ -19,7 +19,8 @@ name: security-scan
 # "off" (or unset) turns it off, and any other value fails the run. A
 # completed scan leaves a record comment on the pull request naming the
 # head and the base commit it scanned and what it found; a run that stops
-# before a result says so in the same comment.
+# before a result says so in the same comment. A pass without a completed
+# step for KIT_SECURITY_STALL_MINUTES can restart once in a fresh session.
 
 on:
   pull_request:
@@ -95,6 +96,7 @@ jobs:
         KIT_SECURITY_EFFORT
         KIT_SECURITY_MAX_TURNS
         KIT_SECURITY_TIMEOUT_MINUTES
+        KIT_SECURITY_STALL_MINUTES
         KIT_SECURITY_MAX_FILES
         KIT_SECURITY_MAX_LINES
     outputs:
@@ -105,6 +107,7 @@ jobs:
       KIT_SECURITY_EFFORT: ${{ steps.pass.outputs.KIT_SECURITY_EFFORT }}
       KIT_SECURITY_MAX_TURNS: ${{ steps.pass.outputs.KIT_SECURITY_MAX_TURNS }}
       KIT_SECURITY_TIMEOUT_MINUTES: ${{ steps.pass.outputs.KIT_SECURITY_TIMEOUT_MINUTES }}
+      KIT_SECURITY_STALL_MINUTES: ${{ steps.pass.outputs.KIT_SECURITY_STALL_MINUTES }}
       KIT_SECURITY_MAX_FILES: ${{ steps.pass.outputs.KIT_SECURITY_MAX_FILES }}
       KIT_SECURITY_MAX_LINES: ${{ steps.pass.outputs.KIT_SECURITY_MAX_LINES }}
       # "true" when the early skip below found nothing to scan.
@@ -128,7 +131,7 @@ jobs:
             KIT_REVIEW_MAX_FILES KIT_REVIEW_MAX_LINES KIT_REVIEW_SKILLS
             KIT_SECURITY_SCAN KIT_SECURITY_PROVIDER KIT_SECURITY_RUNNER KIT_SECURITY_MODEL
             KIT_SECURITY_EFFORT KIT_SECURITY_MAX_TURNS KIT_SECURITY_TIMEOUT_MINUTES
-            KIT_SECURITY_MAX_FILES KIT_SECURITY_MAX_LINES
+            KIT_SECURITY_STALL_MINUTES KIT_SECURITY_MAX_FILES KIT_SECURITY_MAX_LINES
             KIT_ISSUE_TRIAGE KIT_TRIAGE_PROVIDER KIT_TRIAGE_RUNNER KIT_TRIAGE_MODEL
             KIT_TRIAGE_EFFORT KIT_TRIAGE_MAX_TURNS KIT_TRIAGE_TIMEOUT_MINUTES
             KIT_UPDATE_CHECK KIT_ISSUE_LINK_CHECK
@@ -258,6 +261,7 @@ jobs:
           EFFORT: ${{ env.KIT_SECURITY_EFFORT }}
           MAX_TURNS: ${{ env.KIT_SECURITY_MAX_TURNS }}
           TIMEOUT: ${{ env.KIT_SECURITY_TIMEOUT_MINUTES }}
+          STALL: ${{ env.KIT_SECURITY_STALL_MINUTES }}
           MAX_FILES: ${{ env.KIT_SECURITY_MAX_FILES }}
           MAX_LINES: ${{ env.KIT_SECURITY_MAX_LINES }}
         run: |
@@ -405,7 +409,10 @@ jobs:
           number KIT_SECURITY_MAX_TURNS "$MAX_TURNS" 80 500 "$min_turns"
           # The scan job's timeout-minutes; a value outside 1 to 360
           # (GitHub-hosted jobs stop at 6 hours) fails here, before it starts.
-          number KIT_SECURITY_TIMEOUT_MINUTES "$TIMEOUT" 30 360
+          job_minutes=${TIMEOUT:-30}
+          number KIT_SECURITY_TIMEOUT_MINUTES "$job_minutes" 30 360
+          stall_default=$((job_minutes < 10 ? job_minutes : 10))
+          number KIT_SECURITY_STALL_MINUTES "$STALL" "$stall_default" "$job_minutes"
           number KIT_SECURITY_MAX_FILES "$MAX_FILES" 300 300
           number KIT_SECURITY_MAX_LINES "$MAX_LINES" 20000 20000
       # The scan job's skip, decided here too, so an edit or a push that
@@ -523,7 +530,7 @@ jobs:
       # does, as before.
       cancel-in-progress: ${{ github.event.action != 'edited' && (github.event.action != 'synchronize' || (vars.KIT_SECURITY_SCAN != '' && vars.KIT_SECURITY_SCAN != 'open')) }}
     needs: settings
-    # Also when the settings job failed: the first step then fails this
+    # Also when the settings job failed: a step then fails this
     # job (see "Fail when the settings job failed").
     # Not when the settings job's early skip found nothing to scan.
     if: >-
@@ -542,6 +549,8 @@ jobs:
     # Checked by the settings job, which fails on a value outside 1 to 360.
     timeout-minutes: ${{ fromJSON(vars.KIT_SECURITY_TIMEOUT_MINUTES || needs.settings.outputs.KIT_SECURITY_TIMEOUT_MINUTES || '30') }}
     steps:
+      - name: Record the scan job's start
+        run: echo "AGENT_KIT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       # The settings job read and checked the settings, unless its if: skipped
       # it because the timeout is a repository variable (which resolves this
       # job's timeout-minutes before a runner starts). Then this job reads and
@@ -557,6 +566,7 @@ jobs:
           echo "KIT_SECURITY_EFFORT=${{ needs.settings.outputs.KIT_SECURITY_EFFORT }}" >> "$GITHUB_ENV"
           echo "KIT_SECURITY_MAX_TURNS=${{ needs.settings.outputs.KIT_SECURITY_MAX_TURNS }}" >> "$GITHUB_ENV"
           echo "KIT_SECURITY_TIMEOUT_MINUTES=${{ needs.settings.outputs.KIT_SECURITY_TIMEOUT_MINUTES }}" >> "$GITHUB_ENV"
+          echo "KIT_SECURITY_STALL_MINUTES=${{ needs.settings.outputs.KIT_SECURITY_STALL_MINUTES }}" >> "$GITHUB_ENV"
           echo "KIT_SECURITY_MAX_FILES=${{ needs.settings.outputs.KIT_SECURITY_MAX_FILES }}" >> "$GITHUB_ENV"
           echo "KIT_SECURITY_MAX_LINES=${{ needs.settings.outputs.KIT_SECURITY_MAX_LINES }}" >> "$GITHUB_ENV"
       # Setting by setting, a repository variable wins over the file, so a
@@ -576,6 +586,7 @@ jobs:
             KIT_SECURITY_EFFORT
             KIT_SECURITY_MAX_TURNS
             KIT_SECURITY_TIMEOUT_MINUTES
+            KIT_SECURITY_STALL_MINUTES
             KIT_SECURITY_MAX_FILES
             KIT_SECURITY_MAX_LINES
         run: |
@@ -588,7 +599,7 @@ jobs:
             KIT_REVIEW_MAX_FILES KIT_REVIEW_MAX_LINES KIT_REVIEW_SKILLS
             KIT_SECURITY_SCAN KIT_SECURITY_PROVIDER KIT_SECURITY_RUNNER KIT_SECURITY_MODEL
             KIT_SECURITY_EFFORT KIT_SECURITY_MAX_TURNS KIT_SECURITY_TIMEOUT_MINUTES
-            KIT_SECURITY_MAX_FILES KIT_SECURITY_MAX_LINES
+            KIT_SECURITY_STALL_MINUTES KIT_SECURITY_MAX_FILES KIT_SECURITY_MAX_LINES
             KIT_ISSUE_TRIAGE KIT_TRIAGE_PROVIDER KIT_TRIAGE_RUNNER KIT_TRIAGE_MODEL
             KIT_TRIAGE_EFFORT KIT_TRIAGE_MAX_TURNS KIT_TRIAGE_TIMEOUT_MINUTES
             KIT_UPDATE_CHECK KIT_ISSUE_LINK_CHECK
@@ -718,6 +729,7 @@ jobs:
           EFFORT: ${{ env.KIT_SECURITY_EFFORT }}
           MAX_TURNS: ${{ env.KIT_SECURITY_MAX_TURNS }}
           TIMEOUT: ${{ env.KIT_SECURITY_TIMEOUT_MINUTES }}
+          STALL: ${{ env.KIT_SECURITY_STALL_MINUTES }}
           MAX_FILES: ${{ env.KIT_SECURITY_MAX_FILES }}
           MAX_LINES: ${{ env.KIT_SECURITY_MAX_LINES }}
         run: |
@@ -865,7 +877,10 @@ jobs:
           number KIT_SECURITY_MAX_TURNS "$MAX_TURNS" 80 500 "$min_turns"
           # The scan job's timeout-minutes; a value outside 1 to 360
           # (GitHub-hosted jobs stop at 6 hours) fails here, before it starts.
-          number KIT_SECURITY_TIMEOUT_MINUTES "$TIMEOUT" 30 360
+          job_minutes=${TIMEOUT:-30}
+          number KIT_SECURITY_TIMEOUT_MINUTES "$job_minutes" 30 360
+          stall_default=$((job_minutes < 10 ? job_minutes : 10))
+          number KIT_SECURITY_STALL_MINUTES "$STALL" "$stall_default" "$job_minutes"
           number KIT_SECURITY_MAX_FILES "$MAX_FILES" 300 300
           number KIT_SECURITY_MAX_LINES "$MAX_LINES" 20000 20000
       # The settings job was skipped (the timeout is a repository variable)
@@ -1668,11 +1683,10 @@ jobs:
       # straight to the job's log, so that a run the job's time limit
       # cancels still shows how far it got: the phase (PROGRESS_PHASE, set
       # in each step's env), the seconds since that step's run began
-      # (elapsed) and since the job's first model step began (total, from
+      # (elapsed) and since the job's first step began (total, from
       # the step's started), whether the wrapper is running the model or
       # waiting out a retry of its own, and that wrapper's retries and
-      # their waits in all. OpenAI reports elapsed and total time; wrapper,
-      # retry and model event fields show unknown. On OpenCode
+      # their waits in all. On OpenCode
       # (progress_source=opencode, with the step's progress_events file)
       # it also reads the attempt's JSON
       # event stream: the steps the model has finished, the seconds since an
@@ -1680,9 +1694,9 @@ jobs:
       # line before (model_progress), and the run's own retry state
       # (cli_state, cli_attempt, and the highest attempt seen at a line in
       # the run, cli_attempt_max: sampled once a line, so 0 does not rule
-      # out a retry between two lines). Claude Code shows nothing until its
-      # run is over, so there these are unknown, as they are when the events
-      # cannot be read. Constant labels and numbers only: nothing the model,
+      # out a retry between two lines). Claude Code and OpenAI report
+      # completed model steps when their stream or counter can be read.
+      # Constant labels and numbers only: nothing the model,
       # the pull request or the CLI says. The loop waits on a read from a
       # FIFO nothing writes to, not on sleep, so that stopping it leaves no
       # process holding the log open; progress_stop ends it once the
@@ -1705,6 +1719,7 @@ jobs:
           progress_retries="$RUNNER_TEMP/progress-$progress_phase-retries"
           progress_wait="$RUNNER_TEMP/progress-$progress_phase-wait"
           reporter=""
+          progress_begun=""
           # The wrapper's own retries, "count waits waiting": the count,
           # their waits in all in s and 1 while one is waited out. Written
           # whole and moved into place, so that the loop never reads half a
@@ -1730,6 +1745,7 @@ jobs:
             progress_read
             progress_write "$progress_count" "$progress_waited" 0
           }
+          opencode_completed_steps='select(.type == "step_finish")'
           # OpenCode: the finished steps and a checksum of the attempt's
           # JSON event stream, "none" before the first; nothing when it
           # cannot be read. The checksum moves as OpenCode emits step, text,
@@ -1741,8 +1757,216 @@ jobs:
             [ -n "$raw" ] || return 1
             events=$(jq -cs 'select(length > 0)' <<<"$raw" 2>/dev/null) || return 1
             [ -n "$events" ] || return 1
-            printf '%s ' "$(jq '[.[] | select(.type == "step_finish")] | length' <<<"$events")"
+            printf '%s ' "$(jq "[.[] | $opencode_completed_steps] | length" <<<"$events")"
             printf '%s' "$events" | cksum
+          }
+          # Both the progress log and the watchdog use the same count of
+          # completed model steps. Other events cannot reset the watchdog.
+          progress_steps() {
+            local count
+            case $progress_source in
+              opencode)
+                jq -nR "reduce (inputs | fromjson? | objects | $opencode_completed_steps) as \$step (0; . + 1)" \
+                  "$progress_events" 2>/dev/null
+                ;;
+              claude-code)
+                [ -s "$progress_events" ] || return 0
+                jq -nR 'reduce inputs as $line (0;
+                  if (($line | try fromjson catch null) as $e
+                    | ($e | type) == "object" and $e.type == "stream_event"
+                      and $e.parent_tool_use_id == null and $e.event.type == "message_stop")
+                  then . + 1 else . end)' "$progress_events" 2>/dev/null
+                ;;
+              openai)
+                if { read -r count < "$progress_events"; } 2>/dev/null; then
+                  case $count in '' | *[!0-9]*) ;; *) printf '%s\n' "$count" ;; esac
+                fi
+                ;;
+            esac
+          }
+          # Watch the CLI group launched by model_wait. The job deadline
+          # includes setup. The five-minute reserve is used when deciding
+          # if there is enough time to restart a stalled pass.
+          started=${AGENT_KIT_STARTED:-$(date +%s)}
+          job_seconds=$((${KIT_SECURITY_TIMEOUT_MINUTES:-30} * 60))
+          stall_seconds=$((${KIT_SECURITY_STALL_MINUTES:-10} * 60))
+          reserve=300
+          # Leave time to post the incomplete-scan notice before Actions
+          # cancels the job. Keep the margin proportionate on short jobs.
+          report_margin=$((job_seconds / 5 < 60 ? job_seconds / 5 : 60))
+          job_deadline=$((started + job_seconds))
+          watch_stop_at=$((job_deadline - report_margin))
+          watch_restarts=0
+          watch_outcome=""
+          watch_step_at=0
+          watchdog=""
+          watch_files="$RUNNER_TEMP/progress-$progress_phase-watch"
+          watch_remaining() {
+            printf '%s\n' "$((job_deadline - $(date +%s)))"
+          }
+          # Sample only changed streams and sample once more after the CLI
+          # has exited so its final step counts on a same-session carry-on.
+          watch_sample() {
+            local size
+            if [ "$progress_source" = openai ]; then
+              turns=$(progress_steps) || turns=""
+            else
+              size=$({ wc -c < "$progress_events"; } 2>/dev/null) || size=""
+              if [ "$size" != "$sampled_size" ]; then
+                sampled_size=$size
+                turns=$(progress_steps) || turns=""
+              fi
+            fi
+            case $turns in '' | *[!0-9]*) ;; *)
+              if [ "$turns" -gt "$seen" ]; then
+                watch_step_at=$now
+                seen=$turns
+              fi
+              ;;
+            esac
+          }
+          watch_process() {
+            local pid now owner turns="" seen=0 sampled_size="" interval=0.2
+            local pause credited=false backoff_turn backoff_from backoff_until
+            until { read -r pid < "$watch_files.pid"; } 2>/dev/null; do
+              if [ -f "$watch_files.done" ]; then
+                now=$(date +%s)
+                watch_sample
+                printf 'finished %s\n' "$watch_step_at" > "$watch_files.state"
+                return 0
+              fi
+              kill -0 "$$" 2>/dev/null || return 0
+              read -r -t "$interval" -u 6 _ || true
+            done
+            while kill -0 "$$" 2>/dev/null; do
+              now=$(date +%s)
+              if [ -f "$watch_files.done" ] || ! kill -0 "$pid" 2>/dev/null; then
+                watch_sample
+                break
+              fi
+              # The runner publishes the completed turn before its
+              # following backoff. Read in reverse order and credit the
+              # pause only when it belongs to the sampled turn.
+              backoff_turn=""
+              if [ "$progress_source" = openai ] && [ "$credited" = false ]; then
+                { read -r backoff_turn backoff_from backoff_until < "$progress_events.backoff"; } 2>/dev/null || true
+              fi
+              watch_sample
+              if [ "$backoff_turn" = "$seen" ] &&
+                [[ $backoff_from =~ ^[0-9]{1,12}$ && $backoff_until =~ ^[0-9]{1,12}$ ]]; then
+                pause=$((backoff_until - backoff_from))
+                if [ "$pause" -gt 0 ] && [ "$pause" -le 60 ] && [ "$backoff_from" -le "$now" ]; then
+                  watch_step_at=$((watch_step_at + pause))
+                  credited=true
+                fi
+              fi
+              if [ "$now" -ge "$watch_stop_at" ]; then
+                watch_outcome=budget
+              elif [ "$((now - watch_step_at))" -ge "$stall_seconds" ]; then
+                # Older trusted OpenAI runners do not emit a counter.
+                if [ "$progress_source" != openai ] || [ -n "$turns" ]; then
+                  watch_outcome=stall
+                fi
+              fi
+              if [ -n "$watch_outcome" ]; then
+                # Independently stop the CLI group without interrupting the
+                # step shell's wait. Check ownership before touching a PID.
+                owner=$(ps -o ppid= -p "$pid" 2>/dev/null) || owner=""
+                if [ ! -f "$watch_files.done" ] && [ "${owner//[[:space:]]/}" = "$$" ]; then
+                  model_end "$pid" || true
+                else
+                  watch_outcome=""
+                  if [ ! -f "$watch_files.done" ] && kill -0 "$pid" 2>/dev/null; then
+                    # Report ownership lookup failures without signalling an
+                    # unknown group. The job time limit still applies.
+                    return 1
+                  fi
+                fi
+                break
+              fi
+              read -r -t "$interval" -u 6 _ || true
+              interval=1
+            done
+            printf '%s %s\n' "${watch_outcome:-finished}" "$watch_step_at" > "$watch_files.state"
+          }
+          watch_command() {
+            # model_wait starts this function as the leader of the CLI's
+            # process group. oc execs itself as other model_wait functions do.
+            printf '%s\n' "$BASHPID" > "$watch_files.pid" || return 1
+            if declare -F "$1" >/dev/null; then "$@"; else exec "$@"; fi
+          }
+          watch_run() {
+            local status=0
+            if ! {
+              rm -f -- "$watch_files" "$watch_files.pid" "$watch_files.done" "$watch_files.state" &&
+                mkfifo "$watch_files" && exec 6<> "$watch_files"
+            } 2>/dev/null; then
+              rm -f -- "$watch_files" 2>/dev/null || true
+              watch_fail "Could not start the security scan stall watchdog"
+            fi
+            rm -f -- "$watch_files"
+            if [ "$watch_step_at" -eq 0 ]; then watch_step_at=$(date +%s); fi
+            watch_outcome=""
+            watch_process >/dev/null 2>&1 8>&- &
+            watchdog=$!
+            exec 6>&-
+            model_wait watch_command "$@" || status=$?
+            : > "$watch_files.done"
+            wait "$watchdog" || true
+            watchdog=""
+            if ! { read -r watch_outcome watch_step_at < "$watch_files.state"; } 2>/dev/null; then
+              watch_fail "Security scan stall watchdog did not report a result"
+            fi
+            [ "$watch_outcome" != finished ] || watch_outcome=""
+            rm -f -- "$watch_files.pid" "$watch_files.done" "$watch_files.state"
+            return "$status"
+          }
+          # An explicit backoff is wrapper work, not time the model spent
+          # stalled. The retry still consumes the remaining job time.
+          watch_backoff() {
+            local before
+            before=$(date +%s)
+            model_wait sleep "$1"
+            watch_step_at=$((watch_step_at + $(date +%s) - before))
+          }
+          watch_fail() {
+            if [ "$progress_source" = opencode ]; then
+              # The following log step holds this attempt's stderr to the
+              # base's public-content check before printing it.
+              : > "$RUNNER_TEMP/opencode-$progress_phase-watch-failed"
+            fi
+            echo "::error::$1" >&8
+            exit 1
+          }
+          watch_restart() {
+            local remaining required allowance=0
+            rm -f -- "$RESULT" "$RESULT.tmp"
+            remaining=$(watch_remaining)
+            if [ "$watch_outcome" = budget ]; then
+              watch_fail "Security scan model pass cannot continue within the job time budget (remaining=${remaining}s, report_margin=${report_margin}s); cause: time budget"
+            fi
+            if [ "$watch_restarts" -ge 1 ]; then
+              watch_fail "Security scan model pass stalled again (limit=${stall_seconds}s, restarts=$watch_restarts)"
+            fi
+            # Reserve the measured median candidate verification time.
+            # Verification itself needs only the reporting reserve.
+            if [ "$progress_phase" = scan ]; then allowance=191; fi
+            required=$((stall_seconds + allowance + reserve))
+            if [ "$remaining" -lt "$required" ]; then
+              watch_fail "Security scan model pass stalled with too little time to restart (limit=${stall_seconds}s, remaining=${remaining}s, required=${required}s); cause: time budget"
+            fi
+            # OpenCode identifies new streams by their events. Keep its
+            # phase-wide CLI retry peak across fresh sessions. The other
+            # reporters need a reset because they see only turn counts.
+            if [ "$progress_source" = opencode ]; then
+              : > "$RUNNER_TEMP/opencode-stderr"
+            else
+              progress_stop
+            fi
+            watch_restarts=$((watch_restarts + 1))
+            echo "::warning::Restarting stalled security scan model pass (restart=$watch_restarts, limit=${stall_seconds}s, remaining=${remaining}s)"
+            watch_step_at=0
+            if [ "$progress_source" != opencode ]; then progress_start; fi
           }
           # OpenCode: its state in the run's event stream, as "idle 0",
           # "busy 0" or "retry <attempt>"; any other state is "unknown".
@@ -1762,12 +1986,12 @@ jobs:
           progress_start() {
             rm -f "$progress_wait" 2>/dev/null || true
             mkfifo "$progress_wait" 2>/dev/null || return 0
+            if [ -z "$progress_begun" ]; then progress_begun=$(date +%s); fi
             (
               set +e +o pipefail
               exec 7<> "$progress_wait"
               rm -f "$progress_wait"
-              begun=$(date +%s)
-              last_event=$begun
+              last_event=$progress_begun
               last_seen=none
               attempt_max=unknown
               while :; do
@@ -1806,9 +2030,27 @@ jobs:
                   [ "$state" != unknown ] || attempt=unknown
                   if [ "$state" != unknown ] && [ "$attempt_max" = unknown ]; then attempt_max=0; fi
                   if [ "$attempt" != unknown ] && [ "$attempt" -gt "$attempt_max" ]; then attempt_max=$attempt; fi
+                else
+                  polled=$(progress_steps) || polled=""
+                  case $polled in
+                    # Only OpenAI explicitly publishes a zero-turn count.
+                    # It is not a completed turn.
+                    0) if [ "$progress_source" = openai ]; then turns=0; fi ;;
+                    '' | *[!0-9]*) ;;
+                    *)
+                    turns=$polled
+                    moved=no
+                    if [ "$turns" != "$last_seen" ]; then
+                      moved=yes
+                      last_event=$now
+                      last_seen=$turns
+                    fi
+                    since="$((now - last_event))s"
+                    ;;
+                  esac
                 fi
                 printf 'progress: phase=%s source=%s wrapper=%s elapsed=%ss total=%s turns=%s since_event=%s model_progress=%s retries=%s retry_wait=%s cli_state=%s cli_attempt=%s cli_attempt_max=%s\n' \
-                  "$progress_phase" "$progress_source" "$wrapper" "$((now - begun))" "$total" \
+                  "$progress_phase" "$progress_source" "$wrapper" "$((now - progress_begun))" "$total" \
                   "$turns" "$since" "$moved" "$retries" "$retry_wait" "$state" "$attempt" "$attempt_max"
               done
             ) 8>&- &
@@ -1816,6 +2058,13 @@ jobs:
           }
           # The loop stopped and waited for; nothing when it is not running.
           progress_stop() {
+            if [ -n "$watchdog" ]; then
+              # The monitor may be finishing its bounded sweep of detached
+              # children after the CLI already exited. Let it finish.
+              : > "$watch_files.done"
+              wait "$watchdog" 2>/dev/null || true
+              watchdog=""
+            fi
             if [ -n "$reporter" ]; then
               kill "$reporter" 2>/dev/null || true
               wait "$reporter" 2>/dev/null || true
@@ -1998,20 +2247,16 @@ jobs:
           # classifier"), before the model runs.
           . "$RUNNER_TEMP/model-error-guard.sh"
           model_traps
-          # The progress lines (see "Write the progress reporter"): Claude
-          # Code's --output-format json gives nothing until the run is over,
-          # so they show the phase, the times and the wrapper's own retries.
+          # Observe completed API messages in the held stream. Only the
+          # final result reaches the existing output and log checks.
           . "$RUNNER_TEMP/progress-reporter.sh"
           progress_source=claude-code
-          # The start of the job's first model step, as the OpenCode steps
-          # keep it, for the progress lines' total.
-          started=${AGENT_KIT_STARTED:-$(date +%s)}
-          [ -n "${AGENT_KIT_STARTED:-}" ] || [ -z "${GITHUB_ENV:-}" ] || echo "AGENT_KIT_STARTED=$started" >> "$GITHUB_ENV"
+          progress_events="$RUNNER_TEMP/claude-steps.jsonl"
           # The CLI, its answer in RESULT and its exit status in status.
           run_claude() {
             status=0
-            model_wait /opt/agent-kit/claude -p "$prompt" \
-              --output-format json \
+            watch_run /opt/agent-kit/claude -p "$prompt" \
+              --output-format stream-json --verbose --include-partial-messages \
               --json-schema "$(cat "$RUNNER_TEMP/scan-schema.json")" \
               --model "$KIT_SECURITY_MODEL" \
               "${effort[@]}" \
@@ -2024,7 +2269,16 @@ jobs:
               --add-dir "$SCAN_INPUT" \
               --disallowedTools "$SCAN_DENIED" \
               --allowedTools "$SCAN_ALLOWED" \
-              > "$RESULT" || status=$?
+              > "$progress_events" || status=$?
+            if [ -n "$watch_outcome" ]; then
+              rm -f -- "$progress_events"
+              return 0
+            fi
+            # Reject malformed JSON and keep only the final CLI result.
+            jq -nc 'reduce (inputs | if type == "array" then .[] else . end
+                | select(type == "object" and .type == "result")) as $result (null; $result)
+              | select(. != null)' "$progress_events" > "$RESULT" 2>/dev/null || true
+            rm -f -- "$progress_events"
           }
           # The progress lines run with the CLI, and stop if the step ends
           # while they do. The trap is set for that while only: with an EXIT
@@ -2033,22 +2287,29 @@ jobs:
           # below must fail the step.
           trap progress_stop EXIT
           progress_start
-          run_claude
-          # A run that ended in error within its first turn, with nothing
-          # posted, on an error a wait can fix (Go's capacity refusal, an
-          # overload or server error, a dropped connection, a rate limit, as
-          # the workflow's classifier names it: see "Write the model-error
-          # classifier") runs once more, a minute later. The CLI has already
-          # retried the request itself; any other failed run is not run
-          # again, and a second failure is final.
-          retry=$(claude_retry_class "$RESULT" "$status")
-          if [ -n "$retry" ]; then
+          retried_error=false
+          while :; do
+            run_claude
+            if [ -n "$watch_outcome" ]; then
+              watch_restart
+              continue
+            fi
+            # Preserve the single first-turn provider-error retry.
+            retry=$(claude_retry_class "$RESULT" "$status")
+            if [ "$retried_error" = true ] || [ -z "$retry" ]; then break; fi
+            if [ "$(watch_remaining)" -le "$((60 + report_margin))" ]; then
+              watch_outcome=budget
+              watch_restart
+            fi
             echo "::warning::Claude Code's run ended in error in its first turn with nothing posted ($retry), so it runs once more in 60 s"
+            retried_error=true
             progress_retry 60
             model_wait sleep 60
             progress_running
-            run_claude
-          fi
+            watch_step_at=0
+            progress_stop
+            progress_start
+          done
           progress_stop
           trap - EXIT
           # A result cut off (a CLI killed as it wrote it) is none either.
@@ -2152,10 +2413,12 @@ jobs:
           : > "$RUNNER_TEMP/opencode-models-serve.log"
           : > "$RUNNER_TEMP/opencode-models-stderr"
           model_last=${!:-}
+          set -m
           env -u AGENT_KIT_OPENCODE_API_KEY "${isolated[@]}" OPENCODE_CONFIG_CONTENT="$list" OPENCODE_SERVER_PASSWORD="$password" \
             /opt/agent-kit/opencode serve --print-logs --hostname 127.0.0.1 --port 0 \
             > "$RUNNER_TEMP/opencode-models-serve.log" 2>&1 8>&- &
           model_also=$!
+          set +m
           unset model_last
           url=""
           for _ in $(seq 1 120); do
@@ -2175,7 +2438,7 @@ jobs:
           else
             for _ in $(seq 1 20); do
               listed=0
-              model_wait curl -sS --noproxy '*' --fail-with-body -K - \
+              model_wait curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 --fail-with-body -K - \
                 "$url/api/model" <<<"user = \"opencode:$password\"" > "$RUNNER_TEMP/opencode-models" \
                 2> "$RUNNER_TEMP/opencode-models-stderr" || listed=$?
               if [ "$listed" -ne 0 ]; then break; fi
@@ -2183,7 +2446,7 @@ jobs:
               sleep 0.5
             done
           fi
-          kill "$model_also" 2>/dev/null || true
+          model_end "$model_also" || true
           wait "$model_also" 2>/dev/null || true
           model_also=""
           if [ "$listed" -ne 0 ]; then
@@ -2257,19 +2520,6 @@ jobs:
           # were refused at times one in four and at worst five in eight,
           # and a local scan that asked again after each refusal, with
           # pauses of up to a minute, was refused four times running.
-          started=${AGENT_KIT_STARTED:-$(date +%s)}
-          [ -n "${AGENT_KIT_STARTED:-}" ] || [ -z "${GITHUB_ENV:-}" ] || echo "AGENT_KIT_STARTED=$started" >> "$GITHUB_ENV"
-          reserve=300
-          : > "$RESULT"
-          : > "$RUNNER_TEMP/opencode-attempt-events.jsonl"
-          status=0
-          session=""
-          resume=()
-          run_steps=0
-          refusals=0
-          failures=0
-          carried=0
-          stopped=""
           # The seconds the refusal asks for (`retryAfterMs` in ms, or the
           # seconds its message names), 0 when none, an hour at most, when the
           # latest attempt ended on that refusal; nothing for any other attempt.
@@ -2292,8 +2542,9 @@ jobs:
           }
           run_attempt() {
             status=0
-            model_wait oc "$config" run --standalone --print-logs --format json -m "$model_arg" "${resume[@]}" "$1" \
+            watch_run oc "$config" run --standalone --print-logs --format json -m "$model_arg" "${resume[@]}" "$1" \
               > "$RUNNER_TEMP/opencode-attempt.jsonl" 2> "$RUNNER_TEMP/opencode-stderr" || status=$?
+            [ -z "$watch_outcome" ] || return 0
             jq -cR 'fromjson? | objects' "$RUNNER_TEMP/opencode-attempt.jsonl" > "$RUNNER_TEMP/opencode-attempt-events.jsonl"
             cat "$RUNNER_TEMP/opencode-attempt-events.jsonl" >> "$RESULT"
             session=$(jq -rs 'map(.sessionID // empty | strings) | first // empty' "$RESULT")
@@ -2308,7 +2559,7 @@ jobs:
           send_through() {
             local pause cause delay remaining
             run_attempt "$1" "$2"
-            while true; do
+            while [ -z "$watch_outcome" ]; do
               if [ "$(jq -s 'map(select(.type == "step_finish")) | length' "$RUNNER_TEMP/opencode-attempt-events.jsonl")" -gt 0 ]; then
                 refusals=0
                 failures=0
@@ -2323,7 +2574,7 @@ jobs:
                 carried=$((carried + 1))
                 failures=$((failures + 1))
                 delay=$(( failures < 3 ? failures * 60 : 180 ))
-                remaining=$(( KIT_SECURITY_TIMEOUT_MINUTES * 60 - reserve - ($(date +%s) - started) ))
+                remaining=$(($(watch_remaining) - reserve))
                 if [ "$delay" -gt "$remaining" ]; then
                   echo "::warning::OpenCode Go's request failed ($cause), and a wait of $delay s would not fit in what KIT_SECURITY_TIMEOUT_MINUTES leaves, so the scan stops on the error"
                   stopped="time budget"
@@ -2331,7 +2582,7 @@ jobs:
                 fi
                 echo "::warning::OpenCode Go's request failed ($cause), so the run carries on in the same session in $delay s (carry-on $carried of 3)"
                 progress_retry "$delay"
-                model_wait sleep "$delay"
+                watch_backoff "$delay"
                 progress_running
                 run_attempt "OpenCode Go's last request failed with an error that passes, so your work stopped there. Carry on with the same task from where it stopped: the work you have done is in this session, so do not start again. Your answer is still your last message: one JSON object that fits the schema, with no other text." "$2"
                 continue
@@ -2339,7 +2590,7 @@ jobs:
               refusals=$((refusals + 1))
               delay=$(( refusals < 3 ? refusals * 60 : 180 ))
               [ "$pause" -le "$delay" ] || delay=$pause
-              remaining=$(( KIT_SECURITY_TIMEOUT_MINUTES * 60 - reserve - ($(date +%s) - started) ))
+              remaining=$(($(watch_remaining) - reserve))
               if [ "$delay" -gt "$remaining" ]; then
                 echo "::warning::OpenCode Go turned a request away as at capacity, and a wait of $delay s would not fit in what KIT_SECURITY_TIMEOUT_MINUTES leaves, so the scan stops on the refusal"
                 stopped="time budget"
@@ -2347,19 +2598,34 @@ jobs:
               fi
               echo "::warning::OpenCode Go turned a request away as at capacity, so the run carries on in the same session in $delay s (refusal $refusals in a row)"
               progress_retry "$delay"
-              model_wait sleep "$delay"
+              watch_backoff "$delay"
               progress_running
               run_attempt "OpenCode Go turned your last request away because it was at capacity, so your work stopped there. Carry on with the same task from where it stopped: the work you have done is in this session, so do not start again. Your answer is still your last message: one JSON object that fits the schema, with no other text." "$2"
             done
           }
           trap progress_stop EXIT
           progress_start
-          send_through "$prompt Your answer is your last message: one JSON object that fits this JSON schema, with no other text. $(jq -c . "$SCHEMA")" run
-          for _ in 1 2; do
-            [ "$status" -eq 0 ] && [ ! -s "$RUNNER_TEMP/opencode-structured.json" ] \
-              && jq -se 'length > 0 and all(.type != "error")' "$RUNNER_TEMP/opencode-attempt-events.jsonl" >/dev/null 2>&1 || break
-            echo "::warning::OpenCode's last message was not a JSON object that fits the schema, so the answer is asked for again"
-            send_through "That last message was not one JSON object that fits the schema, so the workflow has no answer. Reply now with only that JSON object, your answer to the task above. The work you have done is in this session: do not start again." ask
+          while :; do
+            : > "$RESULT"
+            : > "$RUNNER_TEMP/opencode-attempt-events.jsonl"
+            status=0
+            session=""
+            resume=()
+            run_steps=0
+            refusals=0
+            failures=0
+            carried=0
+            stopped=""
+            send_through "$prompt Your answer is your last message: one JSON object that fits this JSON schema, with no other text. $(jq -c . "$SCHEMA")" run
+            for _ in 1 2; do
+              [ -z "$watch_outcome" ] && [ "$status" -eq 0 ] && [ ! -s "$RUNNER_TEMP/opencode-structured.json" ] \
+                && jq -se 'length > 0 and all(.type != "error")' "$RUNNER_TEMP/opencode-attempt-events.jsonl" >/dev/null 2>&1 || break
+              echo "::warning::OpenCode's last message was not a JSON object that fits the schema, so the answer is asked for again"
+              send_through "That last message was not one JSON object that fits the schema, so the workflow has no answer. Reply now with only that JSON object, your answer to the task above. The work you have done is in this session: do not start again." ask
+            done
+            [ -n "$watch_outcome" ] || break
+            rm -f -- "$progress_events" "$RUNNER_TEMP/opencode-structured.json" "$RUNNER_TEMP/opencode-attempt-events.jsonl"
+            watch_restart
           done
           progress_stop
           trap - EXIT
@@ -2447,12 +2713,18 @@ jobs:
           export PROMPT="Read .agents/skills/github-security-scan/SKILL.md and follow it. This is the scan of $REPO pull request $PR. The input directory is $SCAN_INPUT: files.txt lists the changed files and diff.patch is the diff."
           . "$RUNNER_TEMP/progress-reporter.sh"
           progress_source=openai
-          started=${AGENT_KIT_STARTED:-$(date +%s)}
-          [ -n "${AGENT_KIT_STARTED:-}" ] || echo "AGENT_KIT_STARTED=$started" >> "$GITHUB_ENV"
+          progress_events="$RUNNER_TEMP/openai-completed-turns"
+          rm -f -- "$progress_events" "$progress_events.tmp" "$progress_events.backoff" "$progress_events.backoff.tmp"
           trap progress_stop EXIT
           progress_start
-          status=0
-          model_wait node "$RUNNER_TEMP/openai-runner.mjs" scan > "$HELD" 2>&1 || status=$?
+          export AGENT_KIT_SCAN_PROGRESS=1
+          while :; do
+            status=0
+            watch_run node "$RUNNER_TEMP/openai-runner.mjs" scan > "$HELD" 2>&1 || status=$?
+            [ -n "$watch_outcome" ] || break
+            rm -f -- "$HELD" "$progress_events" "$progress_events.tmp" "$progress_events.backoff" "$progress_events.backoff.tmp"
+            watch_restart
+          done
           progress_stop
           trap - EXIT
           if [ "$status" -ne 0 ]; then
@@ -2470,29 +2742,41 @@ jobs:
       # otherwise. A step of its own, so that PRIVATE_REPO_NAMES never
       # reaches a step that runs a model. Without a base check the run step
       # printed it, and this step prints nothing, except as follows.
-      # When the OpenCode run step was cancelled (the job's time limit
-      # included), it printed nothing of OpenCode's log, so the
-      # log's last lines are held and printed here as on an error: they
-      # show whether the model's request was waiting, retried or stalled
-      # (#198).
+      # On cancellation or terminal watchdog failure, the OpenCode run
+      # step did not print the CLI's log. Its last lines are held and
+      # printed here to show whether the request was waiting, retried or
+      # stalled (#198).
       - name: Print the scan run's log
         if: ${{ always() && env.RUN != 'false' && (steps.scan.outcome != 'skipped' || steps.scan_opencode.outcome != 'skipped' || steps.scan_openai.outcome != 'skipped') }}
         env:
           HELD: ${{ runner.temp }}/scan-run-log
           PRIVATE_REPO_NAMES: ${{ secrets.PRIVATE_REPO_NAMES }}
           RUN_OUTCOME: ${{ steps.scan_opencode.outcome }}
+          PROGRESS_PHASE: scan
         run: |
           . "$RUNNER_TEMP/public-content-guard.sh"
           opencode_log="$RUNNER_TEMP/opencode-stderr"
-          [ -s "$opencode_log" ] || opencode_log="$RUNNER_TEMP/opencode-models-serve.log"
-          if [ "$RUN_OUTCOME" = cancelled ] && [ -s "$opencode_log" ]; then
+          stopped=""
+          if [ "$RUN_OUTCOME" = cancelled ]; then
+            [ -s "$opencode_log" ] || opencode_log="$RUNNER_TEMP/opencode-models-serve.log"
+            stopped=cancelled
+          elif [ "$RUN_OUTCOME" = failure ] && [ -f "$RUNNER_TEMP/opencode-$PROGRESS_PHASE-watch-failed" ]; then
+            if [ "$(pc_state)" = none ]; then
+              if [ -s "$opencode_log" ]; then
+                echo "the run's log text is withheld: the base has no public-content checker"
+              fi
+            else
+              stopped="stopped by the watchdog"
+            fi
+          fi
+          if [ -n "$stopped" ] && [ -s "$opencode_log" ]; then
             {
-              echo "OpenCode's log after the run was cancelled, its last 50 lines:"
+              echo "OpenCode's log after the run was $stopped, its last 50 lines:"
               tail -n 50 "$opencode_log" | awk 1
-            } > "$HELD.cancelled"
+            } > "$HELD.stopped"
             # Printed in this step: no "waits for the next step" line.
             : >> "$HELD"
-            pc_emit "$HELD.cancelled" "$HELD"
+            pc_emit "$HELD.stopped" "$HELD"
           fi
           pc_print_held "$HELD"
       # The scan's structured output, checked field by field (Claude
@@ -2591,20 +2875,16 @@ jobs:
           # classifier"), before the model runs.
           . "$RUNNER_TEMP/model-error-guard.sh"
           model_traps
-          # The progress lines (see "Write the progress reporter"): Claude
-          # Code's --output-format json gives nothing until the run is over,
-          # so they show the phase, the times and the wrapper's own retries.
+          # Observe completed API messages in the held stream. Only the
+          # final result reaches the existing output and log checks.
           . "$RUNNER_TEMP/progress-reporter.sh"
           progress_source=claude-code
-          # The start of the job's first model step, as the OpenCode steps
-          # keep it, for the progress lines' total.
-          started=${AGENT_KIT_STARTED:-$(date +%s)}
-          [ -n "${AGENT_KIT_STARTED:-}" ] || [ -z "${GITHUB_ENV:-}" ] || echo "AGENT_KIT_STARTED=$started" >> "$GITHUB_ENV"
+          progress_events="$RUNNER_TEMP/claude-steps.jsonl"
           # The CLI, its answer in RESULT and its exit status in status.
           run_claude() {
             status=0
-            model_wait /opt/agent-kit/claude -p "$prompt" \
-              --output-format json \
+            watch_run /opt/agent-kit/claude -p "$prompt" \
+              --output-format stream-json --verbose --include-partial-messages \
               --json-schema "$(cat "$RUNNER_TEMP/verify-schema.json")" \
               --model "$KIT_SECURITY_MODEL" \
               "${effort[@]}" \
@@ -2617,7 +2897,16 @@ jobs:
               --add-dir "$SCAN_INPUT" \
               --disallowedTools "$SCAN_DENIED" \
               --allowedTools "$SCAN_ALLOWED" \
-              > "$RESULT" || status=$?
+              > "$progress_events" || status=$?
+            if [ -n "$watch_outcome" ]; then
+              rm -f -- "$progress_events"
+              return 0
+            fi
+            # Reject malformed JSON and keep only the final CLI result.
+            jq -nc 'reduce (inputs | if type == "array" then .[] else . end
+                | select(type == "object" and .type == "result")) as $result (null; $result)
+              | select(. != null)' "$progress_events" > "$RESULT" 2>/dev/null || true
+            rm -f -- "$progress_events"
           }
           # The progress lines run with the CLI, and stop if the step ends
           # while they do. The trap is set for that while only: with an EXIT
@@ -2626,22 +2915,29 @@ jobs:
           # below must fail the step.
           trap progress_stop EXIT
           progress_start
-          run_claude
-          # A run that ended in error within its first turn, with nothing
-          # posted, on an error a wait can fix (Go's capacity refusal, an
-          # overload or server error, a dropped connection, a rate limit, as
-          # the workflow's classifier names it: see "Write the model-error
-          # classifier") runs once more, a minute later. The CLI has already
-          # retried the request itself; any other failed run is not run
-          # again, and a second failure is final.
-          retry=$(claude_retry_class "$RESULT" "$status")
-          if [ -n "$retry" ]; then
+          retried_error=false
+          while :; do
+            run_claude
+            if [ -n "$watch_outcome" ]; then
+              watch_restart
+              continue
+            fi
+            # Preserve the single first-turn provider-error retry.
+            retry=$(claude_retry_class "$RESULT" "$status")
+            if [ "$retried_error" = true ] || [ -z "$retry" ]; then break; fi
+            if [ "$(watch_remaining)" -le "$((60 + report_margin))" ]; then
+              watch_outcome=budget
+              watch_restart
+            fi
             echo "::warning::Claude Code's run ended in error in its first turn with nothing posted ($retry), so it runs once more in 60 s"
+            retried_error=true
             progress_retry 60
             model_wait sleep 60
             progress_running
-            run_claude
-          fi
+            watch_step_at=0
+            progress_stop
+            progress_start
+          done
           progress_stop
           trap - EXIT
           # A result cut off (a CLI killed as it wrote it) is none either.
@@ -2742,10 +3038,12 @@ jobs:
           : > "$RUNNER_TEMP/opencode-models-serve.log"
           : > "$RUNNER_TEMP/opencode-models-stderr"
           model_last=${!:-}
+          set -m
           env -u AGENT_KIT_OPENCODE_API_KEY "${isolated[@]}" OPENCODE_CONFIG_CONTENT="$list" OPENCODE_SERVER_PASSWORD="$password" \
             /opt/agent-kit/opencode serve --print-logs --hostname 127.0.0.1 --port 0 \
             > "$RUNNER_TEMP/opencode-models-serve.log" 2>&1 8>&- &
           model_also=$!
+          set +m
           unset model_last
           url=""
           for _ in $(seq 1 120); do
@@ -2765,7 +3063,7 @@ jobs:
           else
             for _ in $(seq 1 20); do
               listed=0
-              model_wait curl -sS --noproxy '*' --fail-with-body -K - \
+              model_wait curl -sS --noproxy '*' --connect-timeout 5 --max-time 10 --fail-with-body -K - \
                 "$url/api/model" <<<"user = \"opencode:$password\"" > "$RUNNER_TEMP/opencode-models" \
                 2> "$RUNNER_TEMP/opencode-models-stderr" || listed=$?
               if [ "$listed" -ne 0 ]; then break; fi
@@ -2773,7 +3071,7 @@ jobs:
               sleep 0.5
             done
           fi
-          kill "$model_also" 2>/dev/null || true
+          model_end "$model_also" || true
           wait "$model_also" 2>/dev/null || true
           model_also=""
           if [ "$listed" -ne 0 ]; then
@@ -2847,19 +3145,6 @@ jobs:
           # were refused at times one in four and at worst five in eight,
           # and a local scan that asked again after each refusal, with
           # pauses of up to a minute, was refused four times running.
-          started=${AGENT_KIT_STARTED:-$(date +%s)}
-          [ -n "${AGENT_KIT_STARTED:-}" ] || [ -z "${GITHUB_ENV:-}" ] || echo "AGENT_KIT_STARTED=$started" >> "$GITHUB_ENV"
-          reserve=300
-          : > "$RESULT"
-          : > "$RUNNER_TEMP/opencode-attempt-events.jsonl"
-          status=0
-          session=""
-          resume=()
-          run_steps=0
-          refusals=0
-          failures=0
-          carried=0
-          stopped=""
           # The seconds the refusal asks for (`retryAfterMs` in ms, or the
           # seconds its message names), 0 when none, an hour at most, when the
           # latest attempt ended on that refusal; nothing for any other attempt.
@@ -2882,8 +3167,9 @@ jobs:
           }
           run_attempt() {
             status=0
-            model_wait oc "$config" run --standalone --print-logs --format json -m "$model_arg" "${resume[@]}" "$1" \
+            watch_run oc "$config" run --standalone --print-logs --format json -m "$model_arg" "${resume[@]}" "$1" \
               > "$RUNNER_TEMP/opencode-attempt.jsonl" 2> "$RUNNER_TEMP/opencode-stderr" || status=$?
+            [ -z "$watch_outcome" ] || return 0
             jq -cR 'fromjson? | objects' "$RUNNER_TEMP/opencode-attempt.jsonl" > "$RUNNER_TEMP/opencode-attempt-events.jsonl"
             cat "$RUNNER_TEMP/opencode-attempt-events.jsonl" >> "$RESULT"
             session=$(jq -rs 'map(.sessionID // empty | strings) | first // empty' "$RESULT")
@@ -2898,7 +3184,7 @@ jobs:
           send_through() {
             local pause cause delay remaining
             run_attempt "$1" "$2"
-            while true; do
+            while [ -z "$watch_outcome" ]; do
               if [ "$(jq -s 'map(select(.type == "step_finish")) | length' "$RUNNER_TEMP/opencode-attempt-events.jsonl")" -gt 0 ]; then
                 refusals=0
                 failures=0
@@ -2913,7 +3199,7 @@ jobs:
                 carried=$((carried + 1))
                 failures=$((failures + 1))
                 delay=$(( failures < 3 ? failures * 60 : 180 ))
-                remaining=$(( KIT_SECURITY_TIMEOUT_MINUTES * 60 - reserve - ($(date +%s) - started) ))
+                remaining=$(($(watch_remaining) - reserve))
                 if [ "$delay" -gt "$remaining" ]; then
                   echo "::warning::OpenCode Go's request failed ($cause), and a wait of $delay s would not fit in what KIT_SECURITY_TIMEOUT_MINUTES leaves, so the scan stops on the error"
                   stopped="time budget"
@@ -2921,7 +3207,7 @@ jobs:
                 fi
                 echo "::warning::OpenCode Go's request failed ($cause), so the run carries on in the same session in $delay s (carry-on $carried of 3)"
                 progress_retry "$delay"
-                model_wait sleep "$delay"
+                watch_backoff "$delay"
                 progress_running
                 run_attempt "OpenCode Go's last request failed with an error that passes, so your work stopped there. Carry on with the same task from where it stopped: the work you have done is in this session, so do not start again. Your answer is still your last message: one JSON object that fits the schema, with no other text." "$2"
                 continue
@@ -2929,7 +3215,7 @@ jobs:
               refusals=$((refusals + 1))
               delay=$(( refusals < 3 ? refusals * 60 : 180 ))
               [ "$pause" -le "$delay" ] || delay=$pause
-              remaining=$(( KIT_SECURITY_TIMEOUT_MINUTES * 60 - reserve - ($(date +%s) - started) ))
+              remaining=$(($(watch_remaining) - reserve))
               if [ "$delay" -gt "$remaining" ]; then
                 echo "::warning::OpenCode Go turned a request away as at capacity, and a wait of $delay s would not fit in what KIT_SECURITY_TIMEOUT_MINUTES leaves, so the scan stops on the refusal"
                 stopped="time budget"
@@ -2937,19 +3223,34 @@ jobs:
               fi
               echo "::warning::OpenCode Go turned a request away as at capacity, so the run carries on in the same session in $delay s (refusal $refusals in a row)"
               progress_retry "$delay"
-              model_wait sleep "$delay"
+              watch_backoff "$delay"
               progress_running
               run_attempt "OpenCode Go turned your last request away because it was at capacity, so your work stopped there. Carry on with the same task from where it stopped: the work you have done is in this session, so do not start again. Your answer is still your last message: one JSON object that fits the schema, with no other text." "$2"
             done
           }
           trap progress_stop EXIT
           progress_start
-          send_through "$prompt Your answer is your last message: one JSON object that fits this JSON schema, with no other text. $(jq -c . "$SCHEMA")" run
-          for _ in 1 2; do
-            [ "$status" -eq 0 ] && [ ! -s "$RUNNER_TEMP/opencode-structured.json" ] \
-              && jq -se 'length > 0 and all(.type != "error")' "$RUNNER_TEMP/opencode-attempt-events.jsonl" >/dev/null 2>&1 || break
-            echo "::warning::OpenCode's last message was not a JSON object that fits the schema, so the answer is asked for again"
-            send_through "That last message was not one JSON object that fits the schema, so the workflow has no answer. Reply now with only that JSON object, your answer to the task above. The work you have done is in this session: do not start again." ask
+          while :; do
+            : > "$RESULT"
+            : > "$RUNNER_TEMP/opencode-attempt-events.jsonl"
+            status=0
+            session=""
+            resume=()
+            run_steps=0
+            refusals=0
+            failures=0
+            carried=0
+            stopped=""
+            send_through "$prompt Your answer is your last message: one JSON object that fits this JSON schema, with no other text. $(jq -c . "$SCHEMA")" run
+            for _ in 1 2; do
+              [ -z "$watch_outcome" ] && [ "$status" -eq 0 ] && [ ! -s "$RUNNER_TEMP/opencode-structured.json" ] \
+                && jq -se 'length > 0 and all(.type != "error")' "$RUNNER_TEMP/opencode-attempt-events.jsonl" >/dev/null 2>&1 || break
+              echo "::warning::OpenCode's last message was not a JSON object that fits the schema, so the answer is asked for again"
+              send_through "That last message was not one JSON object that fits the schema, so the workflow has no answer. Reply now with only that JSON object, your answer to the task above. The work you have done is in this session: do not start again." ask
+            done
+            [ -n "$watch_outcome" ] || break
+            rm -f -- "$progress_events" "$RUNNER_TEMP/opencode-structured.json" "$RUNNER_TEMP/opencode-attempt-events.jsonl"
+            watch_restart
           done
           progress_stop
           trap - EXIT
@@ -3022,11 +3323,10 @@ jobs:
       # otherwise. A step of its own, so that PRIVATE_REPO_NAMES never
       # reaches a step that runs a model. Without a base check the run step
       # printed it, and this step prints nothing, except as follows.
-      # When the OpenCode run step was cancelled (the job's time limit
-      # included), it printed nothing of OpenCode's log, so the
-      # log's last lines are held and printed here as on an error: they
-      # show whether the model's request was waiting, retried or stalled
-      # (#198).
+      # On cancellation or terminal watchdog failure, the OpenCode run
+      # step did not print the CLI's log. Its last lines are held and
+      # printed here to show whether the request was waiting, retried or
+      # stalled (#198).
       - id: verify_openai
         name: Verify the candidate findings on OpenAI
         if: env.RUN != 'false' && env.KIT_SECURITY_RUNNER == 'codex' && env.CANDIDATES != '' && env.CANDIDATES != '0'
@@ -3049,12 +3349,18 @@ jobs:
           export PROMPT="Read .agents/skills/github-security-scan/SKILL.md and follow it. This is the verification of the scan of $REPO pull request $PR. The input directory is $SCAN_INPUT: candidates.json holds the $CANDIDATES candidate findings, files.txt lists the changed files and diff.patch is the diff."
           . "$RUNNER_TEMP/progress-reporter.sh"
           progress_source=openai
-          started=${AGENT_KIT_STARTED:-$(date +%s)}
-          [ -n "${AGENT_KIT_STARTED:-}" ] || echo "AGENT_KIT_STARTED=$started" >> "$GITHUB_ENV"
+          progress_events="$RUNNER_TEMP/openai-completed-turns"
+          rm -f -- "$progress_events" "$progress_events.tmp" "$progress_events.backoff" "$progress_events.backoff.tmp"
           trap progress_stop EXIT
           progress_start
-          status=0
-          model_wait node "$RUNNER_TEMP/openai-runner.mjs" verify > "$HELD" 2>&1 || status=$?
+          export AGENT_KIT_SCAN_PROGRESS=1
+          while :; do
+            status=0
+            watch_run node "$RUNNER_TEMP/openai-runner.mjs" verify > "$HELD" 2>&1 || status=$?
+            [ -n "$watch_outcome" ] || break
+            rm -f -- "$HELD" "$progress_events" "$progress_events.tmp" "$progress_events.backoff" "$progress_events.backoff.tmp"
+            watch_restart
+          done
           progress_stop
           trap - EXIT
           if [ "$status" -ne 0 ]; then
@@ -3071,18 +3377,31 @@ jobs:
           HELD: ${{ runner.temp }}/verify-run-log
           PRIVATE_REPO_NAMES: ${{ secrets.PRIVATE_REPO_NAMES }}
           RUN_OUTCOME: ${{ steps.verify_opencode.outcome }}
+          PROGRESS_PHASE: verification
         run: |
           . "$RUNNER_TEMP/public-content-guard.sh"
           opencode_log="$RUNNER_TEMP/opencode-stderr"
-          [ -s "$opencode_log" ] || opencode_log="$RUNNER_TEMP/opencode-models-serve.log"
-          if [ "$RUN_OUTCOME" = cancelled ] && [ -s "$opencode_log" ]; then
+          stopped=""
+          if [ "$RUN_OUTCOME" = cancelled ]; then
+            [ -s "$opencode_log" ] || opencode_log="$RUNNER_TEMP/opencode-models-serve.log"
+            stopped=cancelled
+          elif [ "$RUN_OUTCOME" = failure ] && [ -f "$RUNNER_TEMP/opencode-$PROGRESS_PHASE-watch-failed" ]; then
+            if [ "$(pc_state)" = none ]; then
+              if [ -s "$opencode_log" ]; then
+                echo "the run's log text is withheld: the base has no public-content checker"
+              fi
+            else
+              stopped="stopped by the watchdog"
+            fi
+          fi
+          if [ -n "$stopped" ] && [ -s "$opencode_log" ]; then
             {
-              echo "OpenCode's log after the run was cancelled, its last 50 lines:"
+              echo "OpenCode's log after the run was $stopped, its last 50 lines:"
               tail -n 50 "$opencode_log" | awk 1
-            } > "$HELD.cancelled"
+            } > "$HELD.stopped"
             # Printed in this step: no "waits for the next step" line.
             : >> "$HELD"
-            pc_emit "$HELD.cancelled" "$HELD"
+            pc_emit "$HELD.stopped" "$HELD"
           fi
           pc_print_held "$HELD"
       # Back for the record step and the checkout action's cleanup, whether

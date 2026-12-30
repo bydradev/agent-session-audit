@@ -898,7 +898,15 @@ function instructions(mode, model, skill) {
 export async function runOpenAI(
   mode,
   env,
-  { signal: outerSignal, fetchImpl = directPost, spawnImpl = spawn, wait = delay } = {},
+  {
+    signal: outerSignal,
+    fetchImpl = directPost,
+    spawnImpl = spawn,
+    wait = delay,
+    onScanTurn,
+    onScanBackoff,
+    reportScanProgress = false,
+  } = {},
 ) {
   const { model, effort, scanning, mcp, maxTurns, timeoutMs } = settings(mode, env);
   const deadline = AbortSignal.timeout(timeoutMs);
@@ -907,6 +915,21 @@ export async function runOpenAI(
   const workspace = await rootDirectory(env.GITHUB_WORKSPACE);
   const temp = await rootDirectory(env.RUNNER_TEMP);
   requireCondition(!inside(workspace.real, temp.real) && !inside(temp.real, workspace.real));
+  if (scanning && reportScanProgress) {
+    const counter = path.join(temp.real, "openai-completed-turns");
+    // Publish only completed turn counts. Rename so the workflow never
+    // reads a partial count. Zero also identifies a runner with this signal.
+    const write = async (file, value) => {
+      await fs.writeFile(file + ".tmp", value + "\n", { mode: 0o600, flag: "wx" });
+      await fs.rename(file + ".tmp", file);
+    };
+    onScanTurn = (turn) => write(counter, String(turn));
+    onScanBackoff = (ms, completedTurns) => {
+      const now = Math.floor(Date.now() / 1000);
+      return write(counter + ".backoff", `${completedTurns} ${now} ${now + Math.ceil(ms / 1000)}`);
+    };
+    await onScanTurn(0);
+  }
   let scan;
   let schema;
   let skill;
@@ -993,12 +1016,14 @@ export async function runOpenAI(
         response.retryAfter < stopAt - performance.now()
       ) {
         retried = true;
+        if (scanning && onScanBackoff) await onScanBackoff(response.retryAfter, turn - 1);
         await wait(response.retryAfter, undefined, { signal });
         response = await send();
       }
       if (!response.payload) throw new RunnerError(response.cause, response.hint);
       const output = response.payload.output;
       const { call, answer } = inspectOutput(output);
+      if (scanning && onScanTurn) await onScanTurn(turn);
       if (call) {
         requireCondition(!last, "turn limit");
         requireCondition(
@@ -1115,7 +1140,11 @@ async function main() {
   process.once("SIGTERM", interrupt);
   try {
     requireCondition(process.argv.length === 3);
-    await runOpenAI(process.argv[2], process.env, { signal: controller.signal });
+    const mode = process.argv[2];
+    await runOpenAI(mode, process.env, {
+      signal: controller.signal,
+      reportScanProgress: process.env.AGENT_KIT_SCAN_PROGRESS === "1",
+    });
   } catch (error) {
     const { diagnostic, status } = openAIFailure(process.argv[2], error);
     if (diagnostic) process.stderr.write(diagnostic + "\n");
